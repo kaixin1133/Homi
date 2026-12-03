@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@theme {
+  /* Homi design tokens — see PROJECT_CONTEXT.md §7 */
+  --color-forest: #183B32;
+  --color-sage: #64896B;
+  --color-mint: #E3EBD9;
+  --color-cream: #F6F7F3;
+  --color-amber: #E9B969;
+  --color-surface: #FFFFFF;
+
+  /* Typography: Inter with system font fallback */
+  --font-sans: "Inter", "Plus Jakarta Sans", system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Consistent border radius scale */
+  --radius-card: 1rem;
+  --radius-control: 0.75rem;
+
+  /* Touch-friendly minimum target */
+  --spacing-touch: 44px;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-cream text-forest font-sans antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Visible focus indicator for keyboard users */
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-sage;
+  }
+}
+
+@layer components {
+  /* Shared horizontal rhythm for narrow viewports */
+  .homi-container {
+    @apply mx-auto w-full max-w-md px-4 sm:max-w-2xl lg:max-w-4xl;
+  }
+
+  @media (min-width: 1024px) {
+    .homi-container {
+      @apply px-6;
+    }
+  }
+}
+
+/* Safe-area spacing for notched mobile devices */
+@supports (padding: max(0px)) {
+  .safe-bottom {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .safe-top {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+  }
+}
