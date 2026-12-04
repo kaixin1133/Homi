@@ -197,4 +197,10 @@ None blocking the next prompt. Supabase credentials will become a blocker only w
 
 ## Next Steps
 
-Chores (Developer 03): Prompt 04 complete — awaiting review approval. Expected next: Supabase persistence once Developer 01's schema and auth exist, plus the `/chores` route wiring (see routing note). Chore Exchange workflow (Module 09) not started, per instructions. Do not proceed automatically.
+Chores (Developer 03): Prompt 04 complete — awaiting review approval. Expected next: integrate the existing Chores implementation with the shared development preview infrastructure at `/dev/chores`. Supabase persistence and production route wiring remain pending until Developer 01 provides the approved shared interfaces and integration instructions. Chore Exchange workflow (Module 09) not started, per instructions. Do not proceed automatically.
+
+Await the next implementation prompt for Module 01 — Authentication and Household Management, which will also require the Supabase project credentials. Developer 03 should follow the shared preview integration requirements in `docs/DEV_PREVIEWS.md` and `docs/TEAM_DEVELOPMENT_RULES.md`.
+
+## Standalone development preview candidate — 2026-12-05
+
+Adds only DEV-gated /dev, /dev/finance, /dev/chores and /dev/household with labelled placeholders. Authentication remains unimplemented and ProtectedRoute unchanged. See docs/DEV_PREVIEWS.md and docs/TEAM_DEVELOPMENT_RULES.md. No database recovery files, database types, dependency/configuration updates or live credentials are included. Existing project foundation is preserved. Standalone verification PASS: npm ci using unchanged origin/main package and lockfile; lint; typecheck; 44 tests in six files (38 foundation + 6 preview); production build; production preview module exclusion; git diff --check. Exactly 14 allowlisted files changed. No .env, supabase or src/types directory copied. This remains an uncommitted release candidate based on cached origin/main; refresh/rebase/revalidate before release.

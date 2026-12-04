@@ -17,6 +17,12 @@ import {
  *   /finance, /chores, /household, /profile
  */
 export const routes: RouteObject[] = [
+  // Vite eliminates this branch and its entire module graph in production.
+  ...(import.meta.env.DEV ? [{
+    path: '/dev/*',
+    hydrateFallbackElement: <p role="status">Loading development preview…</p>,
+    lazy: () => import('../dev/devRoutes'),
+  }] : []),
   {
     element: <PublicLayout />,
     children: [
