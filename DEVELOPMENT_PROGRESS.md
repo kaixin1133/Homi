@@ -1,6 +1,6 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
-_Last updated: 2026-12-02 (Prompt 01 — Project Foundation complete)_
+_Last updated: 2026-12-03 (Developer 03 — Prompt 04 Chores UI complete)_
 
 ## Current Development Stage
 
@@ -14,6 +14,9 @@ _Last updated: 2026-12-02 (Prompt 01 — Project Foundation complete)_
 | 0 | Created PROJECT_CONTEXT.md with the approved project specifications. | 2026-12-02 |
 | 0 | Created DEVELOPMENT_PROGRESS.md with all proposed modules marked as pending. | 2026-12-02 |
 | 1 | Prompt 01 — Project foundation: scaffolding, design system, UI components, navigation, routing, Supabase config foundation, formatting utilities, tooling, tests, docs. | 2026-12-02 |
+| 3 | Developer 03, Prompt 03 — Chores core business logic: types, fair allocation engine, recurrence, status and contribution-point calculations, plus 71 unit tests (9 files / 109 tests total). | 2026-12-03 |
+| 3 | Developer 03, validation pass — input validation hardening for allocation (workload, config, availability, prior-assignment dates) and contribution points; 31 new validation/regression tests (140 total). | 2026-12-03 |
+| 4 | Developer 03, Prompt 04 — Chores UI: dashboard, chore list with filters, create/edit form with validation, detail modal with completion, fair-allocation tab, cleaning schedule, contributions and history, demo data layer, plus 27 RTL tests (10 files / 167 tests total). | 2026-12-03 |
 
 ## Pending Tasks
 
@@ -27,8 +30,8 @@ All 19 proposed modules are pending implementation. Modules are implemented only
 | 04 | Smart Utility Split | Pending |
 | 05 | Payment and Settlement Tracking | Pending |
 | 06 | Budget Simulator | Pending |
-| 07 | Smart Chore Management | Pending |
-| 08 | Intelligent Chore Allocation | Pending |
+| 07 | Smart Chore Management | In progress — core business logic and demo-data UI done by Developer 03; persistence and Supabase integration pending |
+| 08 | Intelligent Chore Allocation | In progress — deterministic fair allocation engine and allocation UI (suggest + explain + apply) done by Developer 03; availability management and approval workflow pending |
 | 09 | Chore Exchange | Pending |
 | 10 | Student Lifestyle Mode | Pending |
 | 11 | Shared Asset Management | Pending |
@@ -47,6 +50,77 @@ Foundational work also pending (as instructed in later prompts):
 - Database schema and RLS policies.
 - Playwright browser binary installation (`npx playwright install`) and first e2e tests.
 - Git repository initialisation (blocked — Git not installed, see below).
+
+## Prompt 04 Implementation Details (Developer 03 — Chores UI)
+
+### Files Created
+
+- `src/types/chores-ui.ts` — UI-layer types (demo member/state, form values, history entries) extending — not modifying — the Prompt 03 core types.
+- `src/utils/chores/demo-data.ts` — clearly labelled fictional demo household (Amirah, Ben, Chloe, Dev; 9 chores, 17 assignments, approved + pending availability) anchored to the fixed MYT date 2026-12-03 so statuses are deterministic. Not persisted; never mixed with production data.
+- `src/utils/chores/display.ts` — presentation-only helpers (date labels, recurrence summaries, relative-day text).
+- `src/utils/chores/form.ts` — chore-form validation, delegating the point convention to the core `getPointValueError`.
+- `src/hooks/useChoresDemoState.ts` — the single state container: holds demo state in React state and routes every mutation through the core utilities (`getAssignmentStatus`, `getAssignmentPoints`, `allocateChore`, `buildContributionSummaries`). Points are awarded exactly once, from the recorded completion fact; statuses are always derived, never stored. Designed so a future Supabase data source can replace the demo data without changing component props.
+- `src/components/chores/` — `ChoresDashboard`, `ChoreCard`, `ChoreFilters`, `ChoreForm` (create/edit, accessible labels, helpful validation messages), `ChoreDetail` (modal with complete/edit actions; duplicate completion refused), `ChoreSchedule` (recurring occurrences via `getOccurrences`, 7-day lookback + 4-week window, status per occurrence), `AllocationSuggestion` (engine-driven suggest + explanation-from-result + apply; "Away" badges; clear no-eligible message), `ContributionSummary` (per-member completed/outstanding with progress bars), `ChoreHistory` (completion log with points), plus `index.ts` barrel.
+- `src/pages/chores/` — `chores-page-context.ts` (context + filter helper, non-component exports), `ChoresPageProvider.tsx` (provider), `ChoresOverviewPage.tsx` (mobile-first tabbed page: Overview / Chore list / Schedule / Allocate / Contributions, with create/edit/detail overlays and a demo-data banner), `ChoresListPage.tsx` (standalone alias for a future dedicated route).
+- `src/tests/chores-ui.test.tsx` — 27 React Testing Library tests covering all required scenarios (dashboard counters, card contents, filters, form validation, edit, completion + single award of points, view-does-not-award, allocation suggestion/explanation/exclusion/apply, no-eligible engine path, schedule occurrences + statuses, contribution totals, history, empty states).
+
+### Conventions Applied
+
+- No shared files modified: `routes.tsx`, `AppRouter.tsx`, `pages/index.ts`, `components/layout/`, auth, Supabase services untouched (per Prompt 04 §6).
+- All business logic reused from Prompt 03 utilities; no duplicated fairness/recurrence/status/points logic in the UI. The allocation explanation is the engine's own `AllocationExplanation.message`.
+- react-refresh rule satisfied by separating non-component exports (`form.ts`, `chores-page-context.ts`) from component files.
+- Design tokens only (`bg-forest`, `text-sage`, `rounded-card`, `min-h-touch`), Lucide icons, existing `Button`/`TextInput`/`SelectInput`/`Modal`/`Card`/`StatusIndicator`/`EmptyState`/`PageHeader` reused.
+
+### Routing Note (requires Developer 01 approval)
+
+The Chores page is fully self-contained but is NOT yet wired into a route, per the shared-file restriction. Required change (one line, in `src/routes/routes.tsx`):
+
+```tsx
+{ path: '/chores', element: <ChoresOverviewPage /> }  // replaces the ModulePlaceholderPage
+```
+
+plus the corresponding export from `src/pages/index.ts`. Until approved, `/chores` still renders the placeholder; the Chores UI is exercised through `src/tests/chores-ui.test.tsx`.
+
+### Verification (2026-12-03)
+
+- `npm run lint`: PASS — 0 errors, 0 warnings.
+- `npm run typecheck`: PASS — `tsc -b` exits 0.
+- `npm run test`: PASS — 10 files, 167 tests (140 pre-existing + 27 new chores-UI tests).
+- `npm run build`: PASS — 2227 modules; dist CSS 26.01 kB (gzip 5.63), JS 330.55 kB (gzip 103.94). JS size unchanged because the Chores page is not yet route-wired (see routing note); CSS grew from scanning the new component classes.
+- Browser-based 360px visual check not repeated this pass (page not reachable via router yet; jsdom tests cover rendering, a11y roles and touch-target classes).
+
+
+### Files Created
+
+- `src/types/chores.ts` — Chores-specific types: Chore, ChoreAssignment, ChoreMemberInput, ChoreAvailability, ChoreRecurrence, ChoreExchange (future use), ChoreStatus, Allocation* types, ContributionSummary. Date-only values are "YYYY-MM-DD" MYT calendar dates; points are integers.
+- `src/utils/chores/dates.ts` — pure calendar-date helpers (validation, comparison, day/month arithmetic with leap-year and month-length correctness).
+- `src/utils/chores/recurrence.ts` — occurrence calculation for one-time/daily/weekly/monthly chores over a configurable window; invalid configurations return structured errors. Anchored monthly derivation avoids clamping drift (Jan 31 → Feb 28 → Mar 31).
+- `src/utils/chores/chore-status.ts` — pending/completed/overdue derivation from recorded facts plus an explicit current date (never system time).
+- `src/utils/chores/allocation.ts` — deterministic explainable fair allocation: Load Score = completed + outstanding + same-chore recency penalty; eligibility excludes members with approved availability covering the due date; ties broken by longest-without-chore then member-id order. Supports single- and multi-chore batches without mutating inputs.
+- `src/utils/chores/contribution.ts` — contribution points (configured integer workload points, awarded on recorded completion), per-member completed/outstanding totals with duplicate-id prevention.
+- `src/utils/chores/index.ts` — barrel export.
+- `src/tests/chores-allocation.test.ts` (24 tests), `chores-recurrence.test.ts` (18), `chores-status.test.ts` (12), `chores-points.test.ts` (17).
+
+### Conventions Applied
+
+- No React, no Supabase, no shared household/auth imports — Chores-specific input types only.
+- Reused the MYT calendar-date convention; no new date library; no new npm packages.
+- Allocation constants documented in `DEFAULT_ALLOCATION_CONFIG` (recency penalty 20 pts / 7-day window), overridable per call.
+
+### Validation Hardening (2026-12-03, follow-up pass)
+
+- `allocation.ts`: chore workload points, member completed/outstanding points, allocation config (recency penalty and window), availability period dates (real calendar dates, end not before start), and all `lastAssignedByChore` history dates are now validated before any decision; invalid input returns a clear `no-eligible-members` result with a specific reason instead of silently misallocating or throwing mid-comparison. The tie-breaker uses a validated date accessor.
+- `contribution.ts`: new shared `getPointValueError` (finite, integer, non-negative) enforces the integer-point convention; sum functions and `buildContributionSummaries` throw `TypeError` on invalid workload points rather than producing corrupt totals. Duplicate-ID prevention and completion-only rules unchanged.
+- Public interfaces unchanged; fairness algorithm, tie-breaking, availability exclusion and batch behaviour preserved (covered by regression tests).
+- New tests: 31 (negative/decimal/NaN/Infinity workload points, invalid config, invalid availability dates and inverted ranges, malformed history dates, plus valid-input regression checks).
+
+### Verification (2026-12-03)
+
+- `npm run test`: PASS — 9 files, 140 tests (38 pre-existing + 102 chores: allocation 46, recurrence 21, status 11, points 24).
+- `npm run lint`: PASS — 0 errors, 0 warnings.
+- `npm run typecheck`: PASS — `tsc -b` exits 0.
+- `npm run build`: PASS — 2227 modules, dist output unchanged in size.
+- Pre-existing `package.json` / `package-lock.json` modifications on branch `nicole1203` (an `allowScripts` entry) were present before this task and were left untouched.
 
 ## Prompt 01 Implementation Details
 
@@ -84,10 +158,10 @@ All installs resolved with **0 vulnerabilities and no force-installs**; no depen
 
 | Check | Command | Result |
 |---|---|---|
-| Unit tests | `npm run test` | **PASS** — 5 files, 38 tests passed (currency 15, datetime 7, supabase-config 3, routing 6, shell 7) |
+| Unit tests | `npm run test` | **PASS** — 10 files, 167 tests passed (currency 15, datetime 7, supabase-config 3, routing 6, shell 7, chores-allocation 46, chores-recurrence 21, chores-status 11, chores-points 24, chores-ui 27) |
 | Lint | `npm run lint` | **PASS** — 0 errors, 0 warnings |
 | Type-check | `npm run typecheck` | **PASS** — `tsc -b` exits 0 |
-| Production build | `npm run build` | **PASS** — 2227 modules, dist output: index.html 0.86 kB, CSS 20.95 kB (gzip 4.88), JS 330.55 kB (gzip 103.94) |
+| Production build | `npm run build` | **PASS** — 2227 modules, dist output: index.html 0.86 kB, CSS 26.01 kB (gzip 5.63), JS 330.55 kB (gzip 103.94) |
 | Playwright e2e | `npm run test:e2e` | **NOT RUN** — no e2e tests written yet; browser binaries not installed |
 
 **Auth/database disclaimer:** authentication and database integration tests do not exist because those features are not implemented. The passing tests cover only the foundation: formatting utilities, routing redirects, app shell rendering, and missing-Supabase-config handling.
@@ -102,10 +176,12 @@ All installs resolved with **0 vulnerabilities and no force-installs**; no depen
 
 ## Known Issues
 
-1. **Git is not installed** on the development machine (`git` is not recognized). No repository is initialised and no commits exist. Install Git before the Version Control requirement can be met.
-2. Playwright browser binaries are not installed (`npx playwright install` needed before the first e2e run). No e2e tests exist yet by design.
-3. In-app browser click automation is unreliable in this environment (see testing notes above) — a tooling constraint, not an application defect.
-4. Recharts is installed but unused (no analytics/charts modules yet — expected at this stage).
+1. **Chores UI not yet routed** — the Chores page is self-contained and fully tested, but wiring it into `/chores` requires Developer 01 approval (one-line change in `routes.tsx`, documented above).
+2. **Git is not installed** on the development machine (`git` is not recognized). No repository is initialised and no commits exist. Install Git before the Version Control requirement can be met.
+3. Playwright browser binaries are not installed (`npx playwright install` needed before the first e2e run). No e2e tests exist yet by design.
+4. In-app browser click automation is unreliable in this environment (see testing notes above) — a tooling constraint, not an application defect.
+5. Recharts is installed but unused (no analytics/charts modules yet — expected at this stage).
+6. Chores demo data is React state only (no localStorage/persistence, per the prompt's instruction) — refreshing resets it; this is intentional and clearly labelled in the UI.
 
 ## External Configuration Requirements
 
@@ -121,4 +197,4 @@ None blocking the next prompt. Supabase credentials will become a blocker only w
 
 ## Next Steps
 
-Await the next implementation prompt (expected: Module 01 — Authentication and Household Management, which will also require the Supabase project credentials). Do not proceed automatically.
+Chores (Developer 03): Prompt 04 complete — awaiting review approval. Expected next: Supabase persistence once Developer 01's schema and auth exist, plus the `/chores` route wiring (see routing note). Chore Exchange workflow (Module 09) not started, per instructions. Do not proceed automatically.

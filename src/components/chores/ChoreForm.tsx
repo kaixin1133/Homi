@@ -1,0 +1,139 @@
+import { forwardRef, type FormEvent, useImperativeHandle, useRef, useState } from 'react'
+import { Button, SelectInput, TextInput } from '../ui'
+import type { ChoreRecurrencePattern } from '../../types/chores'
+import type { ChoreFormErrors, ChoreFormValues, DemoMember } from '../../types/chores-ui'
+import { validateChoreForm } from '../../utils/chores/form'
+
+export interface ChoreFormHandle {
+  /** Focuses the first field (title). */
+  focus: () => void
+}
+
+export interface ChoreFormProps {
+  members: DemoMember[]
+  initial?: ChoreFormValues
+  submitLabel: string
+  onSubmit: (values: ChoreFormValues) => void
+  onCancel: () => void
+}
+
+const PATTERN_OPTIONS: Array<{ value: ChoreRecurrencePattern; label: string }> = [
+  { value: 'one-time', label: 'One-time' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+]
+
+const EMPTY_VALUES: ChoreFormValues = {
+  title: '',
+  description: '',
+  assigneeId: '',
+  dueDate: '',
+  workloadPoints: '',
+  recurrencePattern: 'one-time',
+}
+
+export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
+  ({ members, initial, submitLabel, onSubmit, onCancel }, ref) => {
+    const [values, setValues] = useState<ChoreFormValues>(initial ?? EMPTY_VALUES)
+    const [errors, setErrors] = useState<ChoreFormErrors>({})
+    const titleRef = useRef<HTMLInputElement>(null)
+
+    useImperativeHandle(ref, () => ({
+      focus: () => titleRef.current?.focus(),
+    }))
+
+    const setField = (field: keyof ChoreFormValues, value: string): void => {
+      setValues((prev) => ({ ...prev, [field]: value }))
+      setErrors((prev) => ({ ...prev, [field]: undefined }))
+    }
+
+    const handleSubmit = (e: FormEvent): void => {
+      e.preventDefault()
+      const nextErrors = validateChoreForm(values)
+      setErrors(nextErrors)
+      if (Object.values(nextErrors).some((message) => message !== undefined)) return
+      onSubmit({ ...values, title: values.title.trim(), description: values.description.trim() })
+    }
+
+    return (
+      <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+        <TextInput
+          ref={titleRef}
+          label="Chore title"
+          required
+          value={values.title}
+          onChange={(e) => setField('title', e.target.value)}
+          error={errors.title}
+          placeholder="e.g. Wash the dishes"
+        />
+        <TextInput
+          label="Description (optional)"
+          value={values.description}
+          onChange={(e) => setField('description', e.target.value)}
+          error={errors.description}
+          placeholder="Any extra details for the assignee"
+        />
+        <SelectInput
+          label="Assigned member"
+          required
+          value={values.assigneeId}
+          onChange={(e) => setField('assigneeId', e.target.value)}
+          error={errors.assigneeId}
+        >
+          <option value="">Choose a member…</option>
+          {members.map((member) => (
+            <option key={member.id} value={member.id}>
+              {member.name}
+            </option>
+          ))}
+        </SelectInput>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextInput
+            label="Due date"
+            required
+            type="date"
+            value={values.dueDate}
+            onChange={(e) => setField('dueDate', e.target.value)}
+            error={errors.dueDate}
+            hint="First occurrence for recurring chores."
+          />
+          <TextInput
+            label="Workload points"
+            required
+            type="number"
+            inputMode="numeric"
+            min={0}
+            step={1}
+            value={values.workloadPoints}
+            onChange={(e) => setField('workloadPoints', e.target.value)}
+            error={errors.workloadPoints}
+            hint="Awarded to the assignee on completion."
+          />
+        </div>
+        <SelectInput
+          label="Recurrence"
+          required
+          value={values.recurrencePattern}
+          onChange={(e) => setField('recurrencePattern', e.target.value)}
+          error={errors.recurrencePattern}
+          hint="Daily, weekly and monthly chores repeat from the due date."
+        >
+          {PATTERN_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </SelectInput>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="secondary" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button type="submit">{submitLabel}</Button>
+        </div>
+      </form>
+    )
+  },
+)
+
+ChoreForm.displayName = 'ChoreForm'
