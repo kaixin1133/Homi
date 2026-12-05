@@ -1,0 +1,29 @@
+export type {
+  MembershipWithHousehold,
+  HouseholdInvitationRecord,
+  CreateHouseholdInput,
+  JoinHouseholdInput,
+  CreateInvitationInput,
+  RevokeInvitationInput,
+  HouseholdResult,
+} from './household.types'
+export { householdError, classifyHouseholdError, isHouseholdServiceError } from './household.errors'
+export type { HouseholdErrorCode, HouseholdError } from './household.errors'
+export {
+  fetchMyMemberships,
+  fetchHousehold,
+  createHousehold,
+  joinHouseholdByInvitation,
+  fetchInvitations,
+  createInvitation,
+  revokeInvitation,
+  fetchHouseholdMembers,
+  readPreferredHouseholdId,
+  writePreferredHouseholdId,
+  clearPreferredHouseholdId,
+  safeCall,
+} from './household.service'
+export { HouseholdProvider } from './HouseholdProvider'
+export { useActiveHousehold } from './useActiveHousehold'
+export { HouseholdContext } from './HouseholdContext'
+export type { HouseholdContextValue, HouseholdStatus, ActiveHousehold } from './household-context.types'
