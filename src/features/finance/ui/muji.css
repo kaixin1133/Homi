@@ -1,0 +1,118 @@
+/*
+ * Finance-local MUJI-inspired theme (Japanese minimalist redesign).
+ *
+ * Finance-owned stylesheet — no shared file modified. The shared design
+ * tokens in src/styles/index.css compile to CSS custom properties, so
+ * overriding them inside `.finance-muji` re-themes only the Finance
+ * subtree; every other module keeps the original Homi palette.
+ *
+ * Palette (approved spec):
+ *   ivory #F7F4ED · oat #E9E1D4 · sand #D5C6B2 · taupe #A99A88
+ *   charcoal #393631 · terracotta #B87961
+ */
+.finance-muji {
+  /* Re-map the shared token names to the warm MUJI palette. */
+  --color-forest: #393631;      /* primary text → charcoal */
+  --color-sage: #B87961;        /* accents/selected → muted terracotta */
+  --color-mint: #E9E1D4;        /* highlight surfaces → oat beige */
+  --color-cream: #F7F4ED;       /* page background → warm ivory */
+  --color-amber: #D5C6B2;       /* warm accent → sand */
+  --color-surface: #E9E1D4;     /* cards → oat beige */
+
+  background-color: #F7F4ED;
+  color: #393631;
+}
+
+/* Linen-inspired card treatment: thin taupe hairline, soft corners,
+   minimal shadow. */
+.finance-muji .muji-card {
+  background-color: #E9E1D4;
+  border: 1px solid rgba(169, 154, 136, 0.4);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(57, 54, 49, 0.04);
+}
+
+/* Gentle staggered entrance for dashboard cards (respects reduced motion). */
+@media (prefers-reduced-motion: no-preference) {
+  .finance-muji .muji-rise {
+    animation: muji-rise-in 240ms ease-out both;
+  }
+  .finance-muji .muji-rise:nth-child(2) { animation-delay: 40ms; }
+  .finance-muji .muji-rise:nth-child(3) { animation-delay: 80ms; }
+  .finance-muji .muji-rise:nth-child(4) { animation-delay: 120ms; }
+  .finance-muji .muji-rise:nth-child(5) { animation-delay: 160ms; }
+  @keyframes muji-rise-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .finance-muji .muji-fade {
+    animation: muji-fade-in 180ms ease-out both;
+  }
+  @keyframes muji-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  /* Status pill cross-fade when a derived status changes. */
+  .finance-muji .muji-status {
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .finance-muji .muji-rise,
+  .finance-muji .muji-fade {
+    animation: none;
+  }
+  .finance-muji .muji-status {
+    transition: none;
+  }
+}
+
+/*
+ * Restrained semantic colours: warm-compatible muted terracotta for errors/
+ * over-budget, deep taupe-charcoal for emphasis, soft sand for warnings.
+ * These replace Tailwind's default emerald/red/amber utilities inside the
+ * Finance subtree so status colouring never clashes with the palette.
+ */
+.finance-muji .text-red-700, .finance-muji .text-red-800, .finance-muji .text-red-600 { color: #B87961; }
+.finance-muji .bg-red-50 { background-color: #F3E4DC; }
+.finance-muji .text-emerald-700, .finance-muji .text-emerald-800 { color: #7C8A6E; }
+.finance-muji .bg-emerald-50 { background-color: #EAE9DC; }
+.finance-muji .text-amber-800, .finance-muji .text-amber-700 { color: #8A7358; }
+.finance-muji .bg-amber-50 { background-color: #EFE7D8; }
+.finance-muji .text-forest\/60, .finance-muji .text-forest\/70 { color: rgba(57, 54, 49, 0.62); }
+.finance-muji .text-forest\/80 { color: rgba(57, 54, 49, 0.8); }
+.finance-muji .border-forest\/10 { border-color: rgba(169, 154, 136, 0.35); }
+.finance-muji .border-forest\/25 { border-color: rgba(169, 154, 136, 0.55); }
+.finance-muji .divide-forest\/10 > :not([hidden]) ~ :not([hidden]) { border-color: rgba(169, 154, 136, 0.3); }
+
+/*
+ * Shared Card component restyling, scoped to .finance-muji — the shared
+ * component file itself is NOT modified. Its Tailwind classes compile to
+ * CSS custom properties that the scope above already re-mapped, and the
+ * rules below soften borders and shadows for the linen look.
+ */
+.finance-muji section {
+  background-color: #E9E1D4;
+  border-color: rgba(169, 154, 136, 0.4);
+  box-shadow: none;
+}
+
+/* Forms and inputs: warm surfaces with thin taupe borders. */
+.finance-muji input,
+.finance-muji select,
+.finance-muji textarea {
+  background-color: #F7F4ED;
+  border-color: rgba(169, 154, 136, 0.55);
+  color: #393631;
+}
+.finance-muji input::placeholder { color: rgba(57, 54, 49, 0.4); }
+
+/* Primary buttons become muted terracotta; secondary buttons warm sand. */
+.finance-muji button.bg-forest { background-color: #B87961; }
+.finance-muji button.text-cream { color: #F7F4ED; }
+.finance-muji button.bg-surface { background-color: #E9E1D4; }
+
+/* Warm, calm chart strokes (Recharts SVG). */
+.finance-muji .recharts-cartesian-grid line { stroke: rgba(169, 154, 136, 0.3); }
+.finance-muji .recharts-text { fill: #393631; font-size: 11px; }
