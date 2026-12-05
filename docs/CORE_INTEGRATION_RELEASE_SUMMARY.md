@@ -1,6 +1,6 @@
 # Core integration release summary — feature/core-auth-household (Prompts 03–05)
 
-**Release-readiness review completed 2026-12-05. NOT published — commit/push/PR commands below are prepared for Developer 01 execution.** Status: implementation complete; focused security review performed (one defect found and corrected, see below); automated verification 267/267; basic live browser verification confirmed by Developer 01 (details below); remaining live acceptance scenarios listed as pending. Migration history reconciliation and cleanup remain separately authorised.
+**PUBLISHED 2026-12-05 on feature/core-auth-household as commit c77601a704b741f6d22312d31b0b66b5020227ed; Pull Request #3 is OPEN against main and has NOT been merged.** Status: implementation complete; focused security review performed (one defect found and corrected, see below); automated verification 267/267; basic live browser verification confirmed by Developer 01 (details below); remaining live acceptance scenarios listed as pending. Migration history reconciliation and cleanup remain separately authorised.
 
 ## Release review outcome (2026-12-05)
 
@@ -14,7 +14,7 @@ The documented failed-switch policy (retain previous household) did not match th
 
 ### Confirmed live browser results (Developer 01, 2026-12-05)
 
-- Genuine frontend Supabase login. 
+- Genuine frontend Supabase login.
 - Authenticated profile information displayed.
 - Existing household information displayed.
 - Household switcher visible.
@@ -31,13 +31,13 @@ Basic verification only — NOT full acceptance. The following remain PENDING li
 
 - Minimal pre-publication live test (if desired): one full login → household switch → logout cycle with two authorised households to confirm the corrected access-loss path does not regress basic switching.
 
-## Git preflight (release review, 2026-12-05)
+## Git preflight (release review, updated post-publication)
 
-- Branch: feature/core-auth-household; HEAD: aa5617e (original merged baseline, unchanged).
-- origin fetched successfully: origin/main STILL at aa5617e — main has NOT advanced, no integration risk from main.
-- Working tree: 40 modified/created paths (see inventory); 2 files removed (superseded Prompt 04 routing files).
+- Branch: feature/core-auth-household; HEAD: c77601a (Core publication commit on top of aa5617e).
+- At review time origin/main was still at aa5617e — main had NOT advanced, no integration risk.
+- The ACTUAL diff aa5617e..c77601a is **52 changed files: 34 added, 18 modified, 0 deleted** (verified with git diff --name-status; see inventory below). Earlier review-stage counts ("40 paths + 2 deletions") described the UNCOMMITTED worktree only and were inaccurate for the committed diff — corrected below.
 
-## Combined changes (Prompts 03–05, uncommitted working tree on aa5617e)
+## Combined changes (Prompts 03–05, committed as c77601a on aa5617e)
 
 ### Prompt 03 — Authentication and Session Management
 - `src/auth/` (AuthProvider, AuthContext, useAuth, auth.types, auth.service, index) — single onAuthStateChange subscription, getSession bootstrap + getUser server verification, generation-guarded profile loading from `public_profiles`, classified errors, StrictMode-safe.
@@ -51,15 +51,41 @@ Basic verification only — NOT full acceptance. The following remain PENDING li
 
 ### Prompt 05 — Active Household and Shared Member Context
 - `src/household/` provider (HouseholdProvider, HouseholdContext, useActiveHousehold, household-context.types): explicit 8-state model, validated selection (explicit → stored preference → smallest-id fallback), switching with synchronous invalidation, batched member retrieval, refresh semantics, identity/household isolation.
-- `HouseholdRequiredRoute` (`src/routes/`) + route restructure (household-dependent vs auth-only routes); `HouseholdSwitcher` (mobile header + desktop sidebar); setup/invitations pages provider-integrated; Prompt 04's temporary PostAuthRedirect/useMembershipRouting removed.
+- `HouseholdRequiredRoute` (`src/routes/`) + route restructure (household-dependent vs auth-only routes); `HouseholdSwitcher` (mobile header + desktop sidebar); setup/invitations pages provider-integrated. The temporary Prompt 04 files (`src/auth/PostAuthRedirect.tsx`, `src/auth/useMembershipRouting.ts`) were created and superseded WITHIN the development cycle only — they were never tracked in the aa5617e baseline, so they appear nowhere in the Git diff and are NOT deletions.
 
-## Exact changed-file inventory (versus aa5617e)
+## Exact changed-file inventory (git diff aa5617e..c77601a — 52 files: 34 added, 18 modified, 0 deleted)
 
-Modified (16): `DEVELOPMENT_PROGRESS.md`, `docs/SHARED_CONTRACTS.md`, `scripts/build-database-bundle.mjs`, `src/main.tsx`, `src/pages/LoginPage.tsx`, `src/pages/NotFoundPage.tsx`, `src/pages/RegisterPage.tsx`, `src/pages/index.ts`, `src/routes/ProtectedRoute.tsx`, `src/routes/routes.tsx`, `src/tests/dev-preview.test.tsx`, `src/tests/migrations.test.ts`, `src/tests/routing.test.tsx`, `src/tests/shell.test.tsx`, `src/types/database.ts`, `src/components/layout/AppLayout.tsx`, `src/components/layout/Navigation.tsx`, `src/components/layout/index.ts`.
+Modified (18):
+- `DEVELOPMENT_PROGRESS.md`
+- `docs/SHARED_CONTRACTS.md`
+- `scripts/build-database-bundle.mjs`
+- `src/components/layout/AppLayout.tsx`
+- `src/components/layout/Navigation.tsx`
+- `src/components/layout/index.ts`
+- `src/main.tsx`
+- `src/pages/LoginPage.tsx`
+- `src/pages/NotFoundPage.tsx`
+- `src/pages/RegisterPage.tsx`
+- `src/pages/index.ts`
+- `src/routes/ProtectedRoute.tsx`
+- `src/routes/routes.tsx`
+- `src/tests/dev-preview.test.tsx`
+- `src/tests/migrations.test.ts`
+- `src/tests/routing.test.tsx`
+- `src/tests/shell.test.tsx`
+- `src/types/database.ts`
 
-Created: `src/auth/` (6 files), `src/household/` (8 files), `src/pages/AuthCallbackPage.tsx`, `src/pages/HouseholdSetupPage.tsx`, `src/pages/InvitationsPage.tsx`, `src/pages/ProfilePage.tsx`, `src/routes/safeRedirect.ts`, `src/routes/HouseholdRequiredRoute.tsx`, `src/components/layout/HouseholdSwitcher.tsx`, `src/tests/` (auth-harness, auth-provider, auth-pages, auth-callback, protected-routes, household-service, household-setup, invitations, household-provider, household-routing, household-integration — 11 files), `docs/CORE_INTEGRATION_RELEASE_SUMMARY.md`.
+Added (34):
+- `docs/CORE_INTEGRATION_RELEASE_SUMMARY.md`
+- `src/auth/`: AuthContext.ts, AuthProvider.tsx, auth.service.ts, auth.types.ts, index.ts, useAuth.ts (6)
+- `src/household/`: HouseholdContext.ts, HouseholdProvider.tsx, household-context.types.ts, household.errors.ts, household.service.ts, household.types.ts, index.ts, useActiveHousehold.ts (8)
+- `src/components/layout/HouseholdSwitcher.tsx`
+- `src/pages/AuthCallbackPage.tsx`, `HouseholdSetupPage.tsx`, `InvitationsPage.tsx`, `ProfilePage.tsx` (4)
+- `src/routes/HouseholdRequiredRoute.tsx`, `safeRedirect.ts` (2)
+- `src/tests/`: auth-callback.test.tsx, auth-harness.ts, auth-pages.test.tsx, auth-provider.test.tsx, contracts-compile.test.ts, household-integration.test.tsx, household-provider.test.tsx, household-routing.test.tsx, household-service.test.ts, household-setup.test.tsx, invitations.test.tsx, protected-routes.test.tsx (12)
+- (Count check: 1+6+8+1+4+2+12 = 34 ✓; 34+18 = 52 ✓)
 
-Removed: `src/auth/PostAuthRedirect.tsx`, `src/auth/useMembershipRouting.ts` (Prompt 04 temporary architecture, superseded by the shared provider).
+Deleted: none. `docs/AUTH_HOUSEHOLD_IMPLEMENTATION_PLAN.md` was edited during development but its committed content is byte-identical to the baseline, so it does not appear in the diff.
 
 ## New routes
 
@@ -103,42 +129,31 @@ See the consolidated acceptance plan in [DEVELOPMENT_PROGRESS.md](../DEVELOPMENT
 - Migration-history reconciliation ([MIGRATION_HISTORY_PLAN.md](MIGRATION_HISTORY_PLAN.md)) and controlled cleanup remain separately authorised gates.
 - Hosted concurrency remains untested (unchanged stance).
 
-## Publication procedure (exact commands — NOT executed, for Developer 01)
+## Publication record and post-merge procedure
 
-Branch note: feature/core-auth-household currently TRACKS origin/main, so the push must explicitly target the feature branch; a bare `git push` would target the wrong branch.
+Publication was EXECUTED by Developer 01 on 2026-12-05:
 
-Recommended commit message: `feat(core): integrate Supabase authentication and household context`
+- Commit: `c77601a` on `feature/core-auth-household` — "feat(core): integrate Supabase authentication and household context".
+- Pushed explicitly to `origin/feature/core-auth-household`.
+- Pull Request #3 opened against main: https://github.com/kaixin1133/Homi/pull/3 — **OPEN, NOT merged**.
 
-Commands (Git Bash; run in C:/Users/HP/Downloads/Hackathon/Homi-core-development):
+Post-publication corrections (2026-12-05, uncommitted in the current worktree — for the next authorised commit):
+
+- Removed trailing whitespace at line 17 of this document.
+- Removed an unnecessary blank line at EOF in `src/tests/auth-pages.test.tsx`.
+- Reconciled this document's file inventory against the actual git diff (52 files: 34 A / 18 M / 0 D).
+- Corrected the superseded Prompt 04 files description (never baseline-tracked, therefore not Git deletions).
+
+Steps remaining after PR review/approval:
 
 ~~~bash
-# 1. Stage all approved Core files. .env is git-ignored (cannot be staged);
-#    dist/ is ignored build output; no private evidence exists in the tree.
-git add -A
+# Verify the PR (web UI or):
+gh pr view 3 --repo kaixin1133/Homi
+gh pr diff 3 --repo kaixin1133/Homi --name-only   # expect the 52-file inventory above
 
-# 2. Inspect the staged diff BEFORE committing:
-git diff --cached --stat
-
-# 3. Verify the staged inventory (expect exactly the files listed above —
-#    including the two deletions of superseded Prompt 04 routing files):
-git diff --cached --name-status
-
-# 4. Create the Core commit:
-git commit -m "feat(core): integrate Supabase authentication and household context"
-
-# 5. Push EXPLICITLY to the feature branch (it tracks origin/main, so the
-#    refspec is mandatory):
-git push origin feature/core-auth-household:feature/core-auth-household
-
-# 6. Open the Pull Request into main (web UI, or with gh if installed):
-gh pr create --base main --head feature/core-auth-household   --title "feat(core): Supabase authentication and household context (Prompts 03-05)"   --body-file docs/CORE_INTEGRATION_RELEASE_SUMMARY.md
-
-# 7. Verify the Pull Request:
-gh pr view feature/core-auth-household
-gh pr diff feature/core-auth-household --name-only
+# Merge (Developer 01's decision, after approval):
+gh pr merge 3 --repo kaixin1133/Homi --merge
 ~~~
-
-Verification gates before executing: re-run the automated suite (all six commands must pass) and review `git diff --cached --name-status` against the inventory in this document.
 
 ## Potential shared-file conflicts with other developers' branches
 

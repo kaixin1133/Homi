@@ -272,4 +272,3 @@ describe('RegisterPage (mocked Supabase)', () => {
     expect(router.state.location.pathname).toBe('/register')
   })
 })
-

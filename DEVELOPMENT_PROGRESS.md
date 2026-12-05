@@ -10,7 +10,7 @@ Last updated: 5 December 2026 — Core integration release readiness review (Pro
 - Contract compile-verification tests added (documented context shapes match actual TypeScript exports).
 - Automated verification after review: lint PASS, typecheck PASS, **267/267 tests across 19 files**, build PASS, preview exclusion PASS, bundle PASS, manifest 8/8.
 - **Confirmed live (Developer 01)**: genuine login; profile displayed; existing household information displayed; switcher visible; setup/invitation pages accessible. **Basic verification only** — account isolation, invitation restrictions, registration confirmation, switching edge cases and other scenarios remain PENDING live acceptance (consolidated plan below).
-- Publication procedure with exact commands prepared in [the release summary](docs/CORE_INTEGRATION_RELEASE_SUMMARY.md) — NOT executed. Release recommendation: **GO** (no blockers; pending live scenarios are classified as pending acceptance, not defects).
+- **PUBLISHED**: commit `c77601a` pushed to `origin/feature/core-auth-household`; [PR #3](https://github.com/kaixin1133/Homi/pull/3) is OPEN against main and NOT merged. Post-publication documentation corrections applied in the working tree (whitespace/EOF fixes, inventory reconciliation: the actual diff aa5617e..c77601a is 52 files — 34 added, 18 modified, 0 deleted; the two superseded Prompt 04 files were never baseline-tracked, so they are not Git deletions). Awaiting merge approval.
 
 ## Authoritative current stage
 
