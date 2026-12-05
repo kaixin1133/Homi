@@ -92,21 +92,39 @@ export interface ChoresRepository {
    */
   matchesScope(scope: ChoresScope): boolean
 
-  createChore(scope: ChoresScope, draft: ChoresChoreDraft, members: ReadonlyArray<ChoresMemberView>): Promise<ChoresMutationResult>
+  createChore(
+    scope: ChoresScope,
+    draft: ChoresChoreDraft,
+    members: ReadonlyArray<ChoresMemberView>,
+    ids?: { choreId: string; assignmentId: string },
+  ): Promise<ChoresMutationResult>
 
   updateChore(scope: ChoresScope, choreId: string, draft: ChoresChoreDraft, members: ReadonlyArray<ChoresMemberView>): Promise<ChoresMutationResult>
 
   /** Archives a chore (retires open assignments, preserves completed history). */
   archiveChore(scope: ChoresScope, choreId: string): Promise<ChoresMutationResult>
 
-  applyAllocation(scope: ChoresScope, result: AllocationResult, dueDate: string, members: ReadonlyArray<ChoresMemberView>): Promise<ChoresMutationResult>
+  applyAllocation(
+    scope: ChoresScope,
+    result: AllocationResult,
+    dueDate: string,
+    members: ReadonlyArray<ChoresMemberView>,
+    assignmentId?: string,
+  ): Promise<ChoresMutationResult>
 
   /**
    * Assigns an open occurrence (chore + due date) to a member — the explicit
    * user action that turns an unassigned/missed occurrence into a real
    * assignment without duplicates.
    */
-  assignOccurrence(scope: ChoresScope, choreId: string, assigneeId: string, dueDate: string, members: ReadonlyArray<ChoresMemberView>): Promise<ChoresMutationResult>
+  assignOccurrence(
+    scope: ChoresScope,
+    choreId: string,
+    assigneeId: string,
+    dueDate: string,
+    members: ReadonlyArray<ChoresMemberView>,
+    assignmentId?: string,
+  ): Promise<ChoresMutationResult>
 
   completeChore(scope: ChoresScope, assignmentId: string): Promise<ChoresCompletionResult>
 

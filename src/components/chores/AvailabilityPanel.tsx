@@ -75,7 +75,7 @@ export function AvailabilityPanel({
     setReason('')
   }
 
-  const pendingFromOthers = requests.filter((r) => r.memberId !== currentUserId)
+  const pendingFromOthers = requests.filter((r) => r.memberId !== currentUserId && (r.status ?? (r.approved ? 'approved' : 'pending')) === 'pending')
 
   return (
     <div className="space-y-4">
@@ -200,19 +200,23 @@ function AvailabilityRow({
 }): ReactElement {
   const status = STATUS_PILL[request.status ?? (request.approved ? 'approved' : 'pending')] ?? STATUS_PILL.pending!
   return (
-    <li className="flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2.5">
+    <li className="availability-request">
+      <div className="availability-request__details">
         {!isOwn && <ChoreAvatar memberId={request.memberId} name={name} />}
-        <div className="min-w-0">
-          <p className="truncate text-sm text-[var(--chores-charcoal)]">
-            {name !== 'You' ? `${name} · ` : ''}
+        <div className="availability-request__copy">
+          <p className="availability-request__name">{name === 'You' ? 'Your request' : name}</p>
+          <p className="availability-request__period">
             {formatChoreDateLabel(request.startDate)} – {formatChoreDateLabel(request.endDate)}
-            {request.reason !== undefined ? ` · ${request.reason}` : ''}
           </p>
-          <ChorePill variant={status.variant}>{status.label}</ChorePill>
+          {request.reason?.trim() && (
+            <p className="availability-request__reason">{request.reason}</p>
+          )}
+          <div className="availability-request__status">
+            <ChorePill variant={status.variant}>{status.label}</ChorePill>
+          </div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="availability-request__actions">
         {showDecide && (
           <>
             <ChoreButton

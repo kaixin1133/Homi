@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactElement } from 'react'
 import { Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import type { ChoreCardData } from '../../types/chores-ui'
 import type { UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
+import type { ChoreFilterScope } from '../../components/chores/ChoreFilters'
 import { ChoreCard } from '../../components/chores'
 import { ChoreButton, ChoreEmpty } from '../../components/chores/ui'
 import { getChoreDayDiff } from '../../utils/chores/display'
@@ -48,21 +49,42 @@ export interface WeekViewProps {
   onOpen: (assignmentId: string) => void
   onToggle: (assignmentId: string) => void
   openCreate: (prefillDate?: string) => void
+  scope?: ChoreFilterScope
+  currentUserId?: string
   /** Assign action for virtual ("up for grabs") rows — explicit user action. */
   onAssign: (choreId: string, dueDate: string, missed: boolean) => void
 }
 
-export function WeekView({ chores, onOpen, onToggle, openCreate, onAssign }: WeekViewProps): ReactElement {
+export function WeekView({
+  chores,
+  onOpen,
+  onToggle,
+  openCreate,
+  onAssign,
+  scope = 'all',
+  currentUserId,
+}: WeekViewProps): ReactElement {
   const today = chores.state.currentDate
   // The visible week's anchor date. Defaults to today; week navigation moves
   // it; returning to the current week re-selects today via selected-date reset.
   const [weekAnchor, setWeekAnchor] = useState(today)
   const [selectedDate, setSelectedDate] = useState(today)
 
-  const week = useMemo(
+  const fullWeek = useMemo(
     () => buildWeekData(chores.state.chores, chores.state.assignments, weekAnchor),
     [chores.state.chores, chores.state.assignments, weekAnchor],
   )
+  const week = useMemo(() => {
+    if (scope === 'all') return fullWeek
+    const memberId = currentUserId ?? chores.state.currentUserId
+    return {
+      ...fullWeek,
+      days: fullWeek.days.map((day) => ({
+        ...day,
+        items: day.items.filter((item) => item.assigneeId === memberId),
+      })),
+    }
+  }, [fullWeek, scope, currentUserId, chores.state.currentUserId])
   const weekDates = useMemo(() => getWeekDates(weekAnchor), [weekAnchor])
 
   const goWeek = (direction: -1 | 1): void => {
@@ -81,11 +103,11 @@ export function WeekView({ chores, onOpen, onToggle, openCreate, onAssign }: Wee
 
   return (
     <div className="chores-fade space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="week-rangebar">
         <span className="text-sm text-[var(--chores-charcoal)]" data-testid="week-range">
           {formatRangeLabel(week.monday, week.sunday)}
         </span>
-        <span className="flex items-center gap-1">
+        <span className="week-rangebar__actions">
           <button
             type="button"
             onClick={() => goWeek(-1)}
@@ -159,7 +181,7 @@ function WeekMobile({
               aria-selected={isSelected}
               aria-label={`${WEEKDAY_LABELS[i]} ${formatDayNumber(day.date)}`}
               onClick={() => onSelectDay(day.date)}
-              className={`week-pill ${isToday ? 'week-pill--today' : ''} ${isSelected && !isToday ? 'week-pill--selected' : ''}`}
+              className={`week-pill ${isToday ? 'week-pill--today' : ''} ${isSelected ? 'week-pill--selected' : ''}`}
             >
               <span className="week-pill-day">{WEEKDAY_LABELS[i]}</span>
               <span className="week-pill-date">{formatDayNumber(day.date)}</span>
@@ -215,12 +237,14 @@ function DayDetail({
   const cards = toCards(recorded, today)
   const weekday = WEEKDAY_LABELS[dayIndex(date)]
   return (
-    <div className="space-y-3">
-      <p className="chore-list-heading">
-        <span data-testid="week-day-heading">
-          {weekday} · {items.length === 1 ? '1 chore' : `${items.length} chores`}
-        </span>
-      </p>
+    <div className="week-day-detail">
+      <div className="week-day-head">
+        <p className="chore-list-heading">
+          <span data-testid="week-day-heading">
+            {weekday} · {items.length === 1 ? '1 chore' : `${items.length} chores`}
+          </span>
+        </p>
+      </div>
       {items.length === 0 ? (
         <ChoreEmpty
           title="Nothing planned for this day"

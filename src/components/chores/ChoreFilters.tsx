@@ -1,16 +1,13 @@
-import type { ChoreStatus } from '../../types/chores'
-
 export type ChoreFilterScope = 'all' | 'mine'
 
 export interface ChoreFilter {
   scope: ChoreFilterScope
-  status: ChoreStatus | 'all'
 }
 
 export interface ChoreFiltersProps {
   value: ChoreFilter
   onChange: (filter: ChoreFilter) => void
-  counts: { all: number; pending: number; completed: number; overdue: number; mine: number }
+  counts: { all: number; mine: number }
 }
 
 /**

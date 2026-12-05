@@ -216,12 +216,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     (draft: ChoreDraft): MutationResult => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
-      const outcome = ops.createChore(state, draft, newLocalIds())
+      const ids = newLocalIds()
+      const outcome = ops.createChore(state, draft, ids)
       if (!outcome.ok) return outcome
       if (!commitIfCurrent(outcome, scope)) {
         return { ok: false, message: 'Your household changed — this view is no longer active.' }
       }
-      void repository.createChore(scope, draft, memberViews)
+      void repository.createChore(scope, draft, memberViews, ids)
       return { ok: true }
     },
     [state, currentScope, commitIfCurrent, repository, memberViews],
@@ -261,12 +262,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     (choreId: string, assigneeId: string, dueDate: string): MutationResult => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
-      const outcome = ops.applyAssignmentToState(state, choreId, assigneeId, dueDate, newLocalIds().assignmentId)
+      const assignmentId = newLocalIds().assignmentId
+      const outcome = ops.applyAssignmentToState(state, choreId, assigneeId, dueDate, assignmentId)
       if (!outcome.ok) return outcome
       if (!commitIfCurrent(outcome, scope)) {
         return { ok: false, message: 'Your household changed — this view is no longer active.' }
       }
-      void repository.assignOccurrence(scope, choreId, assigneeId, dueDate, memberViews)
+      void repository.assignOccurrence(scope, choreId, assigneeId, dueDate, memberViews, assignmentId)
       return { ok: true }
     },
     [state, currentScope, commitIfCurrent, repository, memberViews],
@@ -283,12 +285,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     (draft: ops.AvailabilityDraft): MutationResult => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
-      const outcome = ops.submitAvailability(state, currentUserId, draft, nextDemoId('avail'))
+      const availabilityId = nextDemoId('avail')
+      const outcome = ops.submitAvailability(state, currentUserId, draft, availabilityId)
       if (!outcome.ok) return outcome
       if (!commitIfCurrent(outcome, scope)) {
         return { ok: false, message: 'Your household changed — this view is no longer active.' }
       }
-      void repository.submitAvailability(scope, currentUserId, draft, nextDemoId('avail'))
+      void repository.submitAvailability(scope, currentUserId, draft, availabilityId)
       return { ok: true }
     },
     [state, currentUserId, currentScope, commitIfCurrent, repository],
@@ -316,12 +319,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     (assignmentId: string, targetMemberId: string): MutationResult => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
-      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, nextDemoId('exch'))
+      const exchangeId = nextDemoId('exch')
+      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, exchangeId)
       if (!outcome.ok) return outcome
       if (!commitIfCurrent(outcome, scope)) {
         return { ok: false, message: 'Your household changed — this view is no longer active.' }
       }
-      void repository.requestExchange(scope, assignmentId, targetMemberId, nextDemoId('exch'))
+      void repository.requestExchange(scope, assignmentId, targetMemberId, exchangeId)
       return { ok: true }
     },
     [state, currentScope, commitIfCurrent, repository],
@@ -413,12 +417,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     (result: AllocationResult, dueDate: string): MutationResult => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
-      const outcome = ops.applyAllocationToState(state, result, dueDate, newLocalIds().assignmentId)
+      const assignmentId = newLocalIds().assignmentId
+      const outcome = ops.applyAllocationToState(state, result, dueDate, assignmentId)
       if (!outcome.ok) return outcome
       if (!commitIfCurrent(outcome, scope)) {
         return { ok: false, message: 'Your household changed — this view is no longer active.' }
       }
-      void repository.applyAllocation(scope, result, dueDate, memberViews)
+      void repository.applyAllocation(scope, result, dueDate, memberViews, assignmentId)
       return { ok: true }
     },
     [state, currentScope, commitIfCurrent, repository, memberViews],

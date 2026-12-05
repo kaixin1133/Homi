@@ -16,6 +16,8 @@ import {
 } from '../utils/chores'
 import { getOccurrences } from '../utils/chores/recurrence'
 import { addDays, compareChoreDates, isValidChoreDate } from '../utils/chores/dates'
+import { getPointValueError } from '../utils/chores/contribution'
+import { validateRecurrence } from '../utils/chores/recurrence'
 import { isChoreArchived } from '../types/chores'
 import type { ChoresMemberView, ChoresScope, ChoresSnapshot } from './repository-types'
 
@@ -410,6 +412,20 @@ export interface ChoresDraftInput {
   recurrencePattern: Chore['recurrence']['pattern']
 }
 
+/** Validates chore invariants at the shared operation boundary, not only in the form. */
+function getChoreDraftError(draft: ChoresDraftInput): string | null {
+  const title = draft.title.trim()
+  if (title.length === 0) return 'Give the chore a title.'
+  if (title.length > 80) return 'Keep the title under 80 characters.'
+  if (draft.description.trim().length > 500) return 'Keep the description under 500 characters.'
+  if (!isValidChoreDate(draft.dueDate)) return 'Enter a valid date (YYYY-MM-DD).'
+  const pointsError = getPointValueError(draft.workloadPoints, 'Workload points')
+  if (pointsError !== null) return 'Workload points must be a whole number of 0 or more.'
+  const recurrenceError = validateRecurrence(draft.dueDate, { pattern: draft.recurrencePattern })
+  if (recurrenceError !== null) return recurrenceError.message
+  return null
+}
+
 /**
  * Creates a chore and its first assignment. When `assigneeId` is null the
  * chore is created "up for grabs" with NO assignment row — unassigned is
@@ -420,16 +436,18 @@ export function createChore(
   draft: ChoresDraftInput,
   newIds: { choreId: string; assignmentId: string },
 ): ChoresMutationOutcome {
+  const draftError = getChoreDraftError(draft)
+  if (draftError !== null) return { ok: false, message: draftError }
   if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
   const chore: Chore = {
     id: newIds.choreId,
-    title: draft.title,
+    title: draft.title.trim(),
     workloadPoints: draft.workloadPoints,
     startDate: draft.dueDate,
     recurrence: { pattern: draft.recurrencePattern },
-    description: draft.description === '' ? undefined : draft.description,
+    description: draft.description.trim() === '' ? undefined : draft.description.trim(),
     archivedAt: null,
   }
   if (draft.assigneeId === null) {
@@ -464,9 +482,10 @@ export function createChore(
  * - Archived chores cannot be edited.
  * - The chore definition (title, description, points, recurrence, start date)
  *   is updated.
- * - OPEN assignments of this chore are updated in place (assignee, points),
- *   KEEPING each assignment's own due date. Completed assignments are never
- *   touched (history preservation).
+ * - OPEN assignments follow the new assignee and points. A one-time chore's
+ *   open assignment follows its edited date; recurring assignments keep their
+ *   explicit dates so existing commitments are not silently rescheduled.
+ *   Completed assignments are never touched (history preservation).
  * - Recurrence changes take effect for occurrence GENERATION only (the engine
  *   derives occurrences from the new definition); no duplicate occurrences
  *   can be created because occurrence identity is (choreId, dueDate) and open
@@ -484,6 +503,8 @@ export function updateChore(
   if (isChoreArchived(chore)) {
     return { ok: false, message: 'This chore is archived and can no longer be edited.' }
   }
+  const draftError = getChoreDraftError(draft)
+  if (draftError !== null) return { ok: false, message: draftError }
   if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
@@ -491,22 +512,25 @@ export function updateChore(
     c.id === choreId
       ? {
           ...c,
-          title: draft.title,
+          title: draft.title.trim(),
           workloadPoints: draft.workloadPoints,
           startDate: draft.dueDate,
           recurrence: { pattern: draft.recurrencePattern },
-          description: draft.description === '' ? undefined : draft.description,
+          description: draft.description.trim() === '' ? undefined : draft.description.trim(),
         }
       : c,
   )
-  // Open assignments follow the new definition (assignee/points) but KEEP
-  // their own due dates — one occurrence, one row, no duplication.
+  // Existing recurring assignments keep their dates as explicit commitments.
+  // A one-time task has only one occurrence, so changing its date moves its
+  // open assignment with it. Completed history is immutable.
+  const rescheduleOneTime = chore.recurrence.pattern === 'one-time' && draft.recurrencePattern === 'one-time'
   const assignments = state.assignments.map((a) =>
     a.choreId === choreId && a.completedDate === null
       ? {
           ...a,
           assigneeId: draft.assigneeId,
           workloadPoints: draft.workloadPoints,
+          ...(rescheduleOneTime ? { dueDate: draft.dueDate } : {}),
         }
       : a,
   )

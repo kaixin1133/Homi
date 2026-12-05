@@ -157,7 +157,7 @@
 
 .homi-bottomnav a[aria-current='page'],
 .homi-bottomnav button[aria-current='page'] {
-  color: var(--home-green);
+  color: var(--home-terracotta);
   font-weight: 600;
 }
 
@@ -254,7 +254,7 @@
   .homi-sidebar a[aria-current='page'],
   .homi-sidebar button[aria-current='page'] {
     background: var(--home-cream);
-    color: var(--home-green);
+    color: var(--home-terracotta);
     font-weight: 600;
   }
 

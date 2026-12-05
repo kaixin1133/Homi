@@ -1,6 +1,20 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
-_Last updated: 2026-12-05 (Developer 03 — Chores UI and Week View; Developer 01 — Core integration release readiness review)_
+## Chores mobile layout fixes (2026-12-06)
+
+- Redesigned time-away request rows as compact cards. Member name, full date range, optional reason, status, and decision controls now occupy clear separate areas; approve/reject controls stack below details on narrow screens and return to a horizontal layout on wider screens.
+- Constrained Chores select controls and wrappers to their available width (`box-sizing`, `min-width: 0`, and `max-width: 100%`). Replaced the browser-positioned select arrow with an inset Chores caret and increased text padding so both sit comfortably within the control.
+- Restored Everyone/Mine filters in Week view and applied the selected scope to weekly items. Added a regression test for visibility, scope behavior, and restoration.
+- Applied the approved Week-view visual direction using the existing MUJI cream, forest, sage, and terracotta palette. Selected day, today, and active filter states now have clearer separation; removed the unused status-filter state and counts.
+- Visual follow-up after user reported the changes were hard to see: grouped filters and List/Week into a raised toolbar, added a surfaced week-range navigator, increased selected-day contrast and task-row spacing, and added a date-specific quick-add control beside a non-empty day's heading. No palette changes.
+- Active-state color follow-up: replaced forest-green selected Chores buttons with deep terracotta; changed active preview navigation to amber and active preview-shell navigation text to terracotta. Cream and sage surfaces remain unchanged. Verified the rendered `/dev/chores` screen in the local browser.
+- Removed the extra plus button beside the selected Week-view day heading; the header Add chore action and empty-day action remain. Verification: lint, typecheck, 477/477 tests, production build, and `git diff --check` PASS. Build still reports the large main-chunk warning.
+- Follow-up logic review fixes: optimistic and repository mutations now share generated chore/assignment/availability/exchange IDs; one-time open assignments move when their due date changes; Week view retains explicitly assigned recurring dates after recurrence edits; draft invariants are also validated in the shared operations layer; the review queue shows only pending requests.
+- Added regression coverage for operation-level draft validation, one-time rescheduling, recurring assignment visibility after schedule edits, and stable repository IDs.
+- Verification: lint PASS; typecheck PASS; 477/477 tests PASS (27 files); production build PASS. Build reports a large-chunk warning (683.88 kB main JS), unrelated to these changes. `git diff --check` PASS.
+- Manual visual browser verification not performed.
+
+_Last updated: 2026-12-06 (Chores mobile layout fixes)_
 
 ## Release readiness review (2026-12-05, this session)
 

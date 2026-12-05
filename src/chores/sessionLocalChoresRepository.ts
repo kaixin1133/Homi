@@ -123,13 +123,13 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       )
     },
 
-    async createChore(scope, draft, members): Promise<ChoresMutationResult> {
+    async createChore(scope, draft, members, ids): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       memberViews = members
       const outcome = createChore(stateWithMembers(), draft, {
-        choreId: nextDemoId('chore'),
-        assignmentId: nextDemoId('asgn'),
+        choreId: ids?.choreId ?? nextDemoId('chore'),
+        assignmentId: ids?.assignmentId ?? nextDemoId('asgn'),
       })
       if (!outcome.ok) return outcome
       state = outcome.next
@@ -155,21 +155,21 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       return { ok: true }
     },
 
-    async assignOccurrence(scope, choreId, assigneeId, dueDate, members): Promise<ChoresMutationResult> {
+    async assignOccurrence(scope, choreId, assigneeId, dueDate, members, assignmentId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       memberViews = members
-      const outcome = applyAssignmentToState(stateWithMembers(), choreId, assigneeId, dueDate, nextDemoId('asgn'))
+      const outcome = applyAssignmentToState(stateWithMembers(), choreId, assigneeId, dueDate, assignmentId ?? nextDemoId('asgn'))
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }
     },
 
-    async applyAllocation(scope, result, dueDate, members): Promise<ChoresMutationResult> {
+    async applyAllocation(scope, result, dueDate, members, assignmentId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       memberViews = members
-      const outcome = applyAllocationToState(stateWithMembers(), result, dueDate, nextDemoId('asgn'))
+      const outcome = applyAllocationToState(stateWithMembers(), result, dueDate, assignmentId ?? nextDemoId('asgn'))
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }

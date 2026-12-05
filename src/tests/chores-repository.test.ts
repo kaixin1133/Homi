@@ -5,6 +5,7 @@ import { getOccurrences } from '../utils/chores/recurrence'
 import * as ops from '../chores/operations'
 import { createSessionLocalChoresRepository } from '../chores/sessionLocalChoresRepository'
 import type { ChoresMemberView, ChoresScope } from '../chores/repository-types'
+import { buildWeekData } from '../pages/chores/WeekViewData'
 
 /**
  * Stage 3 tests: the pure operations layer and the session-local repository
@@ -118,6 +119,37 @@ describe('operations — household identities', () => {
     expect(summary.memberId).toBe(ALICE)
     expect(summary.completedPoints).toBe(10)
     expect(summary.outstandingPoints).toBe(0)
+  })
+})
+
+describe('operations — draft validation and date edits', () => {
+  it('rejects invalid chore drafts at the shared operation boundary', () => {
+    const badDate = ops.createChore(makeState(), { ...draft(), dueDate: '2026-02-30' }, { choreId: 'c1', assignmentId: 'a1' })
+    const badPoints = ops.createChore(makeState(), { ...draft(), workloadPoints: -2 }, { choreId: 'c1', assignmentId: 'a1' })
+    const longTitle = ops.createChore(makeState(), { ...draft(), title: 'x'.repeat(81) }, { choreId: 'c1', assignmentId: 'a1' })
+    expect(badDate.ok).toBe(false)
+    expect(badPoints.ok).toBe(false)
+    expect(longTitle.ok).toBe(false)
+  })
+
+  it('moves the open assignment when a one-time chore date changes', () => {
+    const state: ops.ChoresState = {
+      ...makeState(),
+      chores: [chore('one-time', { startDate: '2026-12-05', recurrence: { pattern: 'one-time' } })],
+      assignments: [assignment('one-open', { choreId: 'one-time', dueDate: '2026-12-05' })],
+    }
+    const edited = ops.updateChore(state, 'one-time', { ...draft(), dueDate: '2026-12-08', recurrencePattern: 'one-time' })
+    expect(edited.ok).toBe(true)
+    if (!edited.ok) return
+    expect(edited.next.assignments[0]!.dueDate).toBe('2026-12-08')
+  })
+
+  it('shows existing recurring assignments when an edited recurrence no longer generates their date', () => {
+    const editedChore = chore('recurring', { startDate: '2026-12-05', recurrence: { pattern: 'weekly' } })
+    const existing = assignment('existing', { choreId: 'recurring', dueDate: '2026-12-03' })
+    const week = buildWeekData([editedChore], [existing], '2026-12-03')
+    const thursday = week.days.find((day) => day.date === '2026-12-03')!
+    expect(thursday.items.map((item) => item.id)).toEqual(['existing'])
   })
 })
 
@@ -565,6 +597,18 @@ describe('session-local repository — interface behavior and isolation', () => 
     const reloaded = await repo.load(scope)
     expect(reloaded.chores.length).toBe(1)
     expect(reloaded.assignments[0]!.assigneeId).toBe(BOB)
+  })
+
+  it('keeps optimistic and repository IDs aligned when creating a chore', async () => {
+    const repo = createSessionLocalChoresRepository()
+    const scope = scopeFor()
+    await repo.load(scope)
+    const ids = { choreId: 'optimistic-chore', assignmentId: 'optimistic-assignment' }
+    const created = await repo.createChore(scope, draft(), MEMBER_VIEWS, ids)
+    expect(created.ok).toBe(true)
+    const snapshot = await repo.load(scope)
+    expect(snapshot.chores[0]!.id).toBe(ids.choreId)
+    expect(snapshot.assignments[0]!.id).toBe(ids.assignmentId)
   })
 
   it('rejects mutations for a different household scope (isolation)', async () => {

@@ -6,7 +6,7 @@
  * without a recorded assignment are presented as "Up for grabs" rather than
  * creating assignment records. No state is mutated, no points awarded.
  */
-import type { Chore, ChoreAssignment, ChoreDateOnly } from '../../types/chores'
+import { isChoreArchived, type Chore, type ChoreAssignment, type ChoreDateOnly } from '../../types/chores'
 import { getOccurrences } from '../../utils/chores/recurrence'
 
 export interface WeekChoreItem {
@@ -53,6 +53,7 @@ export function buildWeekData(
     items: [],
   }))
   const byDate = new Map<string, WeekDay>(days.map((d) => [d.date, d]))
+  const scheduledKeys = new Set<string>()
 
   for (const chore of chores) {
     // One-time chores only appear on their start date.
@@ -61,6 +62,7 @@ export function buildWeekData(
       if (day === undefined) continue
       const recorded = assignments.find((a) => a.choreId === chore.id && a.dueDate === chore.startDate)
       day.items.push(toItem(chore, chore.startDate, recorded))
+      scheduledKeys.add(`${chore.id}:${chore.startDate}`)
       continue
     }
     const outcome = getOccurrences(chore, monday, sunday)
@@ -70,7 +72,26 @@ export function buildWeekData(
       if (day === undefined) continue
       const recorded = assignments.find((a) => a.choreId === chore.id && a.dueDate === date)
       day.items.push(toItem(chore, date, recorded))
+      scheduledKeys.add(`${chore.id}:${date}`)
     }
+  }
+
+  // An edit can change a recurring chore's future pattern while preserving
+  // already assigned occurrences. Keep those explicit assignments visible
+  // even when their dates no longer fall on the new recurrence pattern.
+  for (const assignment of assignments) {
+    const day = byDate.get(assignment.dueDate)
+    if (day === undefined) continue
+    const chore = chores.find((candidate) => candidate.id === assignment.choreId)
+    if (chore === undefined || isChoreArchived(chore)) continue
+    const key = `${chore.id}:${assignment.dueDate}`
+    if (scheduledKeys.has(key)) continue
+    day.items.push(toItem(chore, assignment.dueDate, assignment))
+    scheduledKeys.add(key)
+  }
+
+  for (const day of days) {
+    day.items.sort((a, b) => a.chore.title.localeCompare(b.chore.title) || a.id.localeCompare(b.id))
   }
   return { monday, sunday, days }
 }

@@ -53,16 +53,14 @@ export function useChoresPage(): ChoresPageContextValue {
   return value
 }
 
-/** Filters chore cards by scope (all/mine) and status. */
+/** Filters chore cards by household or current-member scope. */
 export function filterChoreCards(
   cards: ChoreCardData[],
   currentUserId: string,
   scope: 'all' | 'mine',
-  status: 'all' | 'pending' | 'completed' | 'overdue',
 ): ChoreCardData[] {
   return cards.filter((card) => {
     if (scope === 'mine' && card.assignment.assigneeId !== currentUserId) return false
-    if (status !== 'all' && card.status !== status) return false
     return true
   })
 }

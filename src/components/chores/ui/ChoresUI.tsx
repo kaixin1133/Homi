@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes, type InputHTMLAttributes } from 'react'
-import { X } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 
 /**
  * Chores-local presentation primitives for the MUJI-inspired redesign.
@@ -216,19 +216,22 @@ export const ChoreSelect = ({ label, hint, error, id, children, ...rest }: Chore
   const hintId = `${fieldId}-hint`
   const hasError = Boolean(error)
   return (
-    <div>
+    <div className="chore-field-wrap">
       <label htmlFor={fieldId} className="mb-1.5 block text-sm font-medium text-[var(--chores-charcoal)]">
         {label}
       </label>
-      <select
-        id={fieldId}
-        aria-invalid={hasError || undefined}
-        aria-describedby={error ? errorId : hint ? hintId : undefined}
-        className={fieldClasses(hasError ? 'error' : 'default')}
-        {...rest}
-      >
-        {children}
-      </select>
+      <div className="chore-select-control">
+        <select
+          id={fieldId}
+          aria-invalid={hasError || undefined}
+          aria-describedby={error ? errorId : hint ? hintId : undefined}
+          className={`${fieldClasses(hasError ? 'error' : 'default')} chore-select`}
+          {...rest}
+        >
+          {children}
+        </select>
+        <ChevronDown className="chore-select-icon" size={17} aria-hidden="true" />
+      </div>
       {hint && !error && (
         <p id={hintId} className="mt-1.5 text-xs text-[var(--chores-text-faint)]">
           {hint}

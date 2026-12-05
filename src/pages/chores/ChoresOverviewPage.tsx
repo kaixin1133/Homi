@@ -318,7 +318,7 @@ function ChoreGroupSection({
 function TodoSection() {
   const page = useChoresPage()
   const { chores, openDetail, completeChore, openAssign } = page
-  const [filter, setFilter] = useState<ChoreFilter>({ scope: 'all', status: 'all' })
+  const [filter, setFilter] = useState<ChoreFilter>({ scope: 'all' })
   const [view, setView] = useState<'list' | 'week'>('list')
 
   // Open (unassigned) occurrences of active chores, rendered as "up for
@@ -358,11 +358,8 @@ function TodoSection() {
   const counts = {
     all: chores.choreCards.length + openRows.length,
     mine: chores.choreCards.filter((c) => c.assignment.assigneeId === chores.state.currentUserId).length,
-    pending: chores.choreCards.filter((c) => c.status === 'pending').length + openRows.filter((r) => !r.missed).length,
-    completed: chores.choreCards.filter((c) => c.status === 'completed').length,
-    overdue: chores.choreCards.filter((c) => c.status === 'overdue').length + openRows.filter((r) => r.missed).length,
   }
-  const filtered = filterChoreCards(chores.choreCards, chores.state.currentUserId, filter.scope, 'all')
+  const filtered = filterChoreCards(chores.choreCards, chores.state.currentUserId, filter.scope)
   // Presentation-only collapse of missed daily/weekly occurrences.
   const { cards: collapsedCards, missedNotes } = useMemo(
     () => collapseRecurringOpenCards(filtered, chores.state.currentDate),
@@ -384,13 +381,11 @@ function TodoSection() {
 
   return (
     <div className="chores-fade space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        {view === 'list' ? (
+      <div className="todo-view-toolbar">
+        <div className="todo-view-toolbar__filters">
           <ChoreFilters value={filter} onChange={setFilter} counts={counts} />
-        ) : (
-          <span />
-        )}
-        <div className="chore-chips" role="group" aria-label="Chores view">
+        </div>
+        <div className="todo-view-toolbar__switch" role="group" aria-label="Chores view">
           <button
             type="button"
             aria-pressed={view === 'list'}
@@ -415,6 +410,8 @@ function TodoSection() {
           onOpen={openDetail}
           onToggle={handleToggle}
           openCreate={openCreateWithDate}
+          scope={filter.scope}
+          currentUserId={chores.state.currentUserId}
           onAssign={(choreId, dueDate, missed) => openAssign(choreId, dueDate, missed)}
         />
       ) : groups.length === 0 ? (

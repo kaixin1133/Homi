@@ -114,6 +114,27 @@ describe('To do section — grouped list', () => {
     expect(within(lateWrap).getAllByRole('button', { name: /details/i }).length).toBe(2)
   })
 
+  it('keeps Everyone and Mine available and applies them in Week view', async () => {
+    const user = userEvent.setup()
+    renderChoresPage()
+    await user.click(screen.getByRole('button', { name: /^week$/i }))
+
+    const everyone = screen.getByRole('button', { name: /^everyone/i })
+    const mine = screen.getByRole('button', { name: /^mine/i })
+    expect(everyone).toHaveAttribute('aria-pressed', 'true')
+    const everyoneCount = Number(screen.getByTestId('week-day-heading').textContent?.match(/(\d+) chores?/)?.[1])
+
+    await user.click(mine)
+    expect(mine).toHaveAttribute('aria-pressed', 'true')
+    const mineCount = Number(screen.getByTestId('week-day-heading').textContent?.match(/(\d+) chores?/)?.[1])
+    expect(mineCount).toBeLessThanOrEqual(everyoneCount)
+
+    await user.click(everyone)
+    expect(everyone).toHaveAttribute('aria-pressed', 'true')
+    const restoredCount = Number(screen.getByTestId('week-day-heading').textContent?.match(/(\d+) chores?/)?.[1])
+    expect(restoredCount).toBe(everyoneCount)
+  })
+
   it('collapses missed recurring occurrences into the latest row with a note', () => {
     renderChoresPage()
     // Wash the dishes is daily: Ben's missed 2 Dec occurrence collapsed into
