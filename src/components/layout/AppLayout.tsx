@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { BottomNav, SidebarNav } from './Navigation'
+import { HouseholdSwitcher } from './HouseholdSwitcher'
 import { NAV_ITEMS } from './nav-items'
 
 function titleForPath(pathname: string): string {
@@ -21,13 +22,16 @@ export function AppLayout() {
     <div className="flex min-h-dvh">
       <SidebarNav />
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile-only top header */}
+        {/* Mobile-only top header with the household switcher */}
         <header className="safe-top sticky top-0 z-30 border-b border-forest/10 bg-cream/95 backdrop-blur lg:hidden">
-          <div className="homi-container flex min-h-touch items-center py-1.5">
-            <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-control bg-forest text-xs font-bold text-cream">
+          <div className="homi-container flex min-h-touch items-center gap-3 py-1.5">
+            <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-control bg-forest text-xs font-bold text-cream">
               h
             </span>
-            <span className="ml-2 text-base font-bold text-forest">homi.</span>
+            <span className="shrink-0 text-base font-bold text-forest">homi.</span>
+            <div className="ml-auto w-40 sm:w-56">
+              <HouseholdSwitcher />
+            </div>
           </div>
         </header>
         <span className="sr-only" role="heading" aria-level={1}>

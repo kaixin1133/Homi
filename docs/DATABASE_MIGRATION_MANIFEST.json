@@ -1,0 +1,38 @@
+{
+  "manualDeploymentReported": true,
+  "historyReconciled": false,
+  "files": [
+    {
+      "path": "supabase/migrations/00001_core_tables.sql",
+      "sha256": "1348250cd2300ec3256af38b63e34951a8e0809852305a9ebdd580a67fa8a753"
+    },
+    {
+      "path": "supabase/migrations/00002_updated_at_triggers.sql",
+      "sha256": "6756e2086f4d4dc2033c127ad721f32063b1b825c7074e5f77bad5d45257ec93"
+    },
+    {
+      "path": "supabase/migrations/00003_rls_policies.sql",
+      "sha256": "faa984ec9425f40a673106e7e142bf6a4ed31f951e3021f40866ac23a3ffebd7"
+    },
+    {
+      "path": "supabase/migrations/00004_auto_profile.sql",
+      "sha256": "3d1350980a84cceb4cb8cf7cc0bf631ebbf2dba7b5e18a5afc83d491af56518c"
+    },
+    {
+      "path": "supabase/migrations/00005_security_corrections.sql",
+      "sha256": "5e381d0de6b0a816579b784443e2391d813e69d851882e8e06c2fc6529975bf2"
+    },
+    {
+      "path": "supabase/migrations/00006_hardened_profile_trigger.sql",
+      "sha256": "cb47a427e9ff19e3889029693f9ca0fad1ef1dc57ab914f3f4ff0a7a0847141e"
+    },
+    {
+      "path": "supabase/migrations/00007_database_recovery.sql",
+      "sha256": "186485b1eb48e45a26e3427cad2cae5ccc4def37ed59e341f6acf511176cb47a"
+    },
+    {
+      "path": "supabase/deploy_fresh_database.sql",
+      "sha256": "3c53b76a53224d42282012d25ac10794b0ac78fd2a50bd2d653cce8f6ea8d9b3"
+    }
+  ]
+}

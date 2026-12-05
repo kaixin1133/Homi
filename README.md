@@ -1,125 +1,43 @@
 # homi.
 
-**Make room for better living.**
+Make room for better living. Homi is a mobile-first shared living PWA for university students, built with React/Vite/TypeScript, Tailwind CSS and Supabase. The approved scope is in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md); working rules are in [AGENTS.md](AGENTS.md).
 
-Homi — An Intelligent Shared Living Management Application for University Students. A mobile-first Progressive Web Application (in progress) that helps roommates manage shared expenses, distribute household responsibilities fairly, coordinate shared resources and reduce conflicts.
+## Setup
 
-## Current Implementation Status
+Use Node.js 24 and npm with the committed lockfile:
 
-This project is in **Stage 1 — Project Foundation**. Completed so far:
+~~~powershell
+npm ci --ignore-scripts --no-audit --no-fund
+Copy-Item .env.example .env
+npm run dev
+~~~
 
-- React + Vite + TypeScript project scaffolding.
-- Tailwind CSS v4 design system with the Homi colour palette and Inter typography.
-- Reusable accessible UI components (buttons, inputs, card, status indicator, modal, loading/empty/error states, page header).
-- Mobile-first application shell: header, fixed bottom navigation (Home, Finance, Chores, Household, Profile) with ≥44px touch targets and safe-area support; desktop sidebar navigation.
-- Routing foundation with public routes (`/`, `/login`, `/register`), protected routes (`/home`, `/finance`, `/chores`, `/household`, `/profile`, `/household/setup`), a protected-route guard (currently always redirects to `/login` until Module 01 authentication is implemented), and a 404 page.
-- Supabase client foundation with safe missing-credential handling.
-- Currency (MYR, integer sen) and date (Asia/Kuala_Lumpur) formatting utilities with unit tests.
+Fill only the project URL and publishable/anon key in the ignored local environment file. Never put privileged keys, passwords or tokens in frontend configuration. The template is blank; getSupabase() safely returns null without configuration. Open the local URL printed by Vite.
 
-**Not implemented yet:** authentication, household management, and all 19 business modules. Placeholder pages are clearly labelled as development placeholders. See `DEVELOPMENT_PROGRESS.md` for the module-by-module status.
+## Commands
 
-## Technology Stack
-
-| Area | Technology |
+| Purpose | Command |
 |---|---|
-| Frontend | React 19, Vite 8, TypeScript 5.9 |
-| Styling | Tailwind CSS 4 (Vite plugin, CSS-first config) |
-| Routing | React Router 7 |
-| Backend / DB / Auth / Storage | Supabase (credentials not yet configured) |
-| Icons | Lucide React |
-| Charts | Recharts (installed, not yet used) |
-| Unit testing | Vitest + Testing Library (jsdom) |
-| E2E testing | Playwright (prepared, not yet used) |
-| Linting | ESLint 9 (typescript-eslint, react-hooks, react-refresh) |
-| Deployment target | Vercel |
+| Development | npm run dev |
+| Production preview | npm run preview |
+| Lint / typecheck | npm run lint / npm run typecheck |
+| Unit tests | npm run test |
+| Production build | npm run build |
+| Preview exclusion | node scripts/verify-preview-exclusion.mjs |
+| SQL bundle consistency | node scripts/build-database-bundle.mjs --check |
 
-## Prerequisites
+Current verification passes lint, typecheck, 102/102 unit tests, production build and development preview exclusion. [Sequential live validation](docs/LIVE_SUPABASE_VALIDATION_SUMMARY.md) records 120 grouped PASS checks, zero FAIL/current BLOCKED, including one local preservation check. Hosted concurrency was not tested; separate local PostgreSQL evidence covers ten schedules.
 
-- Node.js 18+ (developed and tested on Node 24).
-- npm 9+.
-- Git (optional; **not installed** on the current development machine — see Known Issues in `DEVELOPMENT_PROGRESS.md`).
+## Database and application status
 
-## Installation
+Seven migrations are already manually deployed to the intended Supabase project. **Never replay the initial migrations or deploy_fresh_database.sql there.** Sources are immutable; [the manifest](docs/DATABASE_MIGRATION_MANIFEST.json) preserves their hashes. Future automatic schema pushes require separately approved [migration-history adoption](docs/MIGRATION_HISTORY_PLAN.md).
 
-```bash
-npm install
-```
+The shared core supplies profiles, households, membership, invitations, a safe public-profile view, authorised RPCs and typed client/contracts. See [schema and security](supabase/README.md) and [shared contracts](docs/SHARED_CONTRACTS.md). [Local validation](docs/DATABASE_VALIDATION.md) distinguishes executable PostgreSQL tests from simulated Auth and hosted tests.
 
-## Local Development Commands
+Frontend Auth UI/providers, the confirmation callback and active-household context are not implemented; production protected routes still redirect to login. Feature implementations remain on their owning branches and feature schemas require review. Existing DEV previews are inherited from main, unchanged and excluded from production. See [preview instructions](docs/DEV_PREVIEWS.md) and [future Auth/context work](docs/AUTH_HOUSEHOLD_IMPLEMENTATION_PLAN.md).
 
-```bash
-npm run dev         # Start the Vite dev server (local development)
-npm run preview     # Preview the production build locally
-```
+## Project structure and release
 
-## Testing Commands
+Application code is under src; shared database types are under src/types and the configured client under src/services. SQL sources/verification/local fixtures are under supabase; local tooling is under scripts; validation and team contracts are under docs. Local bootstrap/behavioural SQL must never be run on the managed project. Binaries, private state, exact live fixture targets and build output are excluded from publication.
 
-```bash
-npm run test        # Run Vitest unit tests (single run)
-npm run test:watch  # Run Vitest in watch mode
-npm run test:e2e    # Run Playwright e2e tests (none written yet; requires `npx playwright install`)
-npm run lint        # Run ESLint
-npm run typecheck   # Run TypeScript type checking (tsc -b)
-npm run build       # Type-check + production build (tsc -b && vite build)
-```
-
-## Environment Configuration
-
-Supabase credentials are **not yet configured**. The application starts and runs without them; database-dependent functionality will report a clear configuration error until they are provided.
-
-To configure later (when the Supabase project is created):
-
-1. Copy `.env.example` to `.env`:
-   ```bash
-   cp .env.example .env
-   ```
-2. Fill in the values from your Supabase project settings (Settings → API):
-   ```
-   VITE_SUPABASE_URL=https://<your-project>.supabase.co
-   VITE_SUPABASE_ANON_KEY=<your-anon-public-key>
-   ```
-3. Restart the dev server.
-
-**Security notes:**
-- Only the `anon` (public) key belongs in frontend code. Never put the `service_role` key, database passwords, or other privileged credentials in `.env` files used by the frontend.
-- `.env` and `.env.local` are git-ignored. `.env.example` is committed as documentation.
-
-## Project Structure
-
-```
-├── index.html
-├── package.json
-├── vite.config.ts          # Vite + Tailwind + Vitest configuration
-├── tsconfig*.json           # TypeScript project references
-├── eslint.config.js
-├── playwright.config.ts
-├── .env.example
-├── e2e/                     # Playwright e2e tests (empty — future)
-└── src/
-    ├── components/
-    │   ├── ui/              # Reusable generic UI components
-    │   └── layout/          # App shell, navigation
-    ├── pages/               # Route-level page components
-    ├── routes/              # Router, route table, protected route guard
-    ├── services/            # Supabase client configuration
-    ├── styles/              # Global styles + design tokens (Tailwind)
-    ├── tests/               # Vitest unit tests
-    ├── utils/               # Currency/date formatting utilities
-    └── main.tsx             # Application entry point
-```
-
-## Documentation
-
-- `PROJECT_CONTEXT.md` — the complete approved project specification (scope, design system, business rules, constraints). **This is the main specification.**
-- `DEVELOPMENT_PROGRESS.md` — current development stage, per-module status, test results, known issues.
-- `AGENTS.md` — concise instructions for future coding sessions.
-
-## Future Supabase Configuration Requirements
-
-Before Module 01 (Authentication and Household Management) can be connected, the following are required:
-
-1. A Supabase project with Auth enabled (email/password provider).
-2. `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` configured in `.env`.
-3. Database tables and Row Level Security policies (to be designed and implemented in later prompts).
-
-No database tables or migrations exist yet.
+The [release review](docs/DATABASE_RELEASE_REVIEW.md) records base compatibility and current checks. [Publication commands](docs/DATABASE_PUBLICATION_PLAN.md), [history adoption](docs/MIGRATION_HISTORY_PLAN.md) and [test-data cleanup](docs/CONTROLLED_TEST_DATA_CLEANUP.md) are distinct, separately authorised operations. No publication or database operation is implied by this documentation.

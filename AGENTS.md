@@ -18,7 +18,7 @@ Progress status lives in **DEVELOPMENT_PROGRESS.md** — read it before starting
 4. **Reuse, don't duplicate.** Use existing components (`src/components/ui`), utilities (`src/utils`), and the Supabase client (`src/services/supabase.ts`) before creating anything new.
 5. **No fake functionality.** No hardcoded sample data standing in for real features, no placeholder presented as complete, no fabricated credentials. Placeholders must be clearly labelled.
 6. **Never commit secrets.** `.env*` is git-ignored; keep it that way. Only the anon key ever reaches frontend code.
-7. **Don't commit or push** unless explicitly instructed. (Note: Git is not currently installed on the dev machine.)
+7. **Don't commit or push** unless explicitly instructed. (Git is installed at `C:\Program Files\Git`; fresh shells may need it re-added to PATH.)
 8. **Verify honestly.** Run `npm run lint && npm run typecheck && npm run test && npm run build`; report actual results, including failures.
 
 ## Conventions
@@ -29,7 +29,8 @@ Progress status lives in **DEVELOPMENT_PROGRESS.md** — read it before starting
 - **Spacing/radius:** `rounded-card` for cards, `rounded-control` for buttons/inputs, `min-h-touch` (44px) for all interactive targets.
 - **Components:** Accessible, typed props interfaces, forwardRef on form controls. Business logic stays out of `components/ui`.
 - **Navigation:** Five tabs (Home, Finance, Chores, Household, Profile) defined in `src/components/layout/nav-items.ts`. Routes in `src/routes/routes.tsx`; protected routes wrap `AppLayout` in `ProtectedRoute`.
-- **Supabase:** Always call `getSupabase()` and handle the `null` (unconfigured) case by showing `SUPABASE_CONFIG_ERROR` — never assume configuration.
+- **Supabase:** Always call `getSupabase()` and handle the `null` (unconfigured) case by showing `SUPABASE_CONFIG_ERROR` — never assume configuration. Credentials live only in `.env` (git-ignored); the tracked `.env.example` stays blank.
+- **Database:** Shared row types live in `src/types/database.ts` — never redeclare `Profile`, `Household`, `HouseholdMember`, `HouseholdInvitation`, or `HouseholdRole` in feature modules. Schema changes go through new sequential files in `supabase/migrations/` (never edit an applied migration) and must be documented in `supabase/README.md`. Every new table requires RLS gated by `public.is_household_member()` / `public.is_household_admin()`. Do not claim migrations are deployed without dashboard verification.
 - **ESLint:** react-refresh requires components and constants in separate files — keep non-component exports (route tables, nav arrays) out of `.tsx` component files.
 
 ## Commands
@@ -42,9 +43,11 @@ npm run typecheck   # tsc -b
 npm run build       # typecheck + production build
 ```
 
-## Current State (Stage 1 — Foundation)
+## Current State — Database Foundation
 
-- App shell, navigation, routing, design system, UI component library, and formatting utilities are done and tested (38 unit tests passing).
-- Authentication, database tables, and all 19 business modules are **not implemented**. The `/login` and `/register` forms are visual shells; `ProtectedRoute` always redirects to `/login`.
-- Supabase credentials are not configured (`.env.example` documents what's needed).
-- Playwright is installed and configured but has no tests yet (run `npx playwright install` before first e2e use).
+- Seven core migrations were deployed manually. Do not replay them or the fresh-install bundle. Preserve [the source manifest](docs/DATABASE_MIGRATION_MANIFEST.json).
+- Sequential live validation: 32 preserved A/B groups + 87 new hosted checks + one local preservation check = 120 PASS, zero FAIL/current BLOCKED; the old suite summary is excluded. See [the sanitised summary](docs/LIVE_SUPABASE_VALIDATION_SUMMARY.md).
+- Candidate checks pass lint/typecheck/102 unit tests/build/production preview exclusion. Hosted concurrency is untested; local PostgreSQL evidence is separate.
+- Auth UI/providers/callback, active-household context and feature schemas are unimplemented. Existing development previews remain unchanged.
+- Original dirty foundation worktree must be preserved. The isolated candidate is detached at b015178 until explicit publication approval. User-provided authenticated CMD evidence confirms remote main at that same base; local refs agree. Do not retry environment-limited authentication unnecessarily.
+- History reconciliation and controlled cleanup are prepared, not executed. Each requires separate approval. See [release review](docs/DATABASE_RELEASE_REVIEW.md) and [publication plan](docs/DATABASE_PUBLICATION_PLAN.md).
