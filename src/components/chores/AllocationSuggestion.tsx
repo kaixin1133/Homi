@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Sparkles, UserRound } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import type { AllocationResult, ChoreMemberInput, Chore } from '../../types/chores'
 import type { DemoMember } from '../../types/chores-ui'
-import { Button, Card, EmptyState, StatusIndicator } from '../ui'
+import { ChoreAvatar, ChoreButton, ChoreEmpty, ChorePanel, ChorePill, ChoreSelect, ChoreField } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
 import { isDateInRange } from '../../utils/chores/dates'
 
@@ -18,9 +18,10 @@ export interface AllocationSuggestionProps {
 }
 
 /**
- * Fair allocation UI: uses the existing deterministic engine via onSuggest.
- * The explanation text is the engine's own AllocationExplanation.message —
- * never re-computed or invented here.
+ * Fair share UI ("Who's next?"): uses the existing deterministic engine via
+ * onSuggest. The explanation text is the engine's own
+ * AllocationExplanation.message — never re-computed or invented here. Member
+ * rows show fixed-colour avatars; away members get a small "Away" chip.
  */
 export function AllocationSuggestion({
   chores,
@@ -58,150 +59,136 @@ export function AllocationSuggestion({
 
   if (chores.length === 0) {
     return (
-      <Card title="Fair allocation">
-        <EmptyState
-          title="No chores to allocate"
-          description="Create a chore first, then ask homi. who should take it."
+      <ChorePanel label="Fair share">
+        <ChoreEmpty
+          title="Nothing to hand over yet"
+          description="Add a chore first, then ask who should take it."
+          art="leaf"
         />
-      </Card>
+      </ChorePanel>
     )
   }
 
   return (
     <div className="space-y-4">
-      <Card title="Suggest a fair assignment">
+      <ChorePanel label="Fair share">
         <form className="space-y-3" onSubmit={handleSubmit}>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-forest">Chore</span>
-            <select
-              value={choreId}
-              onChange={(e) => {
-                setChoreId(e.target.value)
-                setResult(null)
-                setApplied(null)
-              }}
-              className="w-full min-h-touch rounded-control border border-forest/25 bg-white px-3.5 py-2.5 text-sm text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage"
-            >
-              <option value="">Choose a chore…</option>
-              {chores.map((chore) => (
-                <option key={chore.id} value={chore.id}>
-                  {chore.title} ({chore.workloadPoints} pts)
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-forest">Due date</span>
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => {
-                setDueDate(e.target.value)
-                setResult(null)
-                setApplied(null)
-              }}
-              className="w-full min-h-touch rounded-control border border-forest/25 bg-white px-3.5 py-2.5 text-sm text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage"
-            />
-          </label>
-          <Button type="submit" disabled={choreId === ''} className="w-full">
-            <Sparkles size={16} aria-hidden="true" />
-            Suggest assignee
-          </Button>
+          <ChoreSelect
+            label="Chore"
+            value={choreId}
+            onChange={(e) => {
+              setChoreId(e.target.value)
+              setResult(null)
+              setApplied(null)
+            }}
+          >
+            <option value="">Choose a chore…</option>
+            {chores.map((chore) => (
+              <option key={chore.id} value={chore.id}>
+                {chore.title} ({chore.workloadPoints} pts)
+              </option>
+            ))}
+          </ChoreSelect>
+          <ChoreField
+            label="Due date"
+            type="date"
+            value={dueDate}
+            onChange={(e) => {
+              setDueDate(e.target.value)
+              setResult(null)
+              setApplied(null)
+            }}
+          />
+          <ChoreButton type="submit" disabled={choreId === ''} className="w-full">
+            <Sparkles size={15} aria-hidden="true" />
+            Suggest someone
+          </ChoreButton>
         </form>
-      </Card>
+      </ChorePanel>
 
       {result !== null && (
-        <Card title="Suggestion">
+        <ChorePanel label="Suggestion" className="chores-fade">
           {result.outcome !== 'assigned' ? (
             <div role="status" className="space-y-2">
-              <StatusIndicator tone="warning">No eligible member</StatusIndicator>
-              <p className="text-sm text-forest/80">{result.reason}</p>
-              <p className="text-xs text-forest/60">
-                No assignment was made. homi. never silently assigns a chore when nobody is eligible.
+              <ChorePill variant="attention">No one free right now</ChorePill>
+              <p className="text-sm leading-relaxed text-[var(--chores-charcoal)]">{result.reason}</p>
+              <p className="text-xs text-[var(--chores-text-faint)]">
+                No one was given the chore — it stays up for grabs.
               </p>
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-center gap-3 rounded-control bg-mint px-3 py-2.5">
-                <UserRound size={20} aria-hidden="true" className="shrink-0 text-forest" />
+              <div className="chores-fade flex items-center gap-3 rounded-xl bg-[var(--chores-terracotta-tint)] px-3.5 py-3">
+                <ChoreAvatar
+                  memberId={result.assignedMemberId!}
+                  name={memberName(result.assignedMemberId!)}
+                  size="md"
+                />
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-forest/60">Suggested assignee</p>
-                  <p className="truncate text-base font-bold text-forest" data-testid="allocation-assignee">
+                  <p className="text-xs text-[var(--chores-text-soft)]">Next up</p>
+                  <p className="truncate text-base text-[var(--chores-charcoal)]" data-testid="allocation-assignee">
                     {memberName(result.assignedMemberId!)}
                   </p>
                 </div>
               </div>
               {result.explanation !== null && (
-                <div className="rounded-control border border-forest/10 bg-surface px-3 py-2.5">
-                  <p className="text-xs font-semibold text-forest/70">Why this member?</p>
-                  <p className="mt-1 text-sm text-forest/80" data-testid="allocation-explanation">
+                <div className="chores-fade rounded-xl border border-[var(--chores-hairline)] bg-[var(--chores-sand-tint)] px-3.5 py-3">
+                  <p className="chore-panel-title">Why {memberName(result.assignedMemberId!)}?</p>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[var(--chores-charcoal)]" data-testid="allocation-explanation">
                     {result.explanation.message}
                   </p>
-                  <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-forest/70">
-                    <div>
-                      <dt className="inline text-forest/60">Load score: </dt>
-                      <dd className="inline font-medium">{result.explanation.loadScore}</dd>
-                    </div>
-                    <div>
-                      <dt className="inline text-forest/60">Eligible members: </dt>
-                      <dd className="inline font-medium">{result.explanation.eligibleMemberCount}</dd>
-                    </div>
-                    <div>
-                      <dt className="inline text-forest/60">Completed: </dt>
-                      <dd className="inline font-medium">{result.explanation.completedPoints} pts</dd>
-                    </div>
-                    <div>
-                      <dt className="inline text-forest/60">Outstanding: </dt>
-                      <dd className="inline font-medium">{result.explanation.outstandingPoints} pts</dd>
-                    </div>
-                  </dl>
                 </div>
               )}
               {applied !== null ? (
-                <p role="status" className="text-sm font-medium text-forest">
-                  Applied — {memberName(applied)} now has this chore (demo state only).
+                <p role="status" className="chores-fade text-sm text-[var(--chores-charcoal)]">
+                  Done — {memberName(applied)} now has this chore.
                 </p>
               ) : (
-                <Button onClick={handleApply} className="w-full">
+                <ChoreButton onClick={handleApply} className="w-full">
                   Apply this assignment
-                </Button>
+                </ChoreButton>
               )}
               {applyError !== null && (
-                <p role="alert" className="text-sm text-red-700">
+                <p role="alert" className="text-sm text-[var(--chores-error)]">
                   {applyError}
                 </p>
               )}
             </div>
           )}
-        </Card>
+        </ChorePanel>
       )}
 
-      <Card title="Household workload">
-        <ul className="space-y-2.5">
+      <ChorePanel label="Everyone's load">
+        <ul className="space-y-3">
           {memberInputs.map((input) => {
             const unavailable = input.availability.some(
               (av) => av.approved && isDateInRange(dueDate, av.startDate, av.endDate),
             )
             return (
               <li key={input.memberId} className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-forest">{memberName(input.memberId)}</p>
-                  <p className="text-xs text-forest/60">
-                    {input.completedPoints} completed · {input.outstandingPoints} outstanding
-                  </p>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <ChoreAvatar
+                    memberId={input.memberId}
+                    name={memberName(input.memberId)}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm text-[var(--chores-charcoal)]">{memberName(input.memberId)}</p>
+                    <p className="text-xs text-[var(--chores-text-faint)]">
+                      {input.completedPoints} earned · {input.outstandingPoints} to do
+                    </p>
+                  </div>
                 </div>
-                <span className="shrink-0 text-xs font-semibold text-forest/70">
-                  {input.completedPoints + input.outstandingPoints} load
-                </span>
-                {unavailable && <StatusIndicator tone="warning">Away</StatusIndicator>}
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="chore-chip chore-chip--quiet">
+                    {input.completedPoints + input.outstandingPoints} load
+                  </span>
+                  {unavailable && <ChorePill variant="away">Away</ChorePill>}
+                </div>
               </li>
             )
           })}
         </ul>
-        <p className="mt-3 text-xs text-forest/50">
-          Members marked "Away" are excluded only when an approved availability period covers the chosen due date.
-        </p>
-      </Card>
+      </ChorePanel>
 
       {members.length > 0 && (
         <p className="sr-only" aria-live="polite">

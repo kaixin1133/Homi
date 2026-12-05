@@ -3,8 +3,8 @@ import type { Chore, ChoreAssignment } from '../../types/chores'
 import type { DemoMember } from '../../types/chores-ui'
 import { getOccurrences } from '../../utils/chores/recurrence'
 import { compareChoreDates } from '../../utils/chores/dates'
-import { formatChoreDateLabel, getRecurrenceLabel } from '../../utils/chores/display'
-import { Card, EmptyState, StatusIndicator, type StatusTone } from '../ui'
+import { formatDueLabel, formatLateLabel, getRecurrenceLabel } from '../../utils/chores/display'
+import { ChoreAvatar, ChoreEmpty } from './ui'
 
 export interface ChoreScheduleProps {
   chores: Chore[]
@@ -13,7 +13,7 @@ export interface ChoreScheduleProps {
   currentDate: string
   /** Days ahead to show recurring occurrences for. */
   windowDays?: number
-  /** Days back to include, so overdue occurrences are visible. Default 7. */
+  /** Days back to include, so late occurrences are visible. Default 7. */
   lookbackDays?: number
   assigneeName: (memberId: string) => string
 }
@@ -21,20 +21,17 @@ export interface ChoreScheduleProps {
 interface ScheduleRow {
   chore: Chore
   dueDate: string
+  assigneeId: string | null
   assigneeName: string
   status: 'pending' | 'completed' | 'overdue'
-}
-
-const STATUS_TONES: Record<ScheduleRow['status'], StatusTone> = {
-  pending: 'info',
-  completed: 'success',
-  overdue: 'danger',
 }
 
 /**
  * Cleaning schedule: recurring chores expanded into occurrences via the
  * existing recurrence engine (getOccurrences), matched with recorded
- * assignments to derive each occurrence's status and assignee.
+ * assignments. Completed occurrences never show a late label — completion
+ * wins over the calendar. Friendly due labels; unassigned shows "Up for
+ * grabs" with a dashed checkbox, not an empty avatar.
  */
 export function ChoreSchedule({ chores, assignments, members, currentDate, windowDays = 28, lookbackDays = 7, assigneeName }: ChoreScheduleProps) {
   const windowEnd = useMemo(() => {
@@ -66,6 +63,7 @@ export function ChoreSchedule({ chores, assignments, members, currentDate, windo
         result.push({
           chore,
           dueDate,
+          assigneeId: matched?.assigneeId ?? null,
           assigneeName: matched !== undefined ? assigneeName(matched.assigneeId) : 'Unassigned',
           status,
         })
@@ -75,38 +73,52 @@ export function ChoreSchedule({ chores, assignments, members, currentDate, windo
   }, [chores, assignments, windowStart, windowEnd, currentDate, assigneeName])
 
   return (
-    <Card title="Cleaning schedule (next 4 weeks)">
+    <div className="space-y-1">
       {rows.length === 0 ? (
-        <EmptyState
-          title="No recurring chores"
-          description="Recurring cleaning tasks you add will appear here with their upcoming dates."
+        <ChoreEmpty
+          title="No repeating chores yet"
+          description="Repeating cleaning tasks you add will appear here with their upcoming dates."
+          art="calendar"
         />
       ) : (
-        <ol className="space-y-2.5">
-          {rows.map(({ chore, dueDate, assigneeName: who, status }) => (
-            <li
-              key={`${chore.id}-${dueDate}`}
-              className="flex items-center justify-between gap-3 border-b border-forest/5 pb-2.5 last:border-b-0 last:pb-0"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-forest">{chore.title}</p>
-                <p className="text-xs text-forest/60">
-                  {formatChoreDateLabel(dueDate)} · {who}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="rounded-full bg-cream px-2 py-0.5 text-xs font-medium text-forest/70">
-                  {getRecurrenceLabel(chore.recurrence.pattern)}
-                </span>
-                <StatusIndicator tone={STATUS_TONES[status]}>{status}</StatusIndicator>
-              </div>
-            </li>
-          ))}
+        <ol>
+          {rows.map(({ chore, dueDate, assigneeId, assigneeName: who, status }) => {
+            const done = status === 'completed'
+            const late = !done && status === 'overdue'
+            const unassigned = assigneeId === null
+            const dueLabel = done
+              ? formatDueLabel(dueDate, currentDate)
+              : late
+                ? formatLateLabel(dueDate, currentDate)
+                : formatDueLabel(dueDate, currentDate)
+            return (
+              <li
+                key={`${chore.id}-${dueDate}`}
+                className="flex items-center justify-between gap-3 border-b border-[var(--chores-hairline)] py-2 last:border-b-0"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className={`truncate text-sm ${done ? 'chore-row-title--done' : 'text-[var(--chores-charcoal)]'}`}>
+                    {chore.title}
+                  </p>
+                  <p className={`text-xs ${late ? 'chore-row-due--late' : 'text-[var(--chores-text-faint)]'}`}>
+                    {dueLabel} · {getRecurrenceLabel(chore.recurrence.pattern)}
+                  </p>
+                </div>
+                {unassigned ? (
+                  <span className="chore-pill chore-pill--pending shrink-0">Up for grabs</span>
+                ) : (
+                  <span title={who} className="shrink-0">
+                    <ChoreAvatar memberId={assigneeId} name={who} />
+                  </span>
+                )}
+              </li>
+            )
+          })}
         </ol>
       )}
       <p className="sr-only" aria-live="polite">
         {rows.length} scheduled occurrences for {members.length} household members.
       </p>
-    </Card>
+    </div>
   )
 }

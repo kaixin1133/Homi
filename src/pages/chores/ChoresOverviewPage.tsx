@@ -1,46 +1,45 @@
 import { useMemo, useState } from 'react'
-import { Info, Plus } from 'lucide-react'
-import { Button, EmptyState, Modal, PageHeader } from '../../components/ui'
+import { ChevronDown, Info, Plus } from 'lucide-react'
 import {
   AllocationSuggestion,
   ChoreCard,
   ChoreDetail,
   ChoreFilters,
   ChoreForm,
-  ChoresDashboard,
-  ChoreHistory,
-  ChoreSchedule,
   ContributionSummaryBoard,
+  ChoreHistory,
   type ChoreFilter,
 } from '../../components/chores'
-import { useChoresPage, filterChoreCards } from './chores-page-context'
+import { ChoreButton, ChoreSheet, ChoreAvatar } from '../../components/chores/ui'
+import '../../components/chores/ui/chores.css'
+import { useChoresPage, filterChoreCards, collapseRecurringOpenCards } from './chores-page-context'
 import { ChoresPageProvider } from './ChoresPageProvider'
+import { WeekView } from './WeekView'
 import type { ChoreFormValues } from '../../types/chores-ui'
 import type { ChoreDraft } from '../../hooks/useChoresDemoState'
+import type { ChoreCardData } from '../../types/chores-ui'
+import { getChoreDayDiff } from '../../utils/chores/display'
 
-type TabId = 'overview' | 'list' | 'schedule' | 'allocate' | 'contributions'
+type SectionId = 'todo' | 'next' | 'team'
 
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'list', label: 'Chore list' },
-  { id: 'schedule', label: 'Schedule' },
-  { id: 'allocate', label: 'Allocate' },
-  { id: 'contributions', label: 'Contributions' },
+const SECTIONS: Array<{ id: SectionId; label: string }> = [
+  { id: 'todo', label: 'To do' },
+  { id: 'next', label: "Who's next?" },
+  { id: 'team', label: 'Team' },
 ]
 
-function DemoBanner() {
-  return (
-    <p
-      role="note"
-      className="flex items-start gap-2 rounded-control border border-amber/40 bg-amber/10 px-3 py-2 text-xs text-forest"
-    >
-      <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
-      <span>
-        <strong className="font-semibold">Demo data.</strong> Fictional household (Amirah, Ben, Chloe,
-        Dev) — changes here are not saved.
-      </span>
-    </p>
-  )
+/**
+ * Date prefilled into the create form when opened from the Week View's
+ * "Add chore" action. Module-scoped because the overlay state has no
+ * payload slot; cleared after use.
+ */
+let createPrefillDate: string | null = null
+
+/** Takes and clears the pending prefill date for the next create form. */
+function takeCreatePrefill(): string | null {
+  const value = createPrefillDate
+  createPrefillDate = null
+  return value
 }
 
 function toDraft(values: ChoreFormValues): ChoreDraft {
@@ -54,6 +53,15 @@ function toDraft(values: ChoreFormValues): ChoreDraft {
   }
 }
 
+const EMPTY_CREATE_VALUES: ChoreFormValues = {
+  title: '',
+  description: '',
+  assigneeId: '',
+  dueDate: '',
+  workloadPoints: '',
+  recurrencePattern: 'one-time',
+}
+
 function Overlays() {
   const page = useChoresPage()
   const { chores, overlay } = page
@@ -64,9 +72,8 @@ function Overlays() {
         ? chores.state.assignments.find((a) => a.choreId === editing.id && a.completedDate === null)
         : undefined
     const initial: ChoreFormValues | undefined =
-      editing === undefined
-        ? undefined
-        : {
+      overlay.kind === 'edit' && editing !== undefined
+        ? {
             title: editing.title,
             description: '',
             assigneeId: editingAssignment?.assigneeId ?? '',
@@ -74,8 +81,15 @@ function Overlays() {
             workloadPoints: String(editing.workloadPoints),
             recurrencePattern: editing.recurrence.pattern,
           }
+        : overlay.kind === 'create' && createPrefillDate !== null
+          ? { ...EMPTY_CREATE_VALUES, dueDate: createPrefillDate }
+          : undefined
+    if (overlay.kind === 'create') {
+      // Consume the prefill the first time the create sheet opens.
+      takeCreatePrefill()
+    }
     return (
-      <Modal
+      <ChoreSheet
         open
         onClose={page.closeOverlay}
         title={overlay.kind === 'create' ? 'New chore' : 'Edit chore'}
@@ -87,7 +101,7 @@ function Overlays() {
           onSubmit={(values) => page.submitDraft(toDraft(values))}
           onCancel={page.closeOverlay}
         />
-      </Modal>
+      </ChoreSheet>
     )
   }
   if (overlay.kind === 'detail') {
@@ -108,40 +122,117 @@ function Overlays() {
   return null
 }
 
-function OverviewTab() {
-  const { chores } = useChoresPage()
-  const { state, choreCards, currentUserSummary, history, memberName } = chores
-  const pending = useMemo(() => choreCards.filter((c) => c.status === 'pending'), [choreCards])
-  const overdue = useMemo(() => choreCards.filter((c) => c.status === 'overdue'), [choreCards])
-  const completed = useMemo(() => choreCards.filter((c) => c.status === 'completed'), [choreCards])
-  const upcoming = pending
-  const allocationHint = useMemo(() => {
-    const rows = chores.contributionRows
-    if (rows.length === 0) return null
-    const lightest = [...rows].sort((a, b) => a.summary.completedPoints + a.summary.outstandingPoints - (b.summary.completedPoints + b.summary.outstandingPoints))[0]
-    return `${lightest.member.name} currently has the lightest workload (${lightest.summary.completedPoints + lightest.summary.outstandingPoints} points in total) — a new chore would be fairest for them.`
-  }, [chores.contributionRows])
+interface Group {
+  id: 'late' | 'today' | 'week' | 'done'
+  title: string
+  cards: ChoreCardData[]
+}
+
+/** Groups open chores by due window; completed chores never count as late. */
+function groupCards(cards: ChoreCardData[], currentDate: string): Group[] {
+  const late: ChoreCardData[] = []
+  const today: ChoreCardData[] = []
+  const week: ChoreCardData[] = []
+  const later: ChoreCardData[] = []
+  const done: ChoreCardData[] = []
+  for (const card of cards) {
+    if (card.status === 'completed') {
+      done.push(card)
+      continue
+    }
+    const diff = getChoreDayDiff(card.assignment.dueDate, currentDate)
+    if (diff < 0) late.push(card)
+    else if (diff === 0) today.push(card)
+    else if (diff <= 7) week.push(card)
+    else later.push(card)
+  }
+  const groups: Group[] = [
+    { id: 'late', title: 'Late', cards: late },
+    { id: 'today', title: 'Today', cards: today },
+    { id: 'week', title: 'This week', cards: [...week, ...later] },
+    { id: 'done', title: 'Done', cards: done },
+  ]
+  return groups.filter((g) => g.cards.length > 0)
+}
+
+function ChoreGroupSection({
+  title,
+  cards,
+  variant,
+  chores,
+  currentUserId,
+  missedNotes,
+  onOpen,
+  onToggle,
+  collapsible,
+  startCollapsed = false,
+}: {
+  title: string
+  cards: ChoreCardData[]
+  variant: 'late' | 'today' | 'week' | 'done'
+  chores: ReturnType<typeof useChoresPage>['chores']
+  currentUserId: string
+  missedNotes: Record<string, string>
+  onOpen: (id: string) => void
+  onToggle?: (id: string) => void
+  collapsible?: boolean
+  startCollapsed?: boolean
+}) {
+  const [open, setOpen] = useState(!startCollapsed)
+  const count = cards.length
+  // Small sentence-case heading OUTSIDE the white card; the card contains
+  // only chore rows. "Late" uses soft red.
+  const headingClass = `chore-list-heading ${variant === 'late' ? 'chore-list-heading--late' : ''}`
   return (
-    <ChoresDashboard
-      userName={memberName(state.currentUserId)}
-      totalChores={choreCards.length}
-      pendingCount={pending.length}
-      completedCount={completed.length}
-      overdueCount={overdue.length}
-      currentUserSummary={currentUserSummary}
-      upcoming={upcoming}
-      assigneeName={memberName}
-      currentDate={state.currentDate}
-      recentActivity={history.slice(0, 4)}
-      allocationHint={allocationHint}
-    />
+    <section className="chore-group-wrap">
+      {collapsible ? (
+        <button
+          type="button"
+          className={`chore-list-heading-btn ${headingClass}`}
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+          aria-label={open ? `Collapse ${title.toLowerCase()}` : `Expand ${title.toLowerCase()}`}
+        >
+          <span>{title}</span>
+          <span className="chore-list-heading-count">{count}</span>
+          <ChevronDown size={14} aria-hidden="true" className="chore-group-caret" />
+        </button>
+      ) : (
+        <div className={headingClass}>
+          <span>{title}</span>
+          <span className="chore-list-heading-count">{count}</span>
+        </div>
+      )}
+      <div className={`chore-group ${variant === 'done' ? 'chores-fade' : 'chores-rise'}`}>
+        {open && (
+          <ul>
+            {cards.map((card) => (
+              <li key={card.assignment.id} className="list-none">
+                <ChoreCard
+                  card={card}
+                  assigneeName={chores.memberName(card.assignment.assigneeId)}
+                  assigneeId={card.assignment.assigneeId}
+                  currentDate={chores.state.currentDate}
+                  currentUserId={currentUserId}
+                  missedNote={missedNotes[card.assignment.id]}
+                  onOpen={onOpen}
+                  onToggle={variant === 'done' ? undefined : onToggle}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   )
 }
 
-function ListTab() {
-  const { chores, openDetail, openCreate } = useChoresPage()
+function TodoSection() {
+  const page = useChoresPage()
+  const { chores, openDetail, completeChore } = page
   const [filter, setFilter] = useState<ChoreFilter>({ scope: 'all', status: 'all' })
-  const filtered = filterChoreCards(chores.choreCards, chores.state.currentUserId, filter.scope, filter.status)
+  const [view, setView] = useState<'list' | 'week'>('list')
+
   const counts = {
     all: chores.choreCards.length,
     mine: chores.choreCards.filter((c) => c.assignment.assigneeId === chores.state.currentUserId).length,
@@ -149,70 +240,104 @@ function ListTab() {
     completed: chores.choreCards.filter((c) => c.status === 'completed').length,
     overdue: chores.choreCards.filter((c) => c.status === 'overdue').length,
   }
+  const filtered = filterChoreCards(chores.choreCards, chores.state.currentUserId, filter.scope, 'all')
+  // Presentation-only collapse of missed daily/weekly occurrences.
+  const { cards: collapsedCards, missedNotes } = useMemo(
+    () => collapseRecurringOpenCards(filtered, chores.state.currentDate),
+    [filtered, chores.state.currentDate],
+  )
+  const groups = useMemo(
+    () => groupCards(collapsedCards, chores.state.currentDate),
+    [collapsedCards, chores.state.currentDate],
+  )
+
+  const handleToggle = (assignmentId: string): void => {
+    completeChore(assignmentId)
+  }
+
+  const openCreateWithDate = (prefillDate?: string): void => {
+    createPrefillDate = prefillDate ?? null
+    page.openCreate()
+  }
+
   return (
-    <div className="space-y-4">
-      <ChoreFilters value={filter} onChange={setFilter} counts={counts} />
-      {filtered.length === 0 ? (
-        <EmptyState
-          title="No chores match"
-          description="Try a different filter, or create a new chore for the household."
-          action={
-            <Button onClick={openCreate}>
-              <Plus size={16} aria-hidden="true" />
-              New chore
-            </Button>
-          }
+    <div className="chores-fade space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        {view === 'list' ? (
+          <ChoreFilters value={filter} onChange={setFilter} counts={counts} />
+        ) : (
+          <span />
+        )}
+        <div className="chore-chips" role="group" aria-label="Chores view">
+          <button
+            type="button"
+            aria-pressed={view === 'list'}
+            onClick={() => setView('list')}
+            className="chore-chip-btn"
+          >
+            List
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'week'}
+            onClick={() => setView('week')}
+            className="chore-chip-btn"
+          >
+            Week
+          </button>
+        </div>
+      </div>
+      {view === 'week' ? (
+        <WeekView
+          chores={chores}
+          onOpen={openDetail}
+          onToggle={handleToggle}
+          openCreate={openCreateWithDate}
         />
+      ) : groups.length === 0 ? (
+        <p className="py-8 text-center text-sm text-[var(--chores-text-soft)]">All caught up!</p>
       ) : (
-        <ul className="space-y-3">
-          {filtered.map((card) => (
-            <li key={card.assignment.id}>
-              <ChoreCard
-                card={card}
-                assigneeName={chores.memberName(card.assignment.assigneeId)}
-                currentDate={chores.state.currentDate}
-                onOpen={openDetail}
-              />
-            </li>
-          ))}
-        </ul>
+        groups.map((group) => (
+          <ChoreGroupSection
+            key={group.id}
+            title={group.title}
+            cards={group.cards}
+            variant={group.id}
+            chores={chores}
+            currentUserId={chores.state.currentUserId}
+            missedNotes={missedNotes}
+            onOpen={openDetail}
+            onToggle={handleToggle}
+            collapsible={group.id === 'done'}
+            startCollapsed={group.id === 'done'}
+          />
+        ))
       )}
     </div>
   )
 }
 
-function ScheduleTab() {
-  const { chores } = useChoresPage()
-  return (
-    <ChoreSchedule
-      chores={chores.state.chores}
-      assignments={chores.state.assignments}
-      members={chores.state.members}
-      currentDate={chores.state.currentDate}
-      assigneeName={chores.memberName}
-    />
-  )
-}
-
-function AllocateTab() {
+function NextSection() {
   const { chores, applyAllocation } = useChoresPage()
   return (
-    <AllocationSuggestion
-      chores={chores.state.chores}
-      members={chores.state.members}
-      memberInputs={chores.buildMemberInputs()}
-      memberName={chores.memberName}
-      currentDate={chores.state.currentDate}
-      onSuggest={chores.suggestAllocation}
-      onApply={applyAllocation}
-    />
+    <div className="chores-fade">
+      <AllocationSuggestion
+        chores={chores.state.chores}
+        members={chores.state.members}
+        memberInputs={chores.buildMemberInputs()}
+        memberName={chores.memberName}
+        currentDate={chores.state.currentDate}
+        onSuggest={chores.suggestAllocation}
+        onApply={applyAllocation}
+      />
+    </div>
   )
 }
 
-function ContributionsTab() {
+function TeamSection() {
   const { chores } = useChoresPage()
   return (
-    <div className="space-y-4">
+    <div className="chores-fade space-y-4">
       <ContributionSummaryBoard
         rows={chores.contributionRows}
         currentUserId={chores.state.currentUserId}
@@ -223,59 +348,82 @@ function ContributionsTab() {
 }
 
 function ChoresOverviewInner() {
-  const [tab, setTab] = useState<TabId>('overview')
+  const [section, setSection] = useState<SectionId>('todo')
   const page = useChoresPage()
   return (
     <>
-      <PageHeader
-        title="Chores"
-        actions={
-          <Button onClick={page.openCreate} size="md">
-            <Plus size={16} aria-hidden="true" />
-            New chore
-          </Button>
-        }
-      />
-      <DemoBanner />
-      <div className="mt-4" role="tablist" aria-label="Chores sections">
-        <div className="flex gap-1 overflow-x-auto rounded-control border border-forest/15 bg-surface p-1">
-          {TABS.map((t) => (
+      <header className="flex items-center justify-between gap-3 pb-3 pt-1">
+        <h1 className="text-2xl font-medium tracking-tight text-[var(--chores-green)]">Chores</h1>
+        <div className="flex items-center gap-3">
+          <ChoreButton
+            onClick={page.openCreate}
+            aria-label="Add chore"
+            className="chore-btn--round"
+            style={{ borderRadius: 999, padding: 0, width: 44, height: 44, minWidth: 44 }}
+          >
+            <Plus size={20} strokeWidth={2} aria-hidden="true" />
+          </ChoreButton>
+          <span title={page.chores.memberName(page.chores.state.currentUserId)}>
+            <ChoreAvatar
+              memberId={page.chores.state.currentUserId}
+              name={page.chores.memberName(page.chores.state.currentUserId)}
+              isCurrentUser
+            />
+          </span>
+        </div>
+      </header>
+      <div role="tablist" aria-label="Chores sections" className="pb-3">
+        <div className="chore-sections">
+          {SECTIONS.map((s) => (
             <button
-              key={t.id}
+              key={s.id}
               role="tab"
               type="button"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={`min-h-touch whitespace-nowrap rounded-[calc(0.75rem-3px)] px-3 py-2 text-xs font-medium transition-colors ${
-                tab === t.id ? 'bg-forest text-white' : 'text-forest/70 hover:bg-mint'
-              }`}
+              aria-selected={section === s.id}
+              onClick={() => setSection(s.id)}
+              className="chore-section-btn"
             >
-              {t.label}
+              {s.label}
             </button>
           ))}
         </div>
       </div>
-      <div className="mt-4" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)!.label}>
-        {tab === 'overview' && <OverviewTab />}
-        {tab === 'list' && <ListTab />}
-        {tab === 'schedule' && <ScheduleTab />}
-        {tab === 'allocate' && <AllocateTab />}
-        {tab === 'contributions' && <ContributionsTab />}
+      <div role="tabpanel" aria-label={SECTIONS.find((s) => s.id === section)!.label}>
+        {section === 'todo' && <TodoSection />}
+        {section === 'next' && <NextSection />}
+        {section === 'team' && <TeamSection />}
       </div>
+      <p className="chore-info-tip mt-4 flex items-center justify-center gap-1.5">
+        <span className="text-xs text-[var(--chores-text-faint)]">Demo household</span>
+        <button type="button" className="flex min-h-touch items-center text-[var(--chores-taupe)]" aria-label="About demo data">
+          <Info size={14} aria-hidden="true" />
+        </button>
+        <span className="chore-info-tip__bubble" role="tooltip">
+          Fictional household — changes are not saved.
+        </span>
+      </p>
       <Overlays />
     </>
   )
 }
 
 /**
- * Chores page — demo-data UI over the Prompt 03 core logic. Self-contained on
- * purpose: routing integration (replacing the /chores placeholder) requires
- * Developer 01 approval and is NOT done here.
+ * Chores view — demo-data UI over the Prompt 03 core logic. Renders inside
+ * an existing ChoresPageProvider (see ChoresOverviewPage / the preview shell).
+ * Routing integration (replacing the /chores placeholder) requires Developer 01
+ * approval and is NOT done here.
  */
+export function ChoresOverviewView() {
+  return <ChoresOverviewInner />
+}
+
+/** Chores page — same view with its own provider, for standalone use. */
 export function ChoresOverviewPage() {
   return (
-    <ChoresPageProvider>
-      <ChoresOverviewInner />
-    </ChoresPageProvider>
+    <div className="chores-scope">
+      <ChoresPageProvider>
+        <ChoresOverviewInner />
+      </ChoresPageProvider>
+    </div>
   )
 }

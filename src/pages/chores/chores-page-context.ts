@@ -48,3 +48,98 @@ export function filterChoreCards(
     return true
   })
 }
+
+export interface CollapsedRecurringResult {
+  /** Open daily/weekly rows collapsed to the latest occurrence per chore. */
+  cards: ChoreCardData[]
+  /** assignmentId → friendly "Missed yesterday" note for kept rows. */
+  missedNotes: Record<string, string>
+}/**
+ * Presentation-only collapse for the To do list: for daily/weekly recurring
+ * chores, keep only the latest OPEN occurrence per chore and summarise the
+ * earlier missed ones as a note ("Missed yesterday") on that row. Completed
+ * occurrences, one-time and monthly chores pass through untouched, and no
+ * assignment records are modified — this only changes what the list renders.
+ */
+export function collapseRecurringOpenCards(
+  cards: ChoreCardData[],
+  currentDate: string,
+): CollapsedRecurringResult {
+  const open = cards.filter((c) => c.status !== 'completed')
+  const done = cards.filter((c) => c.status === 'completed')
+  const recurringGroups = new Map<string, ChoreCardData[]>()
+  const passthrough: ChoreCardData[] = []
+  for (const card of open) {
+    const pattern = card.chore.recurrence.pattern
+    if (pattern === 'daily' || pattern === 'weekly') {
+      const group = recurringGroups.get(card.chore.id) ?? []
+      group.push(card)
+      recurringGroups.set(card.chore.id, group)
+    } else {
+      passthrough.push(card)
+    }
+  }
+  const kept: ChoreCardData[] = []
+  const missedNotes: Record<string, string> = {}
+  const toTime = (date: string): number => {
+    const [y, m, d] = date.split('-').map(Number)
+    return Date.UTC(y!, m! - 1, d!)
+  }
+  const DAY_MS = 86_400_000
+  for (const group of recurringGroups.values()) {
+    const sorted = [...group].sort((a, b) => toTime(a.assignment.dueDate) - toTime(b.assignment.dueDate))
+    const latest = sorted[sorted.length - 1]!
+    kept.push(latest)
+    const missed = sorted.slice(0, -1)
+    if (missed.length > 0) {
+      const mostRecentMissed = missed[missed.length - 1]!
+      const days = Math.round((toTime(currentDate) - toTime(mostRecentMissed.assignment.dueDate)) / DAY_MS)
+      const when = days === 1 ? 'yesterday' : days === 2 ? '2 days ago' : `${days} days ago`
+      const extra = missed.length > 1 ? ` (+${missed.length - 1} more)` : ''
+      missedNotes[latest.assignment.id] = `Missed ${when}${extra}`
+    }
+  }
+  // Preserve the card order (incomplete by due date) of the incoming list.
+  const collapsedOpen = [...passthrough, ...kept].sort(
+    (a, b) => toTime(a.assignment.dueDate) - toTime(b.assignment.dueDate),
+  )
+  return { cards: [...collapsedOpen, ...done], missedNotes }
+}
+
+/* --- Week view helpers (date-only, Monday-start) --------------------------- */
+
+const WEEK_DAY_MS = 86_400_000
+
+function toUtc(date: string): number {
+  const [y, m, d] = date.split('-').map(Number)
+  return Date.UTC(y!, m! - 1, d!)
+}
+
+function fromUtc(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+}
+
+/** Monday-start week containing the given date. Returns [monday, sunday]. */
+export function getWeekBounds(date: string): { monday: string; sunday: string } {
+  const t = toUtc(date)
+  const dow = new Date(t).getUTCDay() // 0=Sun … 6=Sat
+  const offsetToMonday = dow === 0 ? -6 : 1 - dow
+  const monday = t + offsetToMonday * WEEK_DAY_MS
+  return { monday: fromUtc(monday), sunday: fromUtc(monday + 6 * WEEK_DAY_MS) }
+}
+
+/** The seven dates of the Monday-start week containing `date`. */
+export function getWeekDates(date: string): string[] {
+  const { monday } = getWeekBounds(date)
+  const t = toUtc(monday)
+  return Array.from({ length: 7 }, (_, i) => fromUtc(t + i * WEEK_DAY_MS))
+}
+
+/** Shift a date by whole weeks (date-only, no timezone math). */
+export function addWeeks(date: string, weeks: number): string {
+  return fromUtc(toUtc(date) + weeks * 7 * WEEK_DAY_MS)
+}
+
+/** Short Monday-first weekday labels for the week pills/columns. */
+export const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const

@@ -1,0 +1,884 @@
+/*
+ * Chores theme — MUJI-inspired warm neutral palette for Developer 03's Chores UI.
+ *
+ * Scoped by design: the shared design tokens in src/styles/index.css are
+ * untouched. Every colour is a chores-local custom property, consumed by the
+ * classes below or by Tailwind arbitrary values (text-[var(--chores-text-soft)])
+ * inside Chores components. All animations are entrance-only, fast, and
+ * disabled under prefers-reduced-motion.
+ */
+
+.chores-scope {
+  --chores-ivory: #f3efe7;
+  --chores-oat: #e9e1d4;
+  --chores-sand: #d5c6b2;
+  --chores-taupe: #a99a88;
+  --chores-charcoal: #393631;
+  --chores-terracotta: #b87961;
+  --chores-green: #183b32;
+
+  --chores-hairline: #e7e0d4;
+  --chores-line: #cfc2b0;
+  --chores-text-soft: #6e675d;
+  --chores-text-faint: #8a8177;
+  --chores-terracotta-deep: #9c5f49;
+  --chores-terracotta-tint: #f1e3da;
+  --chores-sand-tint: #efe8dc;
+  --chores-paper: #ffffff;
+  --chores-error: #a4482f;
+  --chores-late: #a4482f;
+
+  /* Undo the host container's padding so the cream canvas runs edge to edge,
+     then restore the same insets for the content column. */
+  margin-block: -1.5rem;
+  margin-inline: -1rem;
+  padding: 0.25rem 1rem 3rem;
+  min-height: 60dvh;
+  background: var(--chores-ivory);
+  color: var(--chores-charcoal);
+}
+
+@media (min-width: 1024px) {
+  .chores-scope {
+    margin-inline: -1.5rem;
+    padding-inline: 1.5rem;
+  }
+}
+
+.chores-scope :focus-visible {
+  outline: 2px solid var(--chores-terracotta);
+  outline-offset: 2px;
+}
+
+/* Buttons ---------------------------------------------------------------- */
+
+.chore-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.5rem 1.125rem;
+  border-radius: 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.12s ease;
+}
+
+.chore-btn:active {
+  transform: scale(0.98);
+}
+
+.chore-btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.chore-btn--primary {
+  background: var(--chores-terracotta);
+  color: #fdfbf7;
+  border: 1px solid transparent;
+}
+
+.chore-btn--primary:hover {
+  background: #a86a52;
+}
+
+.chore-btn--quiet {
+  background: transparent;
+  color: var(--chores-charcoal);
+  border: 1px solid var(--chores-line);
+}
+
+.chore-btn--quiet:hover {
+  background: var(--chores-oat);
+  border-color: var(--chores-taupe);
+}
+
+.chore-btn--ghost {
+  background: transparent;
+  color: var(--chores-text-soft);
+  border: 1px solid transparent;
+}
+
+.chore-btn--ghost:hover {
+  background: var(--chores-sand-tint);
+  color: var(--chores-charcoal);
+}
+
+/* Panels and tiles -------------------------------------------------------- */
+
+.chore-panel {
+  background: var(--chores-paper);
+  border: 1px solid var(--chores-hairline);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgb(57 54 49 / 0.04);
+}
+
+.chore-panel--paper {
+  background: var(--chores-sand-tint);
+}
+
+.chore-panel-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--chores-text-faint);
+}
+
+.chore-tile {
+  background: var(--chores-sand-tint);
+  border: 1px solid var(--chores-hairline);
+  border-radius: 0.75rem;
+}
+
+.chore-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--chores-paper);
+  border: 1px solid var(--chores-hairline);
+  border-radius: 1rem;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.chore-card:hover {
+  border-color: var(--chores-taupe);
+}
+
+/* Pills, chips and notes --------------------------------------------------- */
+
+.chore-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.1875rem 0.625rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.chore-pill-dot {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--chores-taupe);
+}
+
+.chore-pill--pending {
+  background: var(--chores-sand-tint);
+  color: var(--chores-text-soft);
+}
+
+.chore-pill--completed {
+  background: var(--chores-oat);
+  color: var(--chores-text-soft);
+}
+
+.chore-pill--completed .chore-pill-dot {
+  background: var(--chores-charcoal);
+}
+
+.chore-pill--overdue {
+  background: var(--chores-terracotta-tint);
+  color: var(--chores-terracotta-deep);
+}
+
+.chore-pill--overdue .chore-pill-dot {
+  background: var(--chores-terracotta);
+}
+
+.chore-pill--attention {
+  background: var(--chores-sand);
+  color: var(--chores-charcoal);
+}
+
+.chore-pill--away {
+  background: var(--chores-sand);
+  color: var(--chores-charcoal);
+}
+
+.chore-pill--you {
+  background: var(--chores-terracotta-tint);
+  color: var(--chores-terracotta-deep);
+  font-weight: 600;
+}
+
+.chore-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 999px;
+  background: var(--chores-terracotta-tint);
+  color: var(--chores-terracotta-deep);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.chore-chip--quiet {
+  background: var(--chores-sand-tint);
+  color: var(--chores-text-soft);
+  font-weight: 500;
+}
+
+.chore-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  border: 1px solid var(--chores-hairline);
+  border-radius: 0.625rem;
+  background: var(--chores-sand-tint);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--chores-text-soft);
+}
+
+.chore-note strong {
+  font-weight: 600;
+}
+
+/* Form fields -------------------------------------------------------------- */
+
+.chore-input {
+  width: 100%;
+  min-height: 44px;
+  background: var(--chores-paper);
+  border: 1px solid var(--chores-line);
+  border-radius: 0.625rem;
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  color: var(--chores-charcoal);
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.chore-input::placeholder {
+  color: var(--chores-text-faint);
+}
+
+.chore-input:hover {
+  border-color: var(--chores-taupe);
+}
+
+.chore-input:focus-visible {
+  border-color: var(--chores-terracotta);
+}
+
+.chore-input--error,
+.chore-input--error:hover {
+  border-color: var(--chores-error);
+}
+
+/* Filter segment and tabs ---------------------------------------------------- */
+
+.chore-segment {
+  display: inline-flex;
+  gap: 0.1875rem;
+  padding: 0.1875rem;
+  border: 1px solid var(--chores-hairline);
+  border-radius: 999px;
+  background: var(--chores-sand-tint);
+}
+
+.chore-segment-btn {
+  min-height: 44px;
+  padding: 0 1rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--chores-text-soft);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.chore-segment-btn:hover {
+  color: var(--chores-charcoal);
+}
+
+.chore-segment-btn[aria-pressed='true'] {
+  background: var(--chores-paper);
+  color: var(--chores-charcoal);
+  box-shadow: 0 1px 2px rgb(57 54 49 / 0.1);
+}
+
+.chores-tabs {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--chores-hairline);
+  scrollbar-width: none;
+}
+
+.chores-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.chore-tab {
+  min-height: 44px;
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--chores-text-soft);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.chore-tab:hover {
+  color: var(--chores-charcoal);
+}
+
+.chore-tab[aria-selected='true'] {
+  color: var(--chores-charcoal);
+  font-weight: 500;
+  border-bottom-color: var(--chores-terracotta);
+}
+
+/* Bottom sheet --------------------------------------------------------------- */
+
+.chore-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(45 42 38 / 0.38);
+  animation: chores-fade-in 0.18s ease-out both;
+}
+
+.chore-sheet {
+  width: 100%;
+  max-width: 28rem;
+  max-height: min(88dvh, 42rem);
+  overflow-y: auto;
+  background: var(--chores-ivory);
+  border: 1px solid var(--chores-hairline);
+  border-bottom: 0;
+  border-radius: 1rem 1rem 0 0;
+  box-shadow: 0 -12px 40px rgb(57 54 49 / 0.14);
+  animation: chores-sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (min-width: 640px) {
+  .chore-sheet-overlay {
+    align-items: center;
+    padding: 1.5rem;
+  }
+
+  .chore-sheet {
+    border-bottom: 1px solid var(--chores-hairline);
+    border-radius: 1rem;
+  }
+}
+
+/* Progress meter ---------------------------------------------------------------- */
+
+.chore-meter {
+  height: 0.375rem;
+  border-radius: 999px;
+  background: var(--chores-sand);
+  overflow: hidden;
+}
+
+.chore-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--chores-terracotta);
+  transition: width 0.45s ease;
+}
+
+/* Empty-state line art ------------------------------------------------------------ */
+
+.chores-art {
+  color: var(--chores-taupe);
+}
+
+.chore-art-accent {
+  stroke: var(--chores-terracotta);
+}
+
+/* Motion -------------------------------------------------------------------------- */
+
+@keyframes chores-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes chores-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes chores-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+
+@keyframes chores-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+.chores-fade {
+  animation: chores-fade-in 0.18s ease-out both;
+}
+
+.chores-rise {
+  animation: chores-fade-up 0.3s ease-out both;
+}
+
+.chores-pop {
+  animation: chores-pop 0.28s ease-out both;
+}
+
+/* Dashboard cards fade in one after another, ~45ms apart. */
+.chores-stagger > * {
+  animation: chores-fade-up 0.3s ease-out both;
+}
+
+.chores-stagger > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+
+.chores-stagger > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+
+.chores-stagger > *:nth-child(4) {
+  animation-delay: 135ms;
+}
+
+.chores-stagger > *:nth-child(5) {
+  animation-delay: 180ms;
+}
+
+.chores-stagger > *:nth-child(6) {
+  animation-delay: 225ms;
+}
+
+.chores-stagger > *:nth-child(7) {
+  animation-delay: 270ms;
+}
+
+.chores-stagger > *:nth-child(8) {
+  animation-delay: 315ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chores-scope,
+  .chores-scope *,
+  .chore-sheet-overlay,
+  .chore-sheet {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* --- Chores redesign (three-section presentation) ------------------------ */
+
+.chore-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.chore-avatar--me {
+  box-shadow: 0 0 0 2px var(--chores-ivory), 0 0 0 3.5px var(--chores-line);
+}
+
+/* Section nav (segmented, pill style) */
+.chore-sections {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--chores-hairline);
+  border-radius: 999px;
+  background: var(--chores-sand-tint);
+}
+
+.chore-section-btn {
+  min-height: 44px;
+  padding: 0 1.125rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--chores-text-soft);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.chore-section-btn:hover {
+  color: var(--chores-charcoal);
+}
+
+.chore-section-btn[aria-selected='true'] {
+  background: var(--chores-green);
+  color: #f7f4ed;
+}
+
+/* Filter chips (Everyone / Mine) */
+.chore-chips {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.chore-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 36px;
+  padding: 0 0.875rem;
+  border-radius: 999px;
+  border: 1px solid var(--chores-line);
+  background: transparent;
+  color: var(--chores-text-soft);
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.chore-chip-btn:hover {
+  color: var(--chores-charcoal);
+}
+
+.chore-chip-btn[aria-pressed='true'] {
+  background: var(--chores-green);
+  border-color: var(--chores-green);
+  color: #f7f4ed;
+}
+
+/* Grouped list sections */
+.chore-group {
+  background: var(--chores-paper);
+  border: 1px solid var(--chores-hairline);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgb(57 54 49 / 0.04);
+  overflow: hidden;
+}
+
+.chore-group-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 48px;
+  padding: 0.375rem 1rem;
+  text-align: left;
+}
+
+.chore-group-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--chores-text-faint);
+}
+
+.chore-group-title--late {
+  color: var(--chores-late);
+}
+
+.chore-group-count {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--chores-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.chore-group-caret {
+  transition: transform 0.2s ease;
+  color: var(--chores-text-faint);
+}
+
+.chore-group-head[aria-expanded='true'] .chore-group-caret {
+  transform: rotate(180deg);
+}
+
+/* Chore rows */
+.chore-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 1rem;
+  text-align: left;
+  border-top: 1px solid var(--chores-hairline);
+  transition: background-color 0.15s ease;
+}
+
+.chore-row:active {
+  background: var(--chores-sand-tint);
+}
+
+.chore-row-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--chores-line);
+  background: transparent;
+  color: #fdfbf7;
+  flex-shrink: 0;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.chore-row-check svg {
+  opacity: 0;
+  transform: scale(0.5);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+
+.chore-row-check[aria-pressed='true'] {
+  background: var(--chores-terracotta);
+  border-color: var(--chores-terracotta);
+}
+
+.chore-row-check[aria-pressed='true'] svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.chore-row-check--open {
+  border-style: dashed;
+}
+
+.chore-row-due {
+  font-size: 0.6875rem;
+  color: var(--chores-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.chore-row-due--late {
+  color: var(--chores-late);
+}
+
+.chore-row-title {
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  color: var(--chores-charcoal);
+}
+
+.chore-row-title--done {
+  color: var(--chores-text-faint);
+  text-decoration: line-through;
+  text-decoration-color: var(--chores-taupe);
+}
+
+.chore-row-title--open {
+  color: var(--chores-text-soft);
+}
+
+/* Info tooltip */
+.chore-info-tip {
+  position: relative;
+  display: inline-flex;
+}
+
+.chore-info-tip__bubble {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 16rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  background: var(--chores-charcoal);
+  color: #f7f4ed;
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  z-index: 20;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.chore-info-tip:hover .chore-info-tip__bubble,
+.chore-info-tip:focus-visible .chore-info-tip__bubble,
+.chore-info-tip:focus-within .chore-info-tip__bubble {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chore-group-caret,
+  .chore-info-tip__bubble {
+    transition: none;
+  }
+}
+
+/* --- Polish pass: list headings outside cards, missed notes --------------- */
+
+.chore-group-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.chore-list-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--chores-text-soft);
+}
+
+.chore-list-heading--late {
+  color: var(--chores-late);
+}
+
+.chore-list-heading-count {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--chores-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.chore-list-heading-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0.25rem;
+  text-align: left;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--chores-text-soft);
+  border-radius: 0.5rem;
+}
+
+.chore-list-heading-btn[aria-expanded='true'] .chore-group-caret {
+  transform: rotate(180deg);
+}
+
+.chore-row-missed {
+  color: var(--chores-text-faint);
+}
+
+/* --- Week View ---------------------------------------------------------------- */
+
+.week-mobile .week-pills {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.25rem;
+}
+
+.week-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  min-height: 56px;
+  padding: 0.375rem 0.125rem;
+  border-radius: 0.625rem;
+  border: 1px solid transparent;
+  background: var(--chores-paper);
+  box-shadow: 0 1px 2px rgb(57 54 49 / 0.04);
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.week-pill-day {
+  font-size: 0.625rem;
+  font-weight: 500;
+  color: var(--chores-text-faint);
+}
+
+.week-pill-date {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--chores-charcoal);
+  font-variant-numeric: tabular-nums;
+}
+
+.week-pill--today {
+  background: var(--chores-green);
+}
+
+.week-pill--today .week-pill-day,
+.week-pill--today .week-pill-date {
+  color: #f7f4ed;
+}
+
+.week-pill--selected {
+  border-color: var(--chores-taupe);
+}
+
+.week-pill-dots {
+  display: flex;
+  align-items: center;
+  gap: 0.1875rem;
+  min-height: 0.5rem;
+}
+
+.week-dot {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: 999px;
+  background: var(--chores-taupe);
+}
+
+.week-dot--late {
+  background: var(--chores-late);
+}
+
+.week-dot-extra {
+  font-size: 0.5625rem;
+  color: var(--chores-text-faint);
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  .week-pill {
+    transition: none;
+  }
+}
+

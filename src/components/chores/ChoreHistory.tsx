@@ -1,41 +1,39 @@
-import { CheckCircle2 } from 'lucide-react'
 import type { ChoreHistoryEntry } from '../../types/chores-ui'
-import { Card, EmptyState } from '../ui'
+import { ChoreAvatar, ChoreEmpty, ChorePanel, ChorePointsChip } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
 
 export interface ChoreHistoryProps {
   entries: ChoreHistoryEntry[]
 }
 
-/** Recent completion history — one row per completed assignment. */
+/** Team view: recent completions — one row per finished chore, with avatars. */
 export function ChoreHistory({ entries }: ChoreHistoryProps) {
   return (
-    <Card title="Completion history">
+    <ChorePanel label="History">
       {entries.length === 0 ? (
-        <EmptyState
-          title="No completions yet"
-          description="When household members complete chores, the history will appear here."
+        <ChoreEmpty
+          title="Nothing finished yet"
+          description="When household members finish chores, the history will appear here."
+          art="leaf"
         />
       ) : (
-        <ol className="space-y-2.5">
+        <ol className="space-y-3">
           {entries.map(({ assignment, chore, member }) => (
             <li key={assignment.id} className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
-                <CheckCircle2 size={16} aria-hidden="true" className="shrink-0 text-sage" />
+                <ChoreAvatar memberId={member.id} name={member.name} />
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-forest">{chore.title}</p>
-                  <p className="text-xs text-forest/60">
-                    {member.name} · completed {formatChoreDateLabel(assignment.completedDate!)} (due {formatChoreDateLabel(assignment.dueDate)})
+                  <p className="truncate text-sm text-[var(--chores-charcoal)]">{chore.title}</p>
+                  <p className="text-xs text-[var(--chores-text-faint)]">
+                    {member.name} · {formatChoreDateLabel(assignment.completedDate!)}
                   </p>
                 </div>
               </div>
-              <span className="shrink-0 rounded-full bg-mint px-2 py-0.5 text-xs font-medium text-forest">
-                +{assignment.workloadPoints} pts
-              </span>
+              <ChorePointsChip points={assignment.workloadPoints} earned />
             </li>
           ))}
         </ol>
       )}
-    </Card>
+    </ChorePanel>
   )
 }

@@ -60,11 +60,48 @@ export function isToday(dueDate: ChoreDateOnly, currentDate: ChoreDateOnly): boo
 
 /** Non-negative "in X days" / "X days ago" label; "today" when equal. */
 export function getRelativeDaysLabel(dueDate: ChoreDateOnly, currentDate: ChoreDateOnly): string {
-  const parsedDue = parseChoreDate(dueDate)
-  const parsedNow = parseChoreDate(currentDate)
-  if (parsedDue === null || parsedNow === null) return ''
-  const diff = Math.round((Date.UTC(parsedDue.year, parsedDue.month - 1, parsedDue.day) - Date.UTC(parsedNow.year, parsedNow.month - 1, parsedNow.day)) / 86_400_000)
+  const diff = getChoreDayDiff(dueDate, currentDate)
   if (diff === 0) return 'today'
   if (diff > 0) return `in ${diff} day${diff === 1 ? '' : 's'}`
   return `${-diff} day${diff === -1 ? '' : 's'} overdue`
+}
+
+/** Whole-day difference due − current (date-only, no timezone math). */
+export function getChoreDayDiff(dueDate: ChoreDateOnly, currentDate: ChoreDateOnly): number {
+  const parsedDue = parseChoreDate(dueDate)
+  const parsedNow = parseChoreDate(currentDate)
+  if (parsedDue === null || parsedNow === null) return 0
+  return Math.round(
+    (Date.UTC(parsedDue.year, parsedDue.month - 1, parsedDue.day) -
+      Date.UTC(parsedNow.year, parsedNow.month - 1, parsedNow.day)) /
+      86_400_000,
+  )
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
+
+/**
+ * Friendly due-date label for open chores: "Today" / "Tomorrow" / weekday
+ * abbreviation ("Fri") within the coming week / otherwise "12 Dec". No year,
+ * no countdown suffix. The same date-only MYT calendar convention as the
+ * other helpers.
+ */
+export function formatDueLabel(dueDate: ChoreDateOnly, currentDate: ChoreDateOnly): string {
+  const diff = getChoreDayDiff(dueDate, currentDate)
+  if (diff === 0) return 'Today'
+  if (diff === 1) return 'Tomorrow'
+  if (diff > 1 && diff <= 7) {
+    const weekday = getWeekdayLabel(dueDate)
+    return weekday ?? 'This week'
+  }
+  const parsed = parseChoreDate(dueDate)
+  if (parsed === null) return dueDate
+  return `${parsed.day} ${MONTHS[parsed.month - 1]}`
+}
+
+/** "2 days late" for open past-due chores (never used for completed ones). */
+export function formatLateLabel(dueDate: ChoreDateOnly, currentDate: ChoreDateOnly): string {
+  const diff = getChoreDayDiff(dueDate, currentDate)
+  if (diff >= 0) return ''
+  return `${-diff} day${diff === -1 ? '' : 's'} late`
 }

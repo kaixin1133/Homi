@@ -1,5 +1,5 @@
 import { forwardRef, type FormEvent, useImperativeHandle, useRef, useState } from 'react'
-import { Button, SelectInput, TextInput } from '../ui'
+import { ChoreButton, ChoreField, ChoreSelect } from './ui'
 import type { ChoreRecurrencePattern } from '../../types/chores'
 import type { ChoreFormErrors, ChoreFormValues, DemoMember } from '../../types/chores-ui'
 import { validateChoreForm } from '../../utils/chores/form'
@@ -58,7 +58,7 @@ export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
 
     return (
       <form className="space-y-4" onSubmit={handleSubmit} noValidate>
-        <TextInput
+        <ChoreField
           ref={titleRef}
           label="Chore title"
           required
@@ -67,14 +67,14 @@ export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
           error={errors.title}
           placeholder="e.g. Wash the dishes"
         />
-        <TextInput
+        <ChoreField
           label="Description (optional)"
           value={values.description}
           onChange={(e) => setField('description', e.target.value)}
           error={errors.description}
           placeholder="Any extra details for the assignee"
         />
-        <SelectInput
+        <ChoreSelect
           label="Assigned member"
           required
           value={values.assigneeId}
@@ -87,9 +87,9 @@ export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
               {member.name}
             </option>
           ))}
-        </SelectInput>
+        </ChoreSelect>
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextInput
+          <ChoreField
             label="Due date"
             required
             type="date"
@@ -98,7 +98,7 @@ export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
             error={errors.dueDate}
             hint="First occurrence for recurring chores."
           />
-          <TextInput
+          <ChoreField
             label="Workload points"
             required
             type="number"
@@ -111,7 +111,7 @@ export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
             hint="Awarded to the assignee on completion."
           />
         </div>
-        <SelectInput
+        <ChoreSelect
           label="Recurrence"
           required
           value={values.recurrencePattern}
@@ -124,12 +124,12 @@ export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
               {option.label}
             </option>
           ))}
-        </SelectInput>
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="secondary" onClick={onCancel}>
+        </ChoreSelect>
+        <div className="flex justify-end gap-2 pt-1">
+          <ChoreButton type="button" variant="quiet" onClick={onCancel}>
             Cancel
-          </Button>
-          <Button type="submit">{submitLabel}</Button>
+          </ChoreButton>
+          <ChoreButton type="submit">{submitLabel}</ChoreButton>
         </div>
       </form>
     )

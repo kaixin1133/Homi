@@ -24,8 +24,10 @@ export function ChoresPageProvider({ children }: { children: ReactNode }) {
 
   const completeChore = useCallback(
     (assignmentId: string): void => {
-      const result = chores.completeChore(assignmentId)
-      if (result.ok) setOverlay({ kind: 'none' })
+      // Records the completion (awards points exactly once). The overlay is
+      // NOT closed here: ChoreDetail plays the completion beat and closes
+      // itself, so the parent stays out of the animation choreography.
+      chores.completeChore(assignmentId)
     },
     [chores],
   )

@@ -1,11 +1,12 @@
-import { CalendarDays, CheckCircle2, Repeat, Sparkles, User } from 'lucide-react'
+import { useState } from 'react'
+import { CalendarDays, Check, Repeat, User } from 'lucide-react'
 import type { ChoreCardData } from '../../types/chores-ui'
 import {
   formatChoreDateLabel,
   getRecurrenceSummary,
   getRelativeDaysLabel,
 } from '../../utils/chores/display'
-import { Button, Modal, StatusIndicator, type StatusTone } from '../ui'
+import { ChoreButton, ChorePill, ChoreSheet, type ChoreStatusPill } from './ui'
 
 export interface ChoreDetailProps {
   card: ChoreCardData
@@ -18,79 +19,145 @@ export interface ChoreDetailProps {
   onEdit: (choreId: string) => void
 }
 
-const STATUS_TONES: Record<ChoreCardData['status'], StatusTone> = {
-  pending: 'info',
-  completed: 'success',
-  overdue: 'danger',
+const PILL_VARIANTS: Record<ChoreCardData['status'], ChoreStatusPill> = {
+  pending: 'pending',
+  completed: 'completed',
+  overdue: 'overdue',
 }
 
 const STATUS_HINTS: Record<ChoreCardData['status'], string> = {
   pending: 'Still to be done.',
-  completed: 'Completed — points have been awarded.',
-  overdue: 'Past its due date and still open.',
+  completed: 'Finished — points have been earned.',
+  overdue: 'Past its due date, still waiting to be done.',
+}
+
+/**
+ * Animated completion checkbox. Renders the checked state as a CSS
+ * transition on the check mark's path length (scale + opacity), so it works
+ * without a runtime animation library and settles instantly under
+ * prefers-reduced-motion via the chores.css global reduce rule.
+ */
+function CompletionCheckbox({ done, label }: { done: boolean; label: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      className="flex size-6 shrink-0 items-center justify-center rounded-md border transition-colors duration-200"
+      style={{
+        borderColor: done ? '#9c5f49' : '#cfc2b0',
+        backgroundColor: done ? '#b87961' : 'transparent',
+      }}
+    >
+      <Check
+        size={14}
+        strokeWidth={2.4}
+        aria-hidden="true"
+        className={`text-[#fdfbf7] transition-all duration-200 ${done ? 'scale-100 opacity-100' : 'scale-50 opacity-0'}`}
+      />
+    </span>
+  )
 }
 
 export function ChoreDetail({ card, assigneeName, currentDate, description, onClose, onComplete, onEdit }: ChoreDetailProps) {
   const { assignment, chore, status } = card
+  const [closing, setClosing] = useState(false)
+  const done = status === 'completed'
+
+  const handleCompleteClick = (): void => {
+    if (done || closing) return
+    // Points are recorded by the parent immediately (exactly once — the
+    // button is disabled hereafter, and the parent's own state guard
+    // refuses duplicate completion). The beat below is purely visual.
+    onComplete(assignment.id)
+    setClosing(true)
+    setTimeout(onClose, 900)
+  }
+
+  const showCompletedBeat = done || closing
+  const titleStyle = showCompletedBeat
+    ? 'text-[var(--chores-text-faint)] line-through decoration-[var(--chores-taupe)]'
+    : 'text-[var(--chores-charcoal)]'
+
   return (
-    <Modal
+    <ChoreSheet
       open
       onClose={onClose}
       title={chore.title}
-      confirmLabel={status === 'completed' ? undefined : 'Mark as completed'}
-      onConfirm={status === 'completed' ? undefined : () => onComplete(assignment.id)}
+      titleClassName={`transition-all duration-500 ${titleStyle}`}
     >
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <StatusIndicator tone={STATUS_TONES[status]}>{status}</StatusIndicator>
-          <p className="text-xs text-forest/60">{STATUS_HINTS[status]}</p>
+          <CompletionCheckbox
+            done={showCompletedBeat}
+            label={showCompletedBeat ? 'Chore completed' : 'Chore not yet completed'}
+          />
+          <ChorePill variant={PILL_VARIANTS[status]}>{status}</ChorePill>
         </div>
-        {description !== undefined && description !== '' && (
-          <p className="text-sm text-forest/80">{description}</p>
+        <p className="text-xs text-[var(--chores-text-faint)]">{STATUS_HINTS[status]}</p>
+
+        {closing && (
+          <p className="chores-pop chore-chip" role="status">
+            +{assignment.workloadPoints} pts earned
+          </p>
         )}
-        <dl className="space-y-2.5 text-sm">
+
+        {description !== undefined && description !== '' && (
+          <p className="text-sm leading-relaxed text-[var(--chores-text-soft)]">{description}</p>
+        )}
+
+        <dl className="space-y-3 text-sm">
           <div className="flex items-center gap-2">
-            <User size={15} aria-hidden="true" className="shrink-0 text-sage" />
-            <dt className="w-32 shrink-0 text-forest/60">Assigned to</dt>
-            <dd className="min-w-0 truncate font-medium text-forest">{assigneeName}</dd>
+            <User size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-[var(--chores-taupe)]" />
+            <dt className="w-28 shrink-0 text-[var(--chores-text-faint)]">Assigned to</dt>
+            <dd className="min-w-0 truncate text-[var(--chores-charcoal)]">{assigneeName}</dd>
           </div>
           <div className="flex items-center gap-2">
-            <CalendarDays size={15} aria-hidden="true" className="shrink-0 text-sage" />
-            <dt className="w-32 shrink-0 text-forest/60">Due date</dt>
-            <dd className="min-w-0 truncate font-medium text-forest">
+            <CalendarDays size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-[var(--chores-taupe)]" />
+            <dt className="w-28 shrink-0 text-[var(--chores-text-faint)]">Due date</dt>
+            <dd className="min-w-0 truncate text-[var(--chores-charcoal)]">
               {formatChoreDateLabel(assignment.dueDate)} · {getRelativeDaysLabel(assignment.dueDate, currentDate)}
             </dd>
           </div>
           <div className="flex items-center gap-2">
-            <Repeat size={15} aria-hidden="true" className="shrink-0 text-sage" />
-            <dt className="w-32 shrink-0 text-forest/60">Recurrence</dt>
-            <dd className="min-w-0 truncate font-medium text-forest">
+            <Repeat size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-[var(--chores-taupe)]" />
+            <dt className="w-28 shrink-0 text-[var(--chores-text-faint)]">Recurrence</dt>
+            <dd className="min-w-0 truncate text-[var(--chores-charcoal)]">
               {getRecurrenceSummary(chore.recurrence, chore.startDate)}
             </dd>
           </div>
           <div className="flex items-center gap-2">
-            <Sparkles size={15} aria-hidden="true" className="shrink-0 text-sage" />
-            <dt className="w-32 shrink-0 text-forest/60">Workload points</dt>
-            <dd className="min-w-0 truncate font-medium text-forest">
+            <Check size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-[var(--chores-taupe)]" />
+            <dt className="w-28 shrink-0 text-[var(--chores-text-faint)]">Workload points</dt>
+            <dd className="min-w-0 truncate tabular-nums text-[var(--chores-charcoal)]">
               {assignment.workloadPoints} {assignment.workloadPoints === 1 ? 'point' : 'points'}
             </dd>
           </div>
           {assignment.completedDate !== null && (
             <div className="flex items-center gap-2">
-              <CheckCircle2 size={15} aria-hidden="true" className="shrink-0 text-emerald-600" />
-              <dt className="w-32 shrink-0 text-forest/60">Completed on</dt>
-              <dd className="min-w-0 truncate font-medium text-forest">
+              <Check size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-[var(--chores-terracotta)]" />
+              <dt className="w-28 shrink-0 text-[var(--chores-text-faint)]">Completed on</dt>
+              <dd className="min-w-0 truncate text-[var(--chores-charcoal)]">
                 {formatChoreDateLabel(assignment.completedDate)}
               </dd>
             </div>
           )}
         </dl>
-        <div className="flex justify-end gap-2 border-t border-forest/10 pt-3">
-          <Button variant="secondary" onClick={() => onEdit(chore.id)}>
+
+        <div className="flex justify-end gap-2 border-t border-[var(--chores-hairline)] pt-4">
+          <ChoreButton variant="quiet" onClick={() => onEdit(chore.id)}>
             Edit chore
-          </Button>
+          </ChoreButton>
         </div>
+
+        {!done && (
+          <div className="flex justify-end">
+            <ChoreButton onClick={handleCompleteClick} disabled={closing}>
+              <Check size={16} aria-hidden="true" />
+              {closing ? 'Well done!' : 'Mark as completed'}
+            </ChoreButton>
+          </div>
+        )}
       </div>
-    </Modal>
+    </ChoreSheet>
   )
 }

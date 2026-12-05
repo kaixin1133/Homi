@@ -1,12 +1,14 @@
+import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { render, screen, within, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { ChoresOverviewPage } from '../pages/chores/ChoresOverviewPage'
 import { allocateChore } from '../utils/chores/allocation'
 
 // Demo-data UI tests. The demo household is anchored at 2026-12-03, with
-// 17 assignments (7 completed, 3 overdue, 7 pending) across 4 members.
+// 17 assignments (7 completed, 3 overdue, 7 pending) across 4 members;
+// Ben (member-2) is the signed-in user.
 
 function renderChoresPage() {
   return render(
@@ -16,161 +18,259 @@ function renderChoresPage() {
   )
 }
 
-async function openTab(label: string): Promise<void> {
+async function openSection(label: string): Promise<void> {
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: label }))
 }
 
-describe('Chores dashboard', () => {
-  it('renders the dashboard with demo-data banner and title', () => {
+/** Expands the collapsible Done section. */
+async function expandDone(): Promise<void> {
+  const user = userEvent.setup()
+  const head = screen.getByRole('button', { name: /expand done/i })
+  await user.click(head)
+}
+
+describe('Chores page structure', () => {
+  it('renders the header with an accessible add-chore button', () => {
     renderChoresPage()
     expect(screen.getByRole('heading', { name: 'Chores', level: 1 })).toBeInTheDocument()
-    expect(screen.getByText(/demo data/i)).toBeInTheDocument()
-    expect(screen.getByRole('note')).toHaveTextContent(/not saved/i)
+    expect(screen.getByRole('button', { name: 'Add chore' })).toBeInTheDocument()
   })
 
-  it('dashboard counters reflect the demo data', () => {
+  it('shows the three sections: To do, Who\'s next?, Team', () => {
     renderChoresPage()
-    // 17 assignments: 7 completed, 3 overdue (asgn-8/9/10), 7 pending.
-    expect(screen.getByTestId('stat-total')).toHaveTextContent('17')
-    expect(screen.getByTestId('stat-completed')).toHaveTextContent('7')
-    expect(screen.getByTestId('stat-overdue')).toHaveTextContent('3')
-    expect(screen.getByTestId('stat-pending')).toHaveTextContent('7')
+    expect(screen.getByRole('tab', { name: 'To do' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: "Who's next?" })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Team' })).toBeInTheDocument()
   })
 
-  it('shows the current user completed and outstanding points', () => {
+  it('uses the demo banner tooltip instead of an explanation paragraph', () => {
     renderChoresPage()
-    // Ben (member-2): completed 5 + 40 = 45; outstanding 10 + 10 + 25 = 45.
-    expect(screen.getByTestId('user-completed-points')).toHaveTextContent('45')
-    expect(screen.getByTestId('user-outstanding-points')).toHaveTextContent('45')
-  })
-
-  it('lists upcoming chores and recent activity', () => {
-    renderChoresPage()
-    expect(screen.getByText('Upcoming chores')).toBeInTheDocument()
-    expect(screen.getByText('Recent activity')).toBeInTheDocument()
-    expect(screen.getAllByText('Wash the dishes').length).toBeGreaterThan(0)
-  })
-
-  it('shows the fair allocation hint for the lightest member', () => {
-    renderChoresPage()
-    // Completed totals: Amirah 20, Ben 45, Chloe 55, Dev 25.
-    // Outstanding: Amirah 78, Ben 35, Chloe 30, Dev 20.
-    // Lightest total = Dev (45). See demo-data assignments.
-    expect(screen.getByText(/lightest workload/i)).toBeInTheDocument()
+    expect(screen.getByText('Demo household')).toBeInTheDocument()
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/not saved/i)
+    // The old long explanation is gone.
+    expect(screen.queryByText(/fictional household \(amirah/i)).not.toBeInTheDocument()
   })
 })
 
-describe('Chores page tabs', () => {
-  it('switches to the chore list tab and shows chore cards', async () => {
-    renderChoresPage()
-    await openTab('Chore list')
-    const cards = screen.getAllByRole('button', { name: /open .* details/i })
-    expect(cards.length).toBe(17)
+describe('To do section — grouped list', () => {
+  it('groups open chores into Late, Today, This week and a collapsed Done section', () => {
+    const { container } = renderChoresPage()
+    // Sentence-case headings sit outside the cards; rows also contain
+    // "Today" as a due label, so match heading nodes by class.
+    const headingTexts = Array.from(
+      container.querySelectorAll('.chore-list-heading > span:first-child, .chore-list-heading-btn > span:first-child'),
+    ).map((el) => el.textContent)
+    expect(headingTexts).toContain('Late')
+    expect(headingTexts).toContain('Today')
+    expect(headingTexts).toContain('This week')
+    // Done is collapsed by default: header present, rows hidden.
+    expect(screen.getByRole('button', { name: /expand done/i })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /^completed: /i })).not.toBeInTheDocument()
   })
 
-  it('filters chores by status (pending)', async () => {
-    renderChoresPage()
-    await openTab('Chore list')
+  it('expands and collapses the Done section', async () => {
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByLabelText('Filter chores by status'), 'pending')
-    const cards = screen.getAllByRole('button', { name: /open .* details/i })
-    expect(cards.length).toBe(7)
+    renderChoresPage()
+    await user.click(screen.getByRole('button', { name: /expand done/i }))
+    // 7 completed rows appear with friendly completed labels.
+    const doneRows = screen.getAllByRole('checkbox', { name: /^completed: /i })
+    expect(doneRows.length).toBe(7)
+    await user.click(screen.getByRole('button', { name: /collapse done/i }))
+    expect(screen.queryByRole('checkbox', { name: /^completed: /i })).not.toBeInTheDocument()
   })
 
-  it('filters chores by status (completed)', async () => {
+  it('never shows a late label on completed chores', async () => {
     renderChoresPage()
-    await openTab('Chore list')
-    const user = userEvent.setup()
-    await user.selectOptions(screen.getByLabelText('Filter chores by status'), 'completed')
-    const cards = screen.getAllByRole('button', { name: /open .* details/i })
-    expect(cards.length).toBe(7)
+    await expandDone()
+    // "Descale the kettle" completed 1 Nov — was previously "32 days overdue".
+    const row = screen.getByRole('checkbox', { name: /completed: descale the kettle/i })
+    const rowContainer = row.closest('li')!
+    expect(within(rowContainer).getByText(/done · 1 nov/i)).toBeInTheDocument()
+    expect(within(rowContainer).queryByText(/days? late/i)).not.toBeInTheDocument()
   })
 
-  it('filters chores by "mine" scope', async () => {
+  it('shows friendly late labels for open overdue chores', () => {
     renderChoresPage()
-    await openTab('Chore list')
+    // Clean the bathroom due 29 Nov (4 days before 3 Dec).
+    expect(screen.getByText(/4 days late/i)).toBeInTheDocument()
+    expect(screen.queryByText(/days? overdue/i)).not.toBeInTheDocument()
+  })
+
+  it('filters between Everyone and Mine', async () => {
     const user = userEvent.setup()
-    // Ben has 5 assignments (asgn-4, 8, 14, 16, 6).
-    await user.click(screen.getByRole('button', { name: /^mine \(5\)/i }))
-    const cards = screen.getAllByRole('button', { name: /open .* details/i })
-    expect(cards.length).toBe(5)
-    for (const card of cards) {
-      expect(card).toHaveTextContent(/ben/i)
+    const { container } = renderChoresPage()
+    await user.click(screen.getByRole('button', { name: /^mine/i }))
+    // Ben's assignments only; the recurring collapse keeps at most the
+    // latest open occurrence per chore.
+    expect(screen.getAllByRole('listitem').length).toBeLessThanOrEqual(10)
+    await user.click(screen.getByRole('button', { name: /^everyone/i }))
+    // Household-wide Late group: bathroom + kettle = 2 rows (the missed
+    // daily dishes occurrence collapsed into the Today row).
+    const lateWrap = Array.from(container.querySelectorAll<HTMLElement>('.chore-group-wrap')).find((w) =>
+      w.querySelector('.chore-list-heading')?.textContent?.startsWith('Late'),
+    )!
+    expect(within(lateWrap).getAllByRole('button', { name: /details/i }).length).toBe(2)
+  })
+
+  it('collapses missed recurring occurrences into the latest row with a note', () => {
+    const { container } = renderChoresPage()
+    // Wash the dishes is daily: Ben's missed 2 Dec occurrence collapsed into
+    // Chloe's Today row, which carries the "Missed yesterday" note.
+    const dishesRow = Array.from(container.querySelectorAll<HTMLElement>('.chore-row')).find((row) =>
+      row.textContent?.includes('Wash the dishes'),
+    )!
+    expect(dishesRow).toHaveTextContent(/missed yesterday/i)
+    // Only ONE open dishes row exists (the missed one is gone).
+    expect(container.querySelectorAll('.chore-row').length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('checkbox', { name: /wash the dishes/i }).length).toBe(1)
+  })
+
+  it('completes a chore from the row checkbox and awards points once', async () => {
+    renderChoresPage()
+    const user = userEvent.setup()
+    // Clean the bathroom is late and not recurring-collapsed.
+    const checkbox = screen.getByRole('checkbox', { name: 'Complete Clean the bathroom' })
+    await user.click(checkbox)
+    // The row moved out of Late into Done (now 8 completed).
+    await expandDone()
+    const doneRows = screen.getAllByRole('checkbox', { name: /^completed: /i })
+    expect(doneRows.length).toBe(8)
+    // Re-pressing a completed checkbox does nothing (no re-award path).
+    // Historic and just-completed bathroom rows share a name — press each.
+    const rows = screen.getAllByRole('checkbox', { name: /completed: clean the bathroom/i })
+    for (const box of rows) {
+      await user.click(box)
     }
+    expect(screen.getAllByRole('checkbox', { name: /^completed: /i }).length).toBe(8)
   })
 
-  it('shows an empty state when no chores match the filter', async () => {
+  it('opens the chore detail sheet from a row', async () => {
     renderChoresPage()
-    await openTab('Chore list')
-    const user = userEvent.setup()
-    // "Mine" (Ben, 5 chores) combined with Completed yields... Ben has 2
-    // completed. Instead: complete Ben's only overdue chore first, then
-    // filter Mine + Overdue.
-    await user.click(screen.getByRole('button', { name: /^mine \(5\)/i }))
-    await user.selectOptions(screen.getByLabelText('Filter chores by status'), 'overdue')
-    // Ben's overdue chore: dishes (asgn-8).
-    await user.click(screen.getByRole('button', { name: /open wash the dishes details/i }))
-    await user.click(screen.getByRole('button', { name: /mark as completed/i }))
-    // The modal closed on completion; the filter now finds nothing.
-    expect(screen.getByText('No chores match')).toBeInTheDocument()
-  })
-})
-
-describe('Chore detail and completion', () => {
-  it('opens a chore detail modal with the chore information', async () => {
-    renderChoresPage()
-    await openTab('Chore list')
     const user = userEvent.setup()
     await user.click(screen.getAllByRole('button', { name: /open take out the trash details/i })[0])
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText('Take out the trash')).toBeInTheDocument()
     expect(within(dialog).getByText(/assigned to/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/due date/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/recurrence/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/workload points/i)).toBeInTheDocument()
   })
 
-  it('marks a chore completed, awards points once, and updates counters', async () => {
-    renderChoresPage()
-    // Baseline counters live on the Overview tab.
-    const beforeCompleted = Number(screen.getByTestId('stat-completed').textContent)
-    const beforeUserPoints = Number(screen.getByTestId('user-completed-points').textContent)
-    await openTab('Chore list')
+  it('shows recurring occurrences in the Week View', async () => {
     const user = userEvent.setup()
-    // Ben's overdue dishes (asgn-8): completing it awards 10 points exactly once.
-    await user.click(screen.getAllByRole('button', { name: /open wash the dishes details/i })[0])
-    const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText('overdue')).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: /mark as completed/i }))
-    // The modal closed on completion; return to the dashboard to check counters.
-    await openTab('Overview')
-    expect(Number(screen.getByTestId('stat-completed').textContent)).toBe(beforeCompleted + 1)
-    // Ben's completed points increased by exactly the chore's workload (10).
-    expect(Number(screen.getByTestId('user-completed-points').textContent)).toBe(
-      beforeUserPoints + 10,
-    )
+    renderChoresPage()
+    await user.click(screen.getByRole('button', { name: /^week$/i }))
+    // The selected day's occurrences render (daily chores recur on Thu too).
+    expect(screen.getAllByText(/wash the dishes/i).length).toBeGreaterThan(0)
+    // Week range label shows Monday–Sunday around the demo date (2026-12-03, Thu).
+    expect(screen.getByTestId('week-range')).toHaveTextContent(/30 Nov – 6 Dec/i)
+    // Today's day heading shows the demo Thursday and its chores.
+    expect(screen.getByTestId('week-day-heading')).toHaveTextContent(/thu/i)
+    expect(screen.getByTestId('week-day-heading')).toHaveTextContent(/chores?/i)
+    // Selecting another day shows that day's recurring occurrences (Friday:
+    // daily dishes + trash + fan covers).
+    const pills = screen.getAllByRole('option')
+    await user.click(pills[4]!) // Fri 4 Dec
+    expect(screen.getByTestId('week-day-heading')).toHaveTextContent(/fri/i)
+    expect(screen.getAllByText(/take out the trash/i).length).toBeGreaterThan(0)
   })
 
-  it('does not award points for merely viewing a chore', async () => {
-    renderChoresPage()
-    const before = screen.getByTestId('user-completed-points').textContent
-    await openTab('Chore list')
+  it('navigates weeks and returns to today in the Week View', async () => {
     const user = userEvent.setup()
-    await user.click(screen.getAllByRole('button', { name: /open wash shared towels details/i })[0])
-    // Viewing only — no completion recorded.
-    expect(screen.getByRole('button', { name: /mark as completed/i })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /close dialog/i }))
-    await openTab('Overview')
-    expect(screen.getByTestId('user-completed-points').textContent).toBe(before)
+    renderChoresPage()
+    await user.click(screen.getByRole('button', { name: /^week$/i }))
+    await user.click(screen.getByRole('button', { name: 'Next week' }))
+    expect(screen.getByTestId('week-range')).toHaveTextContent(/7 – 13 Dec/i)
+    // Selecting Monday by default when navigating to another week.
+    expect(screen.getByTestId('week-day-heading')).toHaveTextContent(/mon/i)
+    // Back to the current week re-selects today.
+    await user.click(screen.getByRole('button', { name: 'Previous week' }))
+    expect(screen.getByTestId('week-range')).toHaveTextContent(/30 Nov – 6 Dec/i)
+    expect(screen.getByTestId('week-day-heading')).toHaveTextContent(/thu/i)
+  })
+
+  it('switches back to the List view with grouped sections intact', async () => {
+    const user = userEvent.setup()
+    renderChoresPage()
+    await user.click(screen.getByRole('button', { name: /^week$/i }))
+    await user.click(screen.getByRole('button', { name: /^list$/i }))
+    // The grouped list returns with its Late/Today headings.
+    expect(screen.getByRole('button', { name: /expand done/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox', { name: /complete /i }).length).toBeGreaterThan(0)
+  })
+
+  it('shows unassigned recurring occurrences as Up for grabs in the Week View', async () => {
+    const user = userEvent.setup()
+    renderChoresPage()
+    await user.click(screen.getByRole('button', { name: /^week$/i }))
+    await user.click(screen.getByRole('button', { name: 'Next week' }))
+    // Next week has no recorded assignments; daily chores still recur
+    // (engine-driven occurrences) and render as "Up for grabs" rows.
+    const pills = screen.getAllByRole('option')
+    await user.click(pills[1]!) // Tuesday 8 Dec
+    expect(screen.getByTestId('week-day-heading')).toHaveTextContent(/tue/i)
+    expect(screen.getAllByText(/up for grabs/i).length).toBeGreaterThan(0)
+    // The pill shows chore-count dots for the scheduled occurrences.
+    expect(pills[6]!.querySelectorAll('.week-dot').length).toBeGreaterThan(0)
+  })
+
+  it('shows the empty-day state and passes the selected date to Add chore', async () => {
+    // Daily demo chores recur forever, so an empty day can't be reached by
+    // week navigation in the demo data — mount the view with no chores to
+    // exercise the empty-day branch and prefill path directly.
+    const user = userEvent.setup()
+    const { ChoresPageProvider } = await import('../pages/chores/ChoresPageProvider')
+    const { WeekView } = await import('../pages/chores/WeekView')
+    const { useChoresDemoState } = await import('../hooks/useChoresDemoState')
+
+    function EmptyWeekHarness() {
+      const chores = useChoresDemoState()
+      const emptied = {
+        ...chores,
+        state: { ...chores.state, chores: [] },
+        choreCards: [],
+      }
+      const [captured, setCaptured] = useState<string | null>(null)
+      return (
+        <>
+          <WeekView
+            chores={emptied}
+            onOpen={() => {}}
+            onToggle={() => {}}
+            openCreate={(date) => setCaptured(date ?? null)}
+          />
+          <p data-testid="captured-prefill">{captured ?? 'none'}</p>
+        </>
+      )
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/chores']}>
+        <ChoresPageProvider>
+          <EmptyWeekHarness />
+        </ChoresPageProvider>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Nothing planned for this day')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /add chore/i }))
+    // The prefill equals the selected day (today, 2026-12-03 in demo data).
+    expect(screen.getByTestId('captured-prefill')).toHaveTextContent('2026-12-03')
   })
 })
 
 describe('Create and edit chores', () => {
-  it('validates required fields and shows helpful messages', async () => {
+  it('opens the create sheet from the + button', async () => {
     renderChoresPage()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: /new chore/i }))
+    await user.click(screen.getByRole('button', { name: 'Add chore' }))
+    expect(screen.getByRole('dialog', { name: 'New chore' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /close dialog/i }))
+  })
+
+  it('validates required fields with friendly messages', async () => {
+    renderChoresPage()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add chore' }))
     await user.click(screen.getByRole('button', { name: /create chore/i }))
     expect(screen.getByText(/give the chore a title/i)).toBeInTheDocument()
     expect(screen.getByText(/choose a household member/i)).toBeInTheDocument()
@@ -181,7 +281,7 @@ describe('Create and edit chores', () => {
   it('rejects invalid workload points (decimal)', async () => {
     renderChoresPage()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: /new chore/i }))
+    await user.click(screen.getByRole('button', { name: 'Add chore' }))
     await user.type(screen.getByLabelText(/chore title/i), 'Water the plants')
     await user.selectOptions(screen.getByLabelText(/assigned member/i), 'member-3')
     await user.type(screen.getByLabelText(/^due date/i), '2026-12-10')
@@ -193,25 +293,22 @@ describe('Create and edit chores', () => {
   it('creates a chore and shows it in the list', async () => {
     renderChoresPage()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: /new chore/i }))
+    await user.click(screen.getByRole('button', { name: 'Add chore' }))
     await user.type(screen.getByLabelText(/chore title/i), 'Water the plants')
     await user.selectOptions(screen.getByLabelText(/assigned member/i), 'member-3')
     await user.type(screen.getByLabelText(/^due date/i), '2026-12-10')
     await user.type(screen.getByLabelText(/workload points/i), '12')
     await user.click(screen.getByRole('button', { name: /create chore/i }))
-    // Counter updates: 18 total, 8 pending (7 initial + the new chore).
-    expect(screen.getByTestId('stat-total')).toHaveTextContent('18')
-    expect(screen.getByTestId('stat-pending')).toHaveTextContent('8')
+    // Appears in the This week group (7 days out).
+    expect(screen.getByRole('button', { name: /open water the plants details/i })).toBeInTheDocument()
   })
 
   it('edits a chore and updates the local state', async () => {
     renderChoresPage()
-    await openTab('Chore list')
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /open clear the hallway pigeonhole details/i }))
     const dialog = screen.getByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: /edit chore/i }))
-    // The edit form opens pre-filled with the chore's values.
     expect(screen.getByDisplayValue('Clear the hallway pigeonhole')).toBeInTheDocument()
     await user.clear(screen.getByLabelText(/chore title/i))
     await user.type(screen.getByLabelText(/chore title/i), 'Sort the hallway mail')
@@ -221,57 +318,49 @@ describe('Create and edit chores', () => {
   })
 })
 
-describe('Fair allocation tab', () => {
-  it('displays the suggested member with an explanation from the engine', async () => {
+describe("Who's next? section (fair share)", () => {
+  it('displays the suggested member with the engine explanation', async () => {
     renderChoresPage()
-    await openTab('Allocate')
+    await openSection("Who's next?")
     const user = userEvent.setup()
     await user.selectOptions(screen.getByLabelText(/^chore$/i), 'chore-dishes')
-    await user.click(screen.getByRole('button', { name: /suggest assignee/i }))
-    // Member loads (completed+outstanding): Amirah 98, Ben 80, Chloe 85, Dev 45.
-    // Dev has the lowest load, so the engine suggests Dev.
+    await user.click(screen.getByRole('button', { name: /suggest someone/i }))
     expect(screen.getByTestId('allocation-assignee')).toHaveTextContent('Dev')
     const explanation = screen.getByTestId('allocation-explanation')
     expect(explanation).toHaveTextContent(/was selected because/i)
     expect(explanation).toHaveTextContent(/workload score/i)
   })
 
-  it('shows household members with their workload and availability', async () => {
+  it('shows household members with their load and availability', async () => {
     renderChoresPage()
-    await openTab('Allocate')
-    expect(screen.getByText('Household workload')).toBeInTheDocument()
-    // Each member's row shows completed and outstanding points.
-    expect(screen.getByText(/45 completed · 45 outstanding/i)).toBeInTheDocument()
-    expect(screen.getAllByRole('listitem').length).toBeGreaterThan(3)
+    await openSection("Who's next?")
+    expect(screen.getByText(/everyone's load/i)).toBeInTheDocument()
+    expect(screen.getByText(/45 earned · 45 to do/i)).toBeInTheDocument()
   })
 
   it('excludes members on approved availability and shows the Away badge', async () => {
     renderChoresPage()
-    await openTab('Allocate')
+    await openSection("Who's next?")
     const user = userEvent.setup()
     // Ben has an approved exam-week period covering 2026-12-10..17.
     fireEvent.change(screen.getByLabelText(/due date/i), { target: { value: '2026-12-12' } })
     expect(await screen.findByText('Away')).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText(/^chore$/i), 'chore-dishes')
-    await user.click(screen.getByRole('button', { name: /suggest assignee/i }))
-    // Ben is excluded; the engine picks among the remaining members.
+    await user.click(screen.getByRole('button', { name: /suggest someone/i }))
     expect(screen.getByTestId('allocation-assignee')).not.toHaveTextContent('Ben')
   })
 
   it('applies a suggested assignment to the demo state', async () => {
     renderChoresPage()
-    await openTab('Allocate')
+    await openSection("Who's next?")
     const user = userEvent.setup()
     await user.selectOptions(screen.getByLabelText(/^chore$/i), 'chore-dishes')
-    await user.click(screen.getByRole('button', { name: /suggest assignee/i }))
+    await user.click(screen.getByRole('button', { name: /suggest someone/i }))
     await user.click(screen.getByRole('button', { name: /apply this assignment/i }))
-    expect(screen.getByText(/applied — .* \(demo state only\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/now has this chore/i)).toBeInTheDocument()
   })
 
   it('renders a clear message when no member is eligible (all away)', () => {
-    // Direct engine check of the no-eligible path the UI must surface:
-    // when every member's approved availability covers the due date, the
-    // engine returns no-eligible-members and never assigns anyone.
     const result = allocateChore({
       choreId: 'chore-dishes',
       workloadPoints: 10,
@@ -300,46 +389,25 @@ describe('Fair allocation tab', () => {
   })
 })
 
-describe('Cleaning schedule', () => {
-  it('shows recurring occurrences calculated by the recurrence engine', async () => {
+describe('Team section', () => {
+  it('displays per-member contribution totals with avatars', async () => {
     renderChoresPage()
-    await openTab('Schedule')
-    expect(screen.getByText(/cleaning schedule/i)).toBeInTheDocument()
-    // Daily chore occurrences for 28 days from 2026-12-03 are listed.
-    const rows = screen.getAllByText(/wash the dishes/i)
-    expect(rows.length).toBeGreaterThan(4)
-  })
-
-  it('distinguishes completed, pending and overdue schedule rows', async () => {
-    renderChoresPage()
-    await openTab('Schedule')
-    expect(screen.getAllByText('pending').length).toBeGreaterThan(0)
-    // Bathroom asgn-9 (due 2026-11-29) is open → its occurrence is overdue.
-    expect(screen.getAllByText('overdue').length).toBeGreaterThan(0)
-  })
-})
-
-describe('Contributions and history', () => {
-  it('displays per-member contribution totals', async () => {
-    renderChoresPage()
-    await openTab('Contributions')
-    // Ben: 45 completed, 45 outstanding.
+    await openSection('Team')
     const row = screen.getByTestId('contribution-member-2')
-    expect(row).toHaveTextContent(/45 completed/i)
-    expect(row).toHaveTextContent(/45 outstanding/i)
+    expect(row).toHaveTextContent(/45 earned/i)
+    expect(row).toHaveTextContent(/45 to do/i)
   })
 
   it('displays completion history with points', async () => {
     renderChoresPage()
-    await openTab('Contributions')
-    expect(screen.getByText(/completion history/i)).toBeInTheDocument()
+    await openSection('Team')
+    expect(screen.getByText(/history/i)).toBeInTheDocument()
     expect(screen.getAllByText(/\+\d+ pts/i).length).toBe(7)
   })
 
-  it('labels the current user and explains points are earned only on completion', async () => {
+  it('labels the current user', async () => {
     renderChoresPage()
-    await openTab('Contributions')
-    expect(screen.getByText('You', { exact: false })).toBeInTheDocument()
-    expect(screen.getByText(/awarded only when a chore is marked completed/i)).toBeInTheDocument()
+    await openSection('Team')
+    expect(screen.getByText('You')).toBeInTheDocument()
   })
 })

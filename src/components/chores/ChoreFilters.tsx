@@ -10,58 +10,35 @@ export interface ChoreFilter {
 export interface ChoreFiltersProps {
   value: ChoreFilter
   onChange: (filter: ChoreFilter) => void
-  /** id used to associate the group label with the status select. */
   counts: { all: number; pending: number; completed: number; overdue: number; mine: number }
 }
 
-const STATUS_OPTIONS: Array<{ value: ChoreStatus | 'all'; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'overdue', label: 'Overdue' },
-]
-
+/**
+ * Two friendly filter chips: Everyone (default) and Mine (the signed-in
+ * member's chores). Scope only — the grouped To-do list always shows every
+ * open status in its Late/Today/This week/Done sections.
+ */
 export function ChoreFilters({ value, onChange, counts }: ChoreFiltersProps) {
+  const options: Array<{ id: ChoreFilterScope; label: string; count: number }> = [
+    { id: 'all', label: 'Everyone', count: counts.all },
+    { id: 'mine', label: 'Mine', count: counts.mine },
+  ]
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div role="group" aria-label="Filter chores by person" className="flex rounded-control border border-forest/15 bg-surface p-0.5">
-        {(
-          [
-            { value: 'all' as const, label: `Household (${counts.all})` },
-            { value: 'mine' as const, label: `Mine (${counts.mine})` },
-          ]
-        ).map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={value.scope === option.value}
-            onClick={() => onChange({ ...value, scope: option.value })}
-            className={`min-h-touch rounded-[calc(0.75rem-2px)] px-3 py-2 text-xs font-medium transition-colors ${
-              value.scope === option.value
-                ? 'bg-forest text-white'
-                : 'text-forest/70 hover:bg-mint'
-            }`}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-      <label className="flex min-h-touch items-center gap-1.5 rounded-control border border-forest/15 bg-surface px-3 text-xs font-medium text-forest/70">
-        <span className="sr-only">Filter chores by status</span>
-        <select
-          value={value.status}
-          onChange={(e) => onChange({ ...value, status: e.target.value as ChoreStatus | 'all' })}
-          className="bg-transparent text-xs font-medium text-forest focus-visible:outline-none"
-          aria-label="Filter chores by status"
+    <div className="chore-chips" role="group" aria-label="Filter chores by person">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          aria-pressed={value.scope === option.id}
+          onClick={() => onChange({ ...value, scope: option.id })}
+          className="chore-chip-btn"
         >
-          {STATUS_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-              {option.value === 'all' ? '' : ` (${counts[option.value as ChoreStatus]})`}
-            </option>
-          ))}
-        </select>
-      </label>
+          {option.label}
+          <span aria-hidden="true" className="tabular-nums opacity-70">
+            {option.count}
+          </span>
+        </button>
+      ))}
     </div>
   )
 }
