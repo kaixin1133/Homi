@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import { NAV_ITEMS } from './nav-items'
+import { HouseholdSwitcher } from './HouseholdSwitcher'
 
 
 const linkClasses = ({ isActive }: { isActive: boolean }) =>
@@ -44,11 +45,14 @@ export function SidebarNav() {
       aria-label="Primary navigation"
       className="hidden w-60 shrink-0 flex-col gap-1 border-r border-forest/10 bg-surface p-4 lg:flex"
     >
-      <div className="mb-6 flex items-center gap-2 px-2 pt-2">
+      <div className="mb-4 flex items-center gap-2 px-2 pt-2">
         <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-control bg-forest text-sm font-bold text-cream">
           h
         </span>
         <span className="text-lg font-bold text-forest">homi.</span>
+      </div>
+      <div className="mb-4 px-1">
+        <HouseholdSwitcher />
       </div>
       {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
         <NavLink

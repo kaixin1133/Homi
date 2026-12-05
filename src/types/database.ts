@@ -7,7 +7,7 @@
 
 export type HouseholdRole = 'owner' | 'admin' | 'member'
 
-export interface Profile {
+export type Profile = {
   /** Equals the Supabase Auth user id (auth.users.id). */
   id: string
   full_name: string
@@ -17,7 +17,7 @@ export interface Profile {
   updated_at: string
 }
 
-export interface Household {
+export type Household = {
   id: string
   name: string
   address: string | null
@@ -26,7 +26,7 @@ export interface Household {
   updated_at: string
 }
 
-export interface HouseholdMember {
+export type HouseholdMember = {
   id: string
   household_id: string
   user_id: string
@@ -34,7 +34,7 @@ export interface HouseholdMember {
   joined_at: string
 }
 
-export interface HouseholdInvitation {
+export type HouseholdInvitation = {
   id: string
   household_id: string
   invitation_code: string

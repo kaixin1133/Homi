@@ -1,16 +1,46 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { AppLayout } from '../components/layout'
+
+/**
+ * MOCKED-Supabase shell tests: the app shell renders inside the auth and
+ * household providers against a mock client. Navigation behaviour is purely
+ * client-side. All modules are imported dynamically after the mock is
+ * installed so module identity is consistent.
+ */
+import { createMockSupabase, withMockedSupabase, type MockSupabase } from './auth-harness'
+
+let mock: MockSupabase
+let AuthProvider: typeof import('../auth/AuthProvider').AuthProvider
+let HouseholdProvider: typeof import('../household/HouseholdProvider').HouseholdProvider
+let AppLayout: typeof import('../components/layout/AppLayout').AppLayout
 
 function renderShell(initialRoute = '/home') {
   return render(
     <MemoryRouter initialEntries={[initialRoute]}>
-      <AppLayout />
+      <AuthProvider>
+        <HouseholdProvider>
+          <AppLayout />
+        </HouseholdProvider>
+      </AuthProvider>
     </MemoryRouter>,
   )
 }
+
+beforeEach(async () => {
+  vi.resetModules()
+  mock = createMockSupabase()
+  await withMockedSupabase(mock)
+  ;({ AuthProvider } = await import('../auth/AuthProvider'))
+  ;({ HouseholdProvider } = await import('../household/HouseholdProvider'))
+  ;({ AppLayout } = await import('../components/layout/AppLayout'))
+})
+
+afterEach(() => {
+  vi.doUnmock('../services/supabase')
+  vi.restoreAllMocks()
+})
 
 describe('App shell', () => {
   it('renders all five primary navigation items', () => {
@@ -59,15 +89,10 @@ describe('Navigation behaviour', () => {
 
   it('updates the page heading when switching tabs', async () => {
     const user = userEvent.setup()
-    const { rerender } = renderShell('/home')
-    await user.click(screen.getAllByRole('link', { name: /^Profile$/ }).at(-1)!)
-    rerender(
-      <MemoryRouter initialEntries={['/home']}>
-        <AppLayout />
-      </MemoryRouter>,
-    )
-    // After the click, the router updates the active link state.
-    const profileLinks = screen.getAllByRole('link', { name: /^Profile$/ })
-    expect(profileLinks.some((l) => l.getAttribute('aria-current') === 'page')).toBe(true)
+    renderShell('/home')
+    const choresLink = screen.getAllByRole('link', { name: /^Chores$/ }).at(-1)!
+    await user.click(choresLink)
+    // The sr-only heading updates to the new tab.
+    expect(screen.getAllByRole('heading', { name: 'Chores' }).length).toBeGreaterThan(0)
   })
 })
