@@ -1,10 +1,28 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
-_Last updated: 2026-12-02 (Prompt 01 — Project Foundation complete)_
+Last updated: 5 December 2026 — documentation-only release remediation.
 
-## Current Development Stage
+## Authoritative current stage
 
-**Stage 1 — Project Foundation (complete).** The React + Vite + TypeScript application foundation is initialised with the Homi design system, reusable UI component library, mobile-first application shell with five-tab navigation, routing foundation with a protected-route guard, safe Supabase client configuration, and MYR/Asia-Kuala-Lumpur formatting utilities. **No business modules or authentication are implemented yet** — placeholder pages are clearly labelled as development placeholders.
+Database foundation deployed and sequentially validated. 120 grouped checks PASS, zero FAIL/current BLOCKED (32 prior A/B groups, 87 live continuation checks, one local preservation check; old summary excluded). Lint/typecheck/102 unit tests/build/preview exclusion pass. [Sanitised evidence](docs/LIVE_SUPABASE_VALIDATION_SUMMARY.md).
+
+User-provided authenticated CMD fetch and ls-remote both identified remote main as b015178591efd2c23c3754e0b36fcbd6e3c6a004; local cached ref and detached candidate HEAD match. Original feature/database-foundation remains at 06230fc380d441cf5f4f58bde2e49144f72faff1. Other developer refs/worktrees were not incorporated. No publication is authorised.
+
+Current application dependencies: Auth UI/provider/callback, active-household context/member loader and feature-specific schemas/services. Core infrastructure readiness does not imply production frontend authentication readiness. Hosted concurrency is untested; the ten historical concurrency scenarios were local PostgreSQL with simulated Auth.
+
+The seven deployed migration sources, bundle, application/types/tests/dependencies and original private evidence are unchanged. This remediation modifies documentation only, adds a sanitised summary and public cleanup/publication plans, and prepares an exact private cleanup review outside the candidate. History reconciliation and cleanup remain unexecuted and separately gated.
+
+## Current release references
+
+- [Release review](docs/DATABASE_RELEASE_REVIEW.md).
+- [Publication plan](docs/DATABASE_PUBLICATION_PLAN.md).
+- [Migration history](docs/MIGRATION_HISTORY_PLAN.md).
+- [Controlled cleanup](docs/CONTROLLED_TEST_DATA_CLEANUP.md).
+- [Shared contracts](docs/SHARED_CONTRACTS.md).
+
+## Historical foundation and preview record
+
+The following dated initial/preview records are retained as historical evidence only. Their earlier test counts, missing-Git/configuration and unimplemented-database statements do not override the current status above.
 
 ## Completed Tasks
 

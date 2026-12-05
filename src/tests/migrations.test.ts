@@ -1,0 +1,481 @@
+import { describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+const MIGRATIONS_DIR = join(process.cwd(), 'supabase', 'migrations')
+
+/**
+ * Local STATIC validation of the migration files. These tests do NOT run
+ * the SQL against a live database: no local PostgreSQL-compatible engine
+ * (postgres, docker, podman, WSL) exists on this machine, and installing
+ * one is outside this task's scope. Deployment status and live verification
+ * requirements are tracked in supabase/README.md.
+ */
+describe('SQL migration files', () => {
+  const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
+
+  it('contains the seven expected sequential migrations', () => {
+    expect(files).toEqual([
+      '00001_core_tables.sql',
+      '00002_updated_at_triggers.sql',
+      '00003_rls_policies.sql',
+      '00004_auto_profile.sql',
+      '00005_security_corrections.sql',
+      '00006_hardened_profile_trigger.sql',
+      '00007_database_recovery.sql',
+    ])
+  })
+
+  const read = (name: string) => readFileSync(join(MIGRATIONS_DIR, name), 'utf8')
+
+  it('creates the four core tables', () => {
+    const sql = read('00001_core_tables.sql')
+    for (const table of ['profiles', 'households', 'household_members', 'household_invitations']) {
+      expect(sql).toContain(`create table public.${table}`)
+    }
+  })
+
+  it('enables RLS on all four tables', () => {
+    const sql = read('00003_rls_policies.sql')
+    for (const table of ['profiles', 'households', 'household_members', 'household_invitations']) {
+      expect(sql).toContain(`alter table public.${table} enable row level security`)
+    }
+  })
+
+  it('uses security-definer helpers with a pinned search path', () => {
+    const sql = read('00003_rls_policies.sql')
+    expect(sql).toContain('security definer')
+    expect(sql).toContain("set search_path = ''")
+    expect(sql).toContain('public.is_household_member')
+    expect(sql).toContain('public.is_household_admin')
+  })
+
+  it('enforces unique membership and unique invitation codes', () => {
+    const sql = read('00001_core_tables.sql')
+    expect(sql).toContain('unique (household_id, user_id)')
+    expect(sql).toContain('invitation_code text not null unique')
+  })
+
+  it('explicitly creates the citext extension in the extensions schema', () => {
+    const sql = read('00001_core_tables.sql')
+    expect(sql).toContain('create extension if not exists citext with schema extensions')
+    // The email column must use the schema-qualified type.
+    expect(sql).toContain('email extensions.citext not null')
+    // No table definition may use a bare "citext" type reference (the word
+    // may legitimately appear in comments / the CREATE EXTENSION statement).
+    const bareType = sql.match(/email\s+citext\b/g) ?? []
+    expect(bareType.length).toBe(0)
+  })
+
+  it('citext creation is idempotent and schema-pinned regardless of prior state', () => {
+    const sql = read('00001_core_tables.sql')
+    // IF NOT EXISTS tolerates the extension already being installed (in any
+    // schema); WITH SCHEMA anchors OUR usage to a known location, and every
+    // reference is qualified — so a citext installed elsewhere cannot break
+    // resolution.
+    expect(sql).toMatch(/create extension if not exists citext with schema extensions/i)
+    expect(read('00006_hardened_profile_trigger.sql')).toContain('extensions.citext')
+  })
+
+  it('restricts household deletion policies (no delete grant on households)', () => {
+    const sql = read('00003_rls_policies.sql')
+    expect(sql).not.toMatch(/on public\.households for delete/)
+  })
+
+  it('avoids accidental cascading deletes beyond auth.users -> profiles', () => {
+    const sql = read('00001_core_tables.sql')
+    const cascades = sql.match(/on delete cascade/g) ?? []
+    expect(cascades.length).toBe(1) // profiles.id -> auth.users only
+  })
+
+  it('creates a profile automatically on signup', () => {
+    const sql = read('00004_auto_profile.sql')
+    expect(sql).toContain('create trigger on_auth_user_created')
+    expect(sql).toContain('on conflict (id) do nothing')
+  })
+})
+
+describe('full seven-migration sequence simulation (fresh install)', () => {
+  const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()
+  const read = (name: string) => readFileSync(join(MIGRATIONS_DIR, name), 'utf8')
+  const combined = files.map((f) => read(f)).join('\n')
+
+  /** Parses CREATE/DROP POLICY statements to compute net policy existence. */
+  function simulatePolicyLifecycle(sql: string): { errors: string[]; final: Set<string> } {
+    const errors: string[] = []
+    const existing = new Set<string>()
+    // Statements, roughly: "create policy "x" on public.t ..." / "drop policy if exists "x" on public.t"
+    const createRe = /create policy\s+"([^"]+)"\s+on\s+public\.(\w+)/g
+    const dropRe = /drop policy\s+(?:if exists\s+)?\s*"([^"]+)"\s+on\s+public\.(\w+)/g
+    // Walk in order: split on statement boundaries is unreliable with
+    // comments, so tokenize line-wise and match create/drop prefixes.
+    const stmts = sql.split(/;\s*\n/)
+    for (const stmt of stmts) {
+      const c = createRe.exec(stmt)
+      createRe.lastIndex = 0
+      if (c) {
+        const key = `${c[2]}.${c[1]}`
+        if (existing.has(key)) {
+          errors.push(`DUPLICATE create policy ${key}`)
+        }
+        existing.add(key)
+      }
+      const d = dropRe.exec(stmt)
+      dropRe.lastIndex = 0
+      if (d) {
+        const key = `${d[2]}.${d[1]}`
+        if (!existing.has(key)) {
+          // if exists => tolerated
+          if (!/if exists/.test(stmt)) errors.push(`DROP missing policy ${key}`)
+        } else {
+          existing.delete(key)
+        }
+      }
+    }
+    return { errors, final: existing }
+  }
+
+  it('never creates the same policy twice without dropping it first', () => {
+    const { errors } = simulatePolicyLifecycle(combined)
+    expect(errors).toEqual([])
+  })
+
+  it('final policy set matches the intended corrected matrix', () => {
+    const { final } = simulatePolicyLifecycle(combined)
+    expect([...final].sort()).toEqual(
+      [
+        'household_invitations.household_invitations_select_admin',
+        'household_members.household_members_select_member',
+        'households.households_select_member',
+        'households.households_update_admin',
+        'profiles.profiles_select_own_or_housemate',
+        'profiles.profiles_update_own',
+      ].sort(),
+    )
+  })
+
+  it('drops the removed 00003 policies (self-join insert, circular household insert, member invitation select, direct profile insert)', () => {
+    const { final } = simulatePolicyLifecycle(combined)
+    expect(final.has('household_members.household_members_insert_admin')).toBe(false)
+    expect(final.has('households.households_insert_creator')).toBe(false)
+    expect(final.has('household_invitations.household_invitations_select_member')).toBe(false)
+    // 02C: profiles are created only by the signup trigger — no INSERT policy.
+    expect(final.has('profiles.profiles_insert_own')).toBe(false)
+  })
+
+  it('no dead-code or bogus policy names are dropped', () => {
+    expect(combined).not.toContain('_old"')
+  })
+})
+
+describe('security corrections migration (00005)', () => {
+  const sql = readFileSync(join(MIGRATIONS_DIR, '00005_security_corrections.sql'), 'utf8')
+
+  it('defines create_household as security definer with pinned search path', () => {
+    expect(sql).toContain('function public.create_household(p_household_name text)')
+    expect(sql).toContain('security definer')
+    expect(sql).toContain("set search_path = ''")
+  })
+
+  it('create_household rejects unauthenticated callers and validates the name', () => {
+    expect(sql).toContain('AUTHENTICATION_REQUIRED')
+    expect(sql).toContain('INVALID_HOUSEHOLD_NAME')
+    expect(sql).toContain('char_length(p_household_name) not between 1 and 120')
+  })
+
+  it('create_household inserts the caller as owner atomically', () => {
+    expect(sql).toMatch(/values \(new_household_id, caller, 'owner'\)/)
+    expect(sql).toMatch(/insert into public\.households[\s\S]*?insert into public\.household_members/)
+  })
+
+  it('removes the circular household INSERT policy (creation only via RPC)', () => {
+    expect(sql).toContain('drop policy if exists "households_insert_creator"')
+    expect(sql).not.toMatch(/create policy "households_insert[^"]*"[\s\S]*?on public\.households/)
+  })
+
+  it('removes the self-join membership INSERT loophole', () => {
+    expect(sql).toContain('drop policy if exists "household_members_insert_admin"')
+    expect(sql).not.toMatch(
+      /create policy "household_members_insert[^"]*"[\s\S]*?on public\.household_members/,
+    )
+  })
+
+  it('accept_household_invitation locks the invitation row against concurrent redemption', () => {
+    expect(sql).toContain('function public.accept_household_invitation(p_invitation_code text)')
+    expect(sql).toContain('for update')
+    expect(sql).toContain('INVITATION_ALREADY_USED')
+    expect(sql).toContain('INVITATION_EXPIRED')
+    expect(sql).toContain('ALREADY_A_MEMBER')
+  })
+
+  it('accept_household_invitation only ever grants the member role', () => {
+    const rpc = sql.slice(
+      sql.indexOf('function public.accept_household_invitation'),
+      sql.indexOf('function public.transfer_ownership'),
+    )
+    expect(rpc).toMatch(/values \(invitation\.household_id, caller, 'member'\)/)
+    // No INSERT may assign owner or admin through this RPC.
+    const inserts = rpc.match(/insert into[\s\S]*?;/g) ?? []
+    expect(inserts.length).toBe(1)
+    expect(inserts[0]).not.toContain("'owner'")
+    expect(inserts[0]).not.toContain("'admin'")
+  })
+
+  it('transfer_ownership uses unambiguous p_ parameters and locks the household', () => {
+    expect(sql).toContain(
+      'function public.transfer_ownership(p_household_id uuid, p_new_owner_user_id uuid)',
+    )
+    const rpc = sql.slice(sql.indexOf('function public.transfer_ownership'))
+    // Household locked BEFORE role checks and the update.
+    expect(rpc.indexOf('for update')).toBeLessThan(rpc.indexOf('NOT_AUTHORISED'))
+    expect(rpc.indexOf('for update')).toBeLessThan(rpc.indexOf('set role = case'))
+    expect(rpc).toContain('INTEGRITY_OWNER_REQUIRED')
+  })
+
+  it('membership UPDATE policy is non-recursive (helper-based, no self-referencing subquery)', () => {
+    const policy = sql.slice(
+      sql.indexOf('create policy "household_members_update_admin"'),
+      sql.indexOf('create policy "household_members_delete_admin_or_self"'),
+    )
+    expect(policy).toContain('public.can_manage_member(id)')
+    // The 02A recursive pattern (selecting from household_members inside
+    // the policy on household_members) must be gone.
+    expect(policy).not.toMatch(/from public\.household_members\s+target/)
+  })
+
+  it('membership DELETE policy is helper-based (no self-reference)', () => {
+    const policy = sql.slice(
+      sql.indexOf('create policy "household_members_delete_admin_or_self"'),
+      sql.indexOf('-- ---- household_invitations'),
+    )
+    expect(policy).toContain('public.can_delete_member(id)')
+    expect(policy).not.toContain('select 1 from public.household_members')
+  })
+
+  it('non-recursive helpers exist as security definer with fixed search paths', () => {
+    expect(sql).toContain('function public.can_manage_member(member_row_id uuid)')
+    expect(sql).toContain('function public.can_delete_member(member_row_id uuid)')
+    // Both helpers must be security definer (bypasses RLS => no recursion).
+    const manageIdx = sql.indexOf('function public.can_manage_member')
+    const helperBlock = sql.slice(
+      sql.lastIndexOf('create or replace function', manageIdx),
+      sql.indexOf('create or replace function public.create_household'),
+    )
+    expect(helperBlock).toContain('security definer')
+    expect(helperBlock).toContain("set search_path = ''")
+  })
+
+  it('revokes public execute and grants only to authenticated on every callable', () => {
+    // Callable functions: can_manage_member, can_delete_member,
+    // create_household, accept_household_invitation, transfer_ownership,
+    // get_own_email. (Trigger guards are revoked from public but need no grant.)
+    const grants = sql.match(/revoke all on function public\.\w+[^;]+from public;/g) ?? []
+    expect(grants.length).toBeGreaterThanOrEqual(8)
+    expect((sql.match(/grant execute on function public\.[^;]+ to authenticated;/g) ?? []).length).toBeGreaterThanOrEqual(6)
+  })
+
+  it('restricts invitation code visibility to admins only (no member-facing view exists)', () => {
+    expect(sql).toContain('drop policy if exists "household_invitations_select_member"')
+    expect(sql).toContain('create policy "household_invitations_select_admin"')
+    // The accurate 02B comment: ordinary members get NO invitation rows at all.
+    expect(sql).toContain('Ordinary members cannot SELECT any invitation row')
+  })
+
+  it('implements table-level revokes then column-level grants (02C privilege fix)', () => {
+    // The 02B column-only revokes were ineffective against Supabase's
+    // default table-level grants; 02C revokes table-level first.
+    expect(sql).toContain('revoke all on public.profiles from public;')
+    expect(sql).toContain('revoke all on public.profiles from anon;')
+    expect(sql).toContain('revoke all on public.profiles from authenticated;')
+    // Column-level SELECT: everything except email.
+    expect(sql).toContain(
+      'grant select (id, full_name, avatar_url, created_at, updated_at)\n  on public.profiles to authenticated;',
+    )
+    // Column-level UPDATE: personal fields only.
+    expect(sql).toContain(
+      'grant update (full_name, avatar_url)\n  on public.profiles to authenticated;',
+    )
+    // The ineffective 02B statements must be gone.
+    expect(sql).not.toContain('revoke select (email) on public.profiles from authenticated;')
+  })
+
+  it('disables direct profile INSERT (signup trigger is the only creation path)', () => {
+    expect(sql).toContain('drop policy if exists "profiles_insert_own" on public.profiles')
+    expect(sql).not.toMatch(/create policy "profiles_insert_own"/)
+  })
+
+  it('guards membership identity columns against direct modification (02C)', () => {
+    expect(sql).toContain('function public.protect_member_identity()')
+    expect(sql).toContain('MEMBER_IDENTITY_IMMUTABLE')
+    expect(sql).toContain('create trigger household_members_identity_guard')
+    expect(sql).toMatch(/before update on public\.household_members/)
+    // Identity columns checked: household_id, user_id, joined_at.
+    expect(sql).toContain('new.household_id <> old.household_id')
+    expect(sql).toContain('new.user_id <> old.user_id')
+    expect(sql).toContain('new.joined_at <> old.joined_at')
+  })
+
+  it('restricts direct membership UPDATE privilege to the role column only (02D)', () => {
+    expect(sql).toContain('revoke all on public.household_members from public;')
+    expect(sql).toContain('revoke all on public.household_members from anon;')
+    expect(sql).toContain('revoke all on public.household_members from authenticated;')
+    expect(sql).toContain('grant update (role) on public.household_members to authenticated;')
+    // SELECT/DELETE remain table-level for RLS; no INSERT privilege.
+    expect(sql).toContain('grant select on public.household_members to authenticated;')
+    expect(sql).toContain('grant delete on public.household_members to authenticated;')
+    expect(sql).not.toMatch(/grant insert on public\.household_members/)
+
+    // The deployment bundle must carry the same corrections.
+    const bundle = readFileSync(join(MIGRATIONS_DIR, '..', 'deploy_fresh_database.sql'), 'utf8')
+    expect(bundle).toContain('grant update (role) on public.household_members to authenticated;')
+  })
+
+  it('prevents direct invitation UPDATE — used invitations stay used (02D)', () => {
+    expect(sql).toContain('revoke all on public.household_invitations from public;')
+    expect(sql).toContain('revoke all on public.household_invitations from anon;')
+    expect(sql).toContain('revoke all on public.household_invitations from authenticated;')
+    expect(sql).toContain('grant select on public.household_invitations to authenticated;')
+    expect(sql).toContain('grant insert on public.household_invitations to authenticated;')
+    expect(sql).toContain('grant delete on public.household_invitations to authenticated;')
+    // No UPDATE privilege: used_at/expires_at/code are immutable post-creation.
+    expect(sql).not.toMatch(/grant update[^;]*on public\.household_invitations/)
+  })
+
+  it('generates invitation codes with a CSPRNG via a dedicated admin RPC (02D)', () => {
+    expect(sql).toContain('create extension if not exists pgcrypto with schema extensions')
+    expect(sql).toContain('function public.create_household_invitation(')
+    // CSPRNG source: pgcrypto gen_random_bytes, not random().
+    expect(sql).toContain('gen_random_bytes(10)')
+    expect(sql).not.toMatch(/\brandom\(\)/)
+    // Admin-only + positive expiry + uniqueness retry.
+    expect(sql).toContain('NOT_AUTHORISED')
+    expect(sql).toContain('INVALID_EXPIRY')
+    expect(sql).toContain('used_at is null')
+    // Approved interfaces documented.
+    expect(sql).toContain('APPROVED INVITATION INTERFACES')
+  })
+
+  it('revokes EXECUTE from both PUBLIC and anon on all SECURITY DEFINER functions (02D)', () => {
+    // Explicit anon revokes (PUBLIC revoke alone does not remove anon grants).
+    const anonRevokes = sql.match(/revoke all on function public\.\w+[^;]+from anon;/g) ?? []
+    expect(anonRevokes.length).toBeGreaterThanOrEqual(11)
+    // Trigger-internal functions lose authenticated EXECUTE too.
+    expect(sql).toContain('revoke all on function public.guard_household_ownership() from authenticated;')
+    expect(sql).toContain('revoke all on function public.assert_household_has_owner() from authenticated;')
+    expect(sql).toContain('revoke all on function public.protect_member_identity() from authenticated;')
+    expect(sql).toContain('revoke all on function public.set_updated_at() from authenticated;')
+    expect(sql).toContain('revoke all on function public.handle_new_user() from authenticated;')
+    // Effective-result comment documents the verification method.
+    expect(sql).toContain('has_function_privilege')
+  })
+
+  it('documents the uniform household lock order (deadlock-free concurrency)', () => {
+    expect(sql).toContain('Uniform lock order')
+    expect(sql).toContain('no deadlocks')
+  })
+
+  it('implements column-level profile email privacy with a public view and own-email accessor', () => {
+    expect(sql).toContain('create view public.public_profiles')
+    expect(sql).toMatch(/with \(security_invoker = true\)/)
+    // The view must NOT expose email.
+    const view = sql.slice(sql.indexOf('create view public.public_profiles'), sql.indexOf('grant select on public.public_profiles'))
+    expect(view).not.toContain('email')
+    expect(sql).toContain('function public.get_own_email()')
+    expect(sql).toContain('select u.email from auth.users u where u.id = auth.uid()')
+  })
+
+  it('last-owner guard locks the household row (concurrency-safe) and covers DELETE and UPDATE', () => {
+    const guard = sql.slice(sql.indexOf('function public.guard_household_ownership'))
+    expect(guard).toMatch(/from public\.households h[\s\S]*?for update/)
+    expect(guard).toContain("if tg_op = 'DELETE' and old.role = 'owner'")
+    expect(guard).toContain("if tg_op = 'UPDATE' and old.role = 'owner' and new.role <> 'owner'")
+  })
+
+  it('has a statement-level ownerless-household safety net', () => {
+    expect(sql).toContain('function public.assert_household_has_owner()')
+    expect(sql).toContain('after delete or update on public.household_members')
+    expect(sql).toContain('for each statement')
+  })
+})
+
+describe('deployment bundle (deploy_fresh_database.sql, 02D)', () => {
+  const bundle = readFileSync(join(MIGRATIONS_DIR, '..', 'deploy_fresh_database.sql'), 'utf8')
+
+  it('is generated, not hand-written, and declares the migrations as source of truth', () => {
+    expect(bundle).toContain('GENERATED deployment bundle')
+    expect(bundle).toContain('DO NOT EDIT')
+    expect(bundle).toContain('source of truth')
+  })
+
+  it('contains all seven migrations verbatim, in dependency order', () => {
+    const order = [
+      '00001_core_tables.sql',
+      '00002_updated_at_triggers.sql',
+      '00003_rls_policies.sql',
+      '00004_auto_profile.sql',
+      '00005_security_corrections.sql',
+      '00006_hardened_profile_trigger.sql',
+      '00007_database_recovery.sql',
+    ]
+    let cursor = -1
+    for (const f of order) {
+      const marker = `MIGRATION ${f}`
+      const idx = bundle.indexOf(marker)
+      expect(idx).toBeGreaterThan(cursor)
+      cursor = idx
+      const original = readFileSync(join(MIGRATIONS_DIR, f), 'utf8').trimEnd()
+      expect(bundle).toContain(original)
+    }
+  })
+
+  it('wraps everything in exactly one BEGIN and one COMMIT', () => {
+    expect((bundle.match(/^BEGIN;$/gm) ?? []).length).toBe(1)
+    expect((bundle.match(/^COMMIT;$/gm) ?? []).length).toBe(1)
+    expect(bundle.indexOf('BEGIN;')).toBeLessThan(bundle.indexOf('MIGRATION 00001'))
+    expect(bundle.lastIndexOf('COMMIT;')).toBeGreaterThan(bundle.indexOf('MIGRATION 00006'))
+  })
+})
+
+describe('read-only verification script', () => {
+  const verify=readFileSync(join(MIGRATIONS_DIR,'..','verify.sql'),'utf8')
+  it('audits effective privileges and PUBLIC pseudo-role correctly', () => {
+    for(const predicate of ['has_table_privilege','has_column_privilege','has_function_privilege','a.grantee=0']) expect(verify).toContain(predicate)
+    expect(verify).not.toContain("has_function_privilege('public'")
+  })
+})
+
+describe('hardened profile trigger (00006, revised 02B/02D)', () => {
+  const sql = readFileSync(join(MIGRATIONS_DIR, '00006_hardened_profile_trigger.sql'), 'utf8')
+
+  it('normalises names: trim, default, cap length, fallback metadata sources', () => {
+    expect(sql).toContain("->> 'full_name'")
+    expect(sql).toContain("->> 'name'")
+    expect(sql).toContain('left(btrim(raw_name), 120)')
+    expect(sql).toContain("'homi user'")
+  })
+
+  it('uses the auth user id for the profile id', () => {
+    expect(sql).toContain('values (new.id, safe_name, user_email)')
+  })
+
+  it('prevents duplicates deterministically via ON CONFLICT only (02D)', () => {
+    expect(sql).toContain('on conflict (id) do nothing')
+    // The 02B broad unique_violation handler could mask a genuine violation
+    // on a different constraint — removed in 02D.
+    expect(sql).not.toContain('when unique_violation then')
+  })
+
+  it('profile creation is transactional with signup: failures raise and roll back', () => {
+    // The 02A version logged a warning and continued — that must be gone.
+    expect(sql).not.toContain('raise warning')
+    expect(sql).not.toContain('HOMI_PROFILE_CREATE_FAILED')
+    expect(sql).toContain("raise exception 'PROFILE_CREATION_FAILED'")
+    expect(sql).toContain('signup was rolled back')
+  })
+
+  it('keeps the function security definer with a pinned search path', () => {
+    expect(sql).toContain('security definer')
+    expect(sql).toContain("set search_path = ''")
+    expect(sql).toContain('revoke all on function public.handle_new_user() from public')
+  })
+})
