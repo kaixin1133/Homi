@@ -13,6 +13,7 @@ import {
   AuthCallbackPage,
   ProfilePage,
   InvitationsPage,
+  ChoresPage,
 } from '../pages'
 
 /**
@@ -21,7 +22,8 @@ import {
  *   here without a session; tokens are consumed by the shared client)
  * - Protected (authentication only): /household/setup, /profile
  * - Protected (authentication + validated active household): /home,
- *   /finance, /chores, /household, /household/invitations
+ *   /finance, /chores (Developer 03 Chores feature), /household,
+ *   /household/invitations
  */
 export const routes: RouteObject[] = [
   // Vite eliminates this branch and its entire module graph in production.
@@ -59,7 +61,7 @@ export const routes: RouteObject[] = [
         children: [
           { path: '/home', element: <ModulePlaceholderPage module="Home Dashboard" /> },
           { path: '/finance', element: <ModulePlaceholderPage module="Finance" /> },
-          { path: '/chores', element: <ModulePlaceholderPage module="Chores" /> },
+          { path: '/chores', element: <ChoresPage /> },
           { path: '/household', element: <ModulePlaceholderPage module="Household" /> },
           { path: '/household/invitations', element: <InvitationsPage /> },
         ],

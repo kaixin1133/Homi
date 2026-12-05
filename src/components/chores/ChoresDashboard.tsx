@@ -15,7 +15,7 @@ export interface ChoresDashboardProps {
   currentUserSummary: ContributionSummary
   /** Next few upcoming chores (pending, by due date). */
   upcoming: ChoreCardData[]
-  assigneeName: (memberId: string) => string
+  assigneeName: (memberId: string | null) => string
   currentDate: string
   /** Latest completions, newest first. */
   recentActivity: ChoreHistoryEntry[]

@@ -76,12 +76,12 @@ export const ChoreForm = forwardRef<ChoreFormHandle, ChoreFormProps>(
         />
         <ChoreSelect
           label="Assigned member"
-          required
           value={values.assigneeId}
           onChange={(e) => setField('assigneeId', e.target.value)}
           error={errors.assigneeId}
+          hint="Optional — leave unassigned to put the chore up for grabs."
         >
-          <option value="">Choose a member…</option>
+          <option value="">Up for grabs (no one yet)</option>
           {members.map((member) => (
             <option key={member.id} value={member.id}>
               {member.name}

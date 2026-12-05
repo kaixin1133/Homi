@@ -44,6 +44,24 @@ export interface Chore {
   /** Date of the first occurrence, or the one-time due date. */
   startDate: ChoreDateOnly
   recurrence: ChoreRecurrence
+  /**
+   * Optional free-text notes shown in chore details. Optional by contract:
+   * chores created before this field or without one are fully supported.
+   */
+  description?: string
+  /**
+   * Archival state: null while active. Once archived, a chore is hidden from
+   * active lists, occurrence generation and allocation, and can no longer be
+   * edited, completed or allocated. Completed assignment history and its
+   * contribution points are always preserved (archival only retires the
+   * chore, it never deletes history). MYT calendar date the archive happened.
+   */
+  archivedAt?: ChoreDateOnly | null
+}
+
+/** True when the chore is retired and excluded from active views and mutations. */
+export function isChoreArchived(chore: Chore): boolean {
+  return chore.archivedAt != null
 }
 
 /** How an assignment came to exist — supports future manual override approval. */
@@ -57,7 +75,8 @@ export type ChoreAssignmentSource = 'automatic' | 'manual'
 export interface ChoreAssignment {
   id: string
   choreId: string
-  assigneeId: string
+  /** Assignee AUTH user id; null while the occurrence is up for grabs. */
+  assigneeId: string | null
   dueDate: ChoreDateOnly
   /** Integer workload points copied from the chore at assignment time. */
   workloadPoints: number
@@ -70,10 +89,10 @@ export interface ChoreAssignment {
 }
 
 /**
- * An approved member availability period (e.g. exam week or away period,
+ * A member availability period (e.g. exam week or away period,
  * PROJECT_CONTEXT.md Modules 08/10). An APPROVED period covering a chore's
- * due date makes the member unavailable for that chore; unapproved periods
- * never affect allocation.
+ * due date makes the member unavailable for that chore; pending and rejected
+ * periods never affect allocation.
  */
 export interface ChoreAvailability {
   id: string
@@ -82,19 +101,38 @@ export interface ChoreAvailability {
   approved: boolean
   /** Optional label, e.g. "Exam week". */
   reason?: string
+  /**
+   * Workflow state (Phase 4): pending until an admin/owner decides; revoked
+   * by the owning member. `approved` mirrors the decision for the engine and
+   * stays authoritative for allocation.
+   */
+  status?: 'pending' | 'approved' | 'rejected' | 'revoked'
 }
 
-/** Future use (Module 09): chore exchange request state. */
+/**
+ * Chore exchange request state (Module 09, Phase 5). `pending` while the
+ * target decides; `accepted`/`rejected` are the target's decisions;
+ * `cancelled` is the requester withdrawing before a decision.
+ */
 export type ChoreExchangeStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled'
 
-/** Future use (Module 09): a task exchange request. Not functional in this stage. */
+/**
+ * A task exchange request: the CURRENT ASSIGNEE of an open assignment asks
+ * another household member to take it over. The assignment changes owner
+ * ONLY when the target accepts; nothing moves on request/reject/cancel.
+ */
 export interface ChoreExchange {
   id: string
+  /** AUTH user id of the member offering the chore (assignee at request time). */
+  requesterId: string
+  /** The assignment being offered (must be open at request and acceptance). */
   requesterAssignmentId: string
-  targetMemberId: string | null
-  targetAssignmentId: string | null
+  /** AUTH user id of the member asked to take the chore (never the requester). */
+  targetMemberId: string
   status: ChoreExchangeStatus
+  /** MYT calendar date the request was submitted. */
   requestedDate: ChoreDateOnly
+  /** MYT calendar date the request was decided, or null while pending. */
   decidedDate: ChoreDateOnly | null
 }
 

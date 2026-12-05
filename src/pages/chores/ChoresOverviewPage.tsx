@@ -2,12 +2,16 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, Info, Plus } from 'lucide-react'
 import {
   AllocationSuggestion,
+  ArchiveChoreSheet,
+  AssignOccurrenceSheet,
+  AvailabilityPanel,
   ChoreCard,
   ChoreDetail,
   ChoreFilters,
   ChoreForm,
   ContributionSummaryBoard,
   ChoreHistory,
+  ExchangePanel,
   type ChoreFilter,
 } from '../../components/chores'
 import { ChoreButton, ChoreSheet, ChoreAvatar } from '../../components/chores/ui'
@@ -19,6 +23,49 @@ import type { ChoreFormValues } from '../../types/chores-ui'
 import type { ChoreDraft } from '../../hooks/useChoresDemoState'
 import type { ChoreCardData } from '../../types/chores-ui'
 import { getChoreDayDiff } from '../../utils/chores/display'
+import * as ops from '../../chores/operations'
+
+/** Date-only +days helper for the open-occurrence window. */
+function addDaysStr(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number)
+  const ms = Date.UTC(y!, m! - 1, d!) + days * 86_400_000
+  const next = new Date(ms)
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`
+}
+
+/**
+ * An open (unassigned) occurrence as a display row: a synthetic assignment
+ * with id `open-<choreId>-<dueDate>` and a null assignee, so the existing
+ * ChoreCard renders it "up for grabs". The id is stable per occurrence, so
+ * navigating views cannot duplicate it; nothing is persisted.
+ */
+function toOpenOccurrenceCard(occ: ops.OpenOccurrence, currentDate: string): { card: ChoreCardData; missed: boolean } {
+  const status = compareChoreDatesLocal(occ.dueDate, currentDate) < 0 ? 'overdue' : 'pending'
+  return {
+    missed: occ.missed,
+    card: {
+      assignment: {
+        id: `open-${occ.chore.id}-${occ.dueDate}`,
+        choreId: occ.chore.id,
+        assigneeId: null,
+        dueDate: occ.dueDate,
+        workloadPoints: occ.chore.workloadPoints,
+        completedDate: null,
+        source: 'manual',
+      },
+      chore: occ.chore,
+      status,
+    },
+  }
+}
+
+function compareChoreDatesLocal(a: string, b: string): number {
+  const toTime = (date: string): number => {
+    const [y, m, d] = date.split('-').map(Number)
+    return Date.UTC(y!, m! - 1, d!)
+  }
+  return toTime(a) - toTime(b)
+}
 
 type SectionId = 'todo' | 'next' | 'team'
 
@@ -46,7 +93,8 @@ function toDraft(values: ChoreFormValues): ChoreDraft {
   return {
     title: values.title,
     description: values.description,
-    assigneeId: values.assigneeId,
+    // Empty assignee = "up for grabs": null, never a fake member id.
+    assigneeId: values.assigneeId === '' ? null : values.assigneeId,
     dueDate: values.dueDate,
     workloadPoints: Number(values.workloadPoints),
     recurrencePattern: values.recurrencePattern,
@@ -75,7 +123,7 @@ function Overlays() {
       overlay.kind === 'edit' && editing !== undefined
         ? {
             title: editing.title,
-            description: '',
+            description: editing.description ?? '',
             assigneeId: editingAssignment?.assigneeId ?? '',
             dueDate: editing.startDate,
             workloadPoints: String(editing.workloadPoints),
@@ -112,10 +160,47 @@ function Overlays() {
         card={card}
         assigneeName={chores.memberName(card.assignment.assigneeId)}
         currentDate={chores.state.currentDate}
-        description={undefined}
+        description={card.chore.description}
         onClose={page.closeOverlay}
         onComplete={page.completeChore}
         onEdit={(choreId) => page.openEdit(choreId)}
+        onArchive={(choreId) => page.openArchiveConfirm(choreId)}
+        onOffer={(assignmentId, targetMemberId) => chores.requestExchange(assignmentId, targetMemberId)}
+        members={chores.state.members}
+        currentUserId={chores.state.currentUserId}
+      />
+    )
+  }
+  if (overlay.kind === 'archive-confirm') {
+    const chore = chores.getChoreById(overlay.choreId)
+    if (chore === undefined) return null
+    return (
+      <ArchiveChoreSheet
+        chore={chore}
+        openAssignments={chores.state.assignments.filter(
+          (a) => a.choreId === chore.id && a.completedDate === null,
+        )}
+        assigneeName={(memberId) => (memberId === null ? 'Unassigned' : chores.memberName(memberId))}
+        onClose={page.closeOverlay}
+        onConfirm={page.confirmArchive}
+      />
+    )
+  }
+  if (overlay.kind === 'assign') {
+    const chore = chores.getChoreById(overlay.choreId)
+    if (chore === undefined) return null
+    return (
+      <AssignOccurrenceSheet
+        chore={chore}
+        dueDate={overlay.dueDate}
+        missed={overlay.missed}
+        members={chores.state.members}
+        memberInputs={chores.buildMemberInputs()}
+        memberName={chores.memberName}
+        currentDate={chores.state.currentDate}
+        suggest={() => chores.suggestAllocation(overlay.choreId, overlay.dueDate)}
+        onAssign={(memberId) => page.assignTo(memberId)}
+        onClose={page.closeOverlay}
       />
     )
   }
@@ -164,6 +249,7 @@ function ChoreGroupSection({
   missedNotes,
   onOpen,
   onToggle,
+  onAssign,
   collapsible,
   startCollapsed = false,
 }: {
@@ -175,6 +261,7 @@ function ChoreGroupSection({
   missedNotes: Record<string, string>
   onOpen: (id: string) => void
   onToggle?: (id: string) => void
+  onAssign?: (choreId: string, dueDate: string) => void
   collapsible?: boolean
   startCollapsed?: boolean
 }) {
@@ -205,18 +292,19 @@ function ChoreGroupSection({
       )}
       <div className={`chore-group ${variant === 'done' ? 'chores-fade' : 'chores-rise'}`}>
         {open && (
-          <ul>
+            <ul>
             {cards.map((card) => (
               <li key={card.assignment.id} className="list-none">
                 <ChoreCard
                   card={card}
                   assigneeName={chores.memberName(card.assignment.assigneeId)}
-                  assigneeId={card.assignment.assigneeId}
+                  assigneeId={card.assignment.assigneeId ?? ''}
                   currentDate={chores.state.currentDate}
                   currentUserId={currentUserId}
                   missedNote={missedNotes[card.assignment.id]}
                   onOpen={onOpen}
-                  onToggle={variant === 'done' ? undefined : onToggle}
+                  onToggle={variant === 'done' || card.assignment.assigneeId === null ? undefined : onToggle}
+                  onAssign={card.assignment.assigneeId === null ? onAssign : undefined}
                 />
               </li>
             ))}
@@ -229,16 +317,50 @@ function ChoreGroupSection({
 
 function TodoSection() {
   const page = useChoresPage()
-  const { chores, openDetail, completeChore } = page
+  const { chores, openDetail, completeChore, openAssign } = page
   const [filter, setFilter] = useState<ChoreFilter>({ scope: 'all', status: 'all' })
   const [view, setView] = useState<'list' | 'week'>('list')
 
+  // Open (unassigned) occurrences of active chores, rendered as "up for
+  // grabs" rows with an explicit Assign action (Phase 1/3). MISSED
+  // occurrences (7-day lookback) are each shown — they need attention. FUTURE
+  // occurrences collapse to the NEXT one per recurring chore (the Week View
+  // is the surface for the far future; the list stays scannable). Nothing is
+  // created by deriving these; the synthetic ids
+  // (open-<choreId>-<dueDate>) never reach completeChore.
+  const openRows = useMemo(() => {
+    if (filter.scope === 'mine') return []
+    const all = ops.openOccurrences(
+      chores.state,
+      addDaysStr(chores.state.currentDate, -7),
+      addDaysStr(chores.state.currentDate, 7),
+    )
+    const shown: ops.OpenOccurrence[] = []
+    const seenFuture = new Set<string>()
+    for (const occ of all) {
+      if (occ.missed) {
+        shown.push(occ)
+        continue
+      }
+      // One upcoming unassigned occurrence per recurring chore (all for
+      // one-time chores — each is a distinct task).
+      const key =
+        occ.chore.recurrence.pattern === 'one-time'
+          ? `one-${occ.chore.id}-${occ.dueDate}`
+          : `rec-${occ.chore.id}`
+      if (seenFuture.has(key)) continue
+      seenFuture.add(key)
+      shown.push(occ)
+    }
+    return shown.map((occ) => toOpenOccurrenceCard(occ, chores.state.currentDate))
+  }, [filter.scope, chores.state])
+
   const counts = {
-    all: chores.choreCards.length,
+    all: chores.choreCards.length + openRows.length,
     mine: chores.choreCards.filter((c) => c.assignment.assigneeId === chores.state.currentUserId).length,
-    pending: chores.choreCards.filter((c) => c.status === 'pending').length,
+    pending: chores.choreCards.filter((c) => c.status === 'pending').length + openRows.filter((r) => !r.missed).length,
     completed: chores.choreCards.filter((c) => c.status === 'completed').length,
-    overdue: chores.choreCards.filter((c) => c.status === 'overdue').length,
+    overdue: chores.choreCards.filter((c) => c.status === 'overdue').length + openRows.filter((r) => r.missed).length,
   }
   const filtered = filterChoreCards(chores.choreCards, chores.state.currentUserId, filter.scope, 'all')
   // Presentation-only collapse of missed daily/weekly occurrences.
@@ -247,8 +369,8 @@ function TodoSection() {
     [filtered, chores.state.currentDate],
   )
   const groups = useMemo(
-    () => groupCards(collapsedCards, chores.state.currentDate),
-    [collapsedCards, chores.state.currentDate],
+    () => groupCards([...collapsedCards, ...openRows.map((r) => r.card)], chores.state.currentDate),
+    [collapsedCards, openRows, chores.state.currentDate],
   )
 
   const handleToggle = (assignmentId: string): void => {
@@ -293,6 +415,7 @@ function TodoSection() {
           onOpen={openDetail}
           onToggle={handleToggle}
           openCreate={openCreateWithDate}
+          onAssign={(choreId, dueDate, missed) => openAssign(choreId, dueDate, missed)}
         />
       ) : groups.length === 0 ? (
         <p className="py-8 text-center text-sm text-[var(--chores-text-soft)]">All caught up!</p>
@@ -308,6 +431,7 @@ function TodoSection() {
             missedNotes={missedNotes}
             onOpen={openDetail}
             onToggle={handleToggle}
+            onAssign={(choreId, dueDate) => openAssign(choreId, dueDate, getChoreDayDiff(dueDate, chores.state.currentDate) < 0)}
             collapsible={group.id === 'done'}
             startCollapsed={group.id === 'done'}
           />
@@ -336,6 +460,11 @@ function NextSection() {
 
 function TeamSection() {
   const { chores } = useChoresPage()
+  const isAdmin = chores.canDecideAvailability()
+  const ownRequests = chores.availabilityFor(chores.state.currentUserId)
+  const requests = isAdmin
+    ? chores.state.availability
+    : ownRequests
   return (
     <div className="chores-fade space-y-4">
       <ContributionSummaryBoard
@@ -343,11 +472,40 @@ function TeamSection() {
         currentUserId={chores.state.currentUserId}
       />
       <ChoreHistory entries={chores.history} />
+      <ExchangePanel
+        exchanges={chores.visibleExchanges()}
+        getAssignmentById={chores.getAssignmentById}
+        members={chores.state.members}
+        memberName={chores.memberName}
+        currentUserId={chores.state.currentUserId}
+        currentDate={chores.state.currentDate}
+        onAccept={(id) => chores.acceptExchange(id)}
+        onReject={(id) => chores.rejectExchange(id)}
+        onCancel={(id) => chores.cancelExchange(id)}
+      />
+      <AvailabilityPanel
+        requests={requests}
+        ownRequests={ownRequests}
+        members={chores.state.members}
+        memberName={chores.memberName}
+        currentUserId={chores.state.currentUserId}
+        currentDate={chores.state.currentDate}
+        canDecide={isAdmin}
+        canDecideNote={
+          isAdmin
+            ? 'You can approve or reject household members\' time-away requests.'
+            : 'Only the household owner or an admin can approve requests.'
+        }
+        onSubmit={(draft) => chores.submitAvailability(draft)}
+        onDecide={(id, approved) => chores.decideAvailability(id, approved)}
+        onRevoke={(id) => chores.revokeAvailability(id)}
+      />
     </div>
   )
 }
 
-function ChoresOverviewInner() {
+/** The view body — exported for the production page (ChoresPage.tsx). */
+export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
   const [section, setSection] = useState<SectionId>('todo')
   const page = useChoresPage()
   return (
@@ -393,15 +551,17 @@ function ChoresOverviewInner() {
         {section === 'next' && <NextSection />}
         {section === 'team' && <TeamSection />}
       </div>
-      <p className="chore-info-tip mt-4 flex items-center justify-center gap-1.5">
-        <span className="text-xs text-[var(--chores-text-faint)]">Demo household</span>
-        <button type="button" className="flex min-h-touch items-center text-[var(--chores-taupe)]" aria-label="About demo data">
-          <Info size={14} aria-hidden="true" />
-        </button>
-        <span className="chore-info-tip__bubble" role="tooltip">
-          Fictional household — changes are not saved.
-        </span>
-      </p>
+      {footer ?? (
+        <p className="chore-info-tip mt-4 flex items-center justify-center gap-1.5">
+          <span className="text-xs text-[var(--chores-text-faint)]">Demo household</span>
+          <button type="button" className="flex min-h-touch items-center text-[var(--chores-taupe)]" aria-label="About demo data">
+            <Info size={14} aria-hidden="true" />
+          </button>
+          <span className="chore-info-tip__bubble" role="tooltip">
+            Fictional household — changes are not saved.
+          </span>
+        </p>
+      )}
       <Overlays />
     </>
   )
@@ -410,8 +570,8 @@ function ChoresOverviewInner() {
 /**
  * Chores view — demo-data UI over the Prompt 03 core logic. Renders inside
  * an existing ChoresPageProvider (see ChoresOverviewPage / the preview shell).
- * Routing integration (replacing the /chores placeholder) requires Developer 01
- * approval and is NOT done here.
+ * The production /chores page (ChoresPage.tsx) reuses this view with the
+ * household-context state source.
  */
 export function ChoresOverviewView() {
   return <ChoresOverviewInner />

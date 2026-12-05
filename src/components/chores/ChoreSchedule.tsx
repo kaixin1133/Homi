@@ -15,7 +15,7 @@ export interface ChoreScheduleProps {
   windowDays?: number
   /** Days back to include, so late occurrences are visible. Default 7. */
   lookbackDays?: number
-  assigneeName: (memberId: string) => string
+  assigneeName: (memberId: string | null) => string
 }
 
 interface ScheduleRow {

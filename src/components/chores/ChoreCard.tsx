@@ -6,7 +6,7 @@ import { ChoreAvatar } from './ui'
 export interface ChoreCardProps {
   card: ChoreCardData
   assigneeName: string
-  assigneeId: string
+  assigneeId: string | null
   currentDate: string
   /** Renders the subtle ring marking the signed-in member. */
   currentUserId?: string
@@ -14,6 +14,8 @@ export interface ChoreCardProps {
   missedNote?: string
   onOpen: (assignmentId: string) => void
   onToggle?: (assignmentId: string) => void
+  /** Assign action for unassigned ("up for grabs") rows: explicit user action. */
+  onAssign?: (choreId: string, dueDate: string) => void
 }
 
 /**
@@ -23,10 +25,10 @@ export interface ChoreCardProps {
  * fixed-colour member avatar. The "· N pts" part of the sub-label always
  * stays neutral. Statuses still derive from the existing engine output only.
  */
-export function ChoreCard({ card, assigneeName, assigneeId, currentDate, currentUserId, missedNote, onOpen, onToggle }: ChoreCardProps) {
+export function ChoreCard({ card, assigneeName, assigneeId, currentDate, currentUserId, missedNote, onOpen, onToggle, onAssign }: ChoreCardProps) {
   const { assignment, chore, status } = card
   const done = status === 'completed'
-  const unassigned = assigneeName === 'Unassigned'
+  const unassigned = assigneeId === null || assigneeName === 'Unassigned'
   const late = !done && getChoreDayDiff(assignment.dueDate, currentDate) < 0
   const dueLabel = done
     ? `Done · ${formatDueLabel(assignment.dueDate, currentDate)}`
@@ -60,8 +62,14 @@ export function ChoreCard({ card, assigneeName, assigneeId, currentDate, current
       )}
       <button
         type="button"
-        onClick={() => onOpen(assignment.id)}
-        aria-label={`Open ${chore.title} details`}
+        onClick={() => {
+          if (unassigned && onAssign !== undefined) {
+            onAssign(assignment.choreId, assignment.dueDate)
+            return
+          }
+          onOpen(assignment.id)
+        }}
+        aria-label={unassigned && onAssign !== undefined ? `Assign ${chore.title}` : `Open ${chore.title} details`}
         className="min-w-0 flex-1 rounded-none"
       >
         <span className="chore-row-title block truncate">{chore.title}</span>
@@ -74,10 +82,22 @@ export function ChoreCard({ card, assigneeName, assigneeId, currentDate, current
         </span>
       </button>
       {unassigned ? (
-        <span className="chore-pill chore-pill--pending shrink-0">Up for grabs</span>
+        onAssign !== undefined ? (
+          <button
+            type="button"
+            onClick={() => onAssign(assignment.choreId, assignment.dueDate)}
+            aria-label={`Assign ${chore.title}`}
+            className="chore-pill chore-pill--pending shrink-0 transition-transform hover:scale-105"
+            data-testid="assign-chore"
+          >
+            Up for grabs
+          </button>
+        ) : (
+          <span className="chore-pill chore-pill--pending shrink-0">Up for grabs</span>
+        )
       ) : (
         <span title={assigneeName} className="shrink-0">
-          <ChoreAvatar memberId={assigneeId} name={assigneeName} isCurrentUser={assigneeId === currentUserId} />
+          <ChoreAvatar memberId={assigneeId ?? ''} name={assigneeName} isCurrentUser={assigneeId === currentUserId} />
         </span>
       )}
     </div>

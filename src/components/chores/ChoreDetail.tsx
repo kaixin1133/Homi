@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { CalendarDays, Check, Repeat, User } from 'lucide-react'
-import type { ChoreCardData } from '../../types/chores-ui'
+import { ArrowLeftRight, CalendarDays, Check, Repeat, User } from 'lucide-react'
+import type { ChoreCardData, DemoMember } from '../../types/chores-ui'
 import {
   formatChoreDateLabel,
   getRecurrenceSummary,
@@ -17,6 +17,14 @@ export interface ChoreDetailProps {
   onComplete: (assignmentId: string) => void
   /** Receives the assignment id of the chore being viewed. */
   onEdit: (choreId: string) => void
+  /** Opens the archive confirmation (Phase 1). */
+  onArchive?: (choreId: string) => void
+  /** Offer this chore to another member (Chore Exchange, Phase 5). */
+  onOffer?: (assignmentId: string, targetMemberId: string) => { ok: true } | { ok: false; message: string }
+  /** Household members (for the offer target select). */
+  members?: DemoMember[]
+  /** The observing member's id — only the assignee may offer. */
+  currentUserId?: string
 }
 
 const PILL_VARIANTS: Record<ChoreCardData['status'], ChoreStatusPill> = {
@@ -58,10 +66,32 @@ function CompletionCheckbox({ done, label }: { done: boolean; label: string }) {
   )
 }
 
-export function ChoreDetail({ card, assigneeName, currentDate, description, onClose, onComplete, onEdit }: ChoreDetailProps) {
+export function ChoreDetail({ card, assigneeName, currentDate, description, onClose, onComplete, onEdit, onArchive, onOffer, members, currentUserId }: ChoreDetailProps) {
   const { assignment, chore, status } = card
   const [closing, setClosing] = useState(false)
+  const [offering, setOffering] = useState(false)
+  const [targetId, setTargetId] = useState('')
+  const [offerError, setOfferError] = useState<string | null>(null)
+  const [offeredName, setOfferedName] = useState<string | null>(null)
   const done = status === 'completed'
+  const canOffer =
+    onOffer !== undefined &&
+    members !== undefined &&
+    !done &&
+    assignment.assigneeId !== null &&
+    assignment.assigneeId === currentUserId
+  const candidateTargets = (members ?? []).filter((m) => m.id !== currentUserId)
+
+  const handleOffer = (): void => {
+    if (onOffer === undefined || targetId === '') return
+    const outcome = onOffer(assignment.id, targetId)
+    if (!outcome.ok) {
+      setOfferError(outcome.message)
+      return
+    }
+    setOfferError(null)
+    setOfferedName(candidateTargets.find((m) => m.id === targetId)?.name ?? '')
+  }
 
   const handleCompleteClick = (): void => {
     if (done || closing) return
@@ -144,6 +174,11 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
         </dl>
 
         <div className="flex justify-end gap-2 border-t border-[var(--chores-hairline)] pt-4">
+          {onArchive !== undefined && (
+            <ChoreButton variant="ghost" onClick={() => onArchive(chore.id)}>
+              Archive chore
+            </ChoreButton>
+          )}
           <ChoreButton variant="quiet" onClick={() => onEdit(chore.id)}>
             Edit chore
           </ChoreButton>
@@ -156,6 +191,57 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
               {closing ? 'Well done!' : 'Mark as completed'}
             </ChoreButton>
           </div>
+        )}
+
+        {canOffer && offeredName === null && (
+          <div className="border-t border-[var(--chores-hairline)] pt-4">
+            {!offering ? (
+              <div className="flex justify-end">
+                <ChoreButton variant="ghost" onClick={() => setOffering(true)}>
+                  <ArrowLeftRight size={15} aria-hidden="true" />
+                  Offer to swap
+                </ChoreButton>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm text-[var(--chores-charcoal)]">
+                  Not the right day for it? Offer it to a housemate — they can take it or pass.
+                </p>
+                <label htmlFor="offer-target" className="mb-1.5 block text-sm font-medium text-[var(--chores-charcoal)]">
+                  Offer to
+                </label>
+                <select
+                  id="offer-target"
+                  className="chore-input"
+                  value={targetId}
+                  onChange={(e) => setTargetId(e.target.value)}
+                >
+                  <option value="">Choose a member…</option>
+                  {candidateTargets.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}
+                    </option>
+                  ))}
+                </select>
+                {offerError !== null && (
+                  <p role="alert" className="text-sm text-[var(--chores-error)]">{offerError}</p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <ChoreButton variant="quiet" onClick={() => setOffering(false)}>
+                    Never mind
+                  </ChoreButton>
+                  <ChoreButton disabled={targetId === ''} onClick={handleOffer}>
+                    Send offer
+                  </ChoreButton>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {offeredName !== null && (
+          <p role="status" className="border-t border-[var(--chores-hairline)] pt-4 text-right text-sm text-[var(--chores-charcoal)]">
+            Offer sent to {offeredName} — you&apos;ll see their answer under Team → Swap offers.
+          </p>
         )}
       </div>
     </ChoreSheet>

@@ -9,7 +9,7 @@
  * All dates are MYT calendar dates ("YYYY-MM-DD") anchored around the fixed
  * demo observation date 2026-12-03, so statuses stay deterministic in tests.
  */
-import type { Chore, ChoreAssignment, ChoreAvailability } from '../../types/chores'
+import type { Chore, ChoreAssignment, ChoreAvailability, ChoreExchange } from '../../types/chores'
 import type { DemoChoresState } from '../../types/chores-ui'
 
 /** Fixed observation date — statuses are derived relative to this day. */
@@ -81,6 +81,7 @@ const DEMO_CHORES: Chore[] = [
     workloadPoints: 25,
     startDate: '2026-12-04',
     recurrence: { pattern: 'one-time' },
+    description: 'Soak in soapy water, dry on the balcony before refitting.',
   },
   {
     id: 'chore-inbox',
@@ -121,9 +122,23 @@ export interface DemoAvailability extends ChoreAvailability {
 
 const DEMO_AVAILABILITY: DemoAvailability[] = [
   // APPROVED — excludes Ben from chores due 2026-12-10..17.
-  { id: 'avail-1', memberId: 'member-2', startDate: '2026-12-10', endDate: '2026-12-17', approved: true, reason: 'Exam week' },
-  // PENDING — must never affect allocation (not approved).
-  { id: 'avail-2', memberId: 'member-4', startDate: '2026-12-01', endDate: '2026-12-20', approved: false, reason: 'Away for internship (awaiting approval)' },
+  { id: 'avail-1', memberId: 'member-2', startDate: '2026-12-10', endDate: '2026-12-17', approved: true, status: 'approved', reason: 'Exam week' },
+  // PENDING — must never affect allocation (not approved); awaits review.
+  { id: 'avail-2', memberId: 'member-4', startDate: '2026-12-01', endDate: '2026-12-20', approved: false, status: 'pending', reason: 'Away for internship (awaiting approval)' },
+]
+
+const DEMO_EXCHANGES: ChoreExchange[] = [
+  // Pending incoming request FOR the demo user (Ben): Chloe offers her
+  // dishes assignment (due today) to Ben.
+  {
+    id: 'exch-1',
+    requesterId: 'member-3',
+    requesterAssignmentId: 'asgn-11',
+    targetMemberId: 'member-2',
+    status: 'pending',
+    requestedDate: '2026-12-02',
+    decidedDate: null,
+  },
 ]
 
 /** Initial demo household state. */
@@ -132,6 +147,7 @@ export const DEMO_STATE: DemoChoresState = {
   chores: DEMO_CHORES,
   assignments: DEMO_ASSIGNMENTS,
   availability: DEMO_AVAILABILITY,
+  exchanges: DEMO_EXCHANGES,
   currentDate: DEMO_CURRENT_DATE,
   currentUserId: DEMO_CURRENT_USER_ID,
 }

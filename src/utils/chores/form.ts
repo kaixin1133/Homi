@@ -16,10 +16,16 @@ export function validateChoreForm(values: ChoreFormValues): ChoreFormErrors {
   if (title === '') errors.title = 'Give the chore a title.'
   else if (title.length > 80) errors.title = 'Keep the title under 80 characters.'
 
-  if (values.assigneeId === '') errors.assigneeId = 'Choose a household member.'
+  // Assignee is optional: an empty value creates an unassigned chore ("up
+  // for grabs") represented by the absence of an assignment, never a fake id.
 
   if (!isValidChoreDate(values.dueDate)) {
     errors.dueDate = 'Enter a valid date (YYYY-MM-DD).'
+  }
+
+  const description = values.description.trim()
+  if (description.length > 500) {
+    errors.description = 'Keep the description under 500 characters.'
   }
 
   const points = Number(values.workloadPoints)

@@ -48,9 +48,11 @@ export interface WeekViewProps {
   onOpen: (assignmentId: string) => void
   onToggle: (assignmentId: string) => void
   openCreate: (prefillDate?: string) => void
+  /** Assign action for virtual ("up for grabs") rows — explicit user action. */
+  onAssign: (choreId: string, dueDate: string, missed: boolean) => void
 }
 
-export function WeekView({ chores, onOpen, onToggle, openCreate }: WeekViewProps): ReactElement {
+export function WeekView({ chores, onOpen, onToggle, openCreate, onAssign }: WeekViewProps): ReactElement {
   const today = chores.state.currentDate
   // The visible week's anchor date. Defaults to today; week navigation moves
   // it; returning to the current week re-selects today via selected-date reset.
@@ -112,6 +114,7 @@ export function WeekView({ chores, onOpen, onToggle, openCreate }: WeekViewProps
         onOpen={onOpen}
         onToggle={onToggle}
         openCreate={openCreate}
+        onAssign={onAssign}
       />
     </div>
   )
@@ -127,6 +130,7 @@ function WeekMobile({
   onOpen,
   onToggle,
   openCreate,
+  onAssign,
 }: {
   week: WeekData
   weekDates: string[]
@@ -136,6 +140,7 @@ function WeekMobile({
   onOpen: (assignmentId: string) => void
   onToggle: (assignmentId: string) => void
   openCreate: (prefillDate?: string) => void
+  onAssign: (choreId: string, dueDate: string, missed: boolean) => void
 }): ReactElement {
   const selectedItems = week.days.find((d) => d.date === selectedDate)?.items ?? []
   return (
@@ -178,6 +183,7 @@ function WeekMobile({
         onOpen={onOpen}
         onToggle={onToggle}
         openCreate={openCreate}
+        onAssign={onAssign}
       />
       <p className="sr-only" aria-live="polite">
         {weekDates.length} days shown.
@@ -194,6 +200,7 @@ function DayDetail({
   onOpen,
   onToggle,
   openCreate,
+  onAssign,
 }: {
   date: string
   items: WeekChoreItem[]
@@ -201,6 +208,7 @@ function DayDetail({
   onOpen: (assignmentId: string) => void
   onToggle: (assignmentId: string) => void
   openCreate: (prefillDate?: string) => void
+  onAssign: (choreId: string, dueDate: string, missed: boolean) => void
 }): ReactElement {
   const recorded = items.filter((i) => i.source === 'recorded' && i.assigneeId !== null)
   const virtual = items.filter((i) => i.source === 'occurrence' || i.assigneeId === null)
@@ -234,8 +242,8 @@ function DayDetail({
                   <li key={card.assignment.id} className="list-none">
                     <ChoreCard
                       card={card}
-                      assigneeName={card.assignment.assigneeId}
-                      assigneeId={card.assignment.assigneeId}
+                      assigneeName={card.assignment.assigneeId === null ? 'Unassigned' : card.assignment.assigneeId}
+                      assigneeId={card.assignment.assigneeId ?? ''}
                       currentDate={today}
                       currentUserId={undefined}
                       onOpen={onOpen}
@@ -251,7 +259,7 @@ function DayDetail({
               <ul>
                 {virtual.map((item) => (
                   <li key={item.id} className="list-none">
-                    <VirtualChoreRow item={item} today={today} />
+                    <VirtualChoreRow item={item} today={today} onAssign={onAssign} />
                   </li>
                 ))}
               </ul>
@@ -263,8 +271,19 @@ function DayDetail({
   )
 }
 
-/** Occurrence without a recorded assignment — informational row ("Up for grabs"). */
-function VirtualChoreRow({ item, today }: { item: WeekChoreItem; today: string }): ReactElement {
+/**
+ * Occurrence without a recorded assignment — "Up for grabs" row with an
+ * explicit Assign action (opens the assign sheet; never a silent assignment).
+ */
+function VirtualChoreRow({
+  item,
+  today,
+  onAssign,
+}: {
+  item: WeekChoreItem
+  today: string
+  onAssign: (choreId: string, dueDate: string, missed: boolean) => void
+}): ReactElement {
   const late = isLate(item, today)
   const diff = Math.abs(getChoreDayDiff(item.dueDate, today))
   return (
@@ -290,7 +309,15 @@ function VirtualChoreRow({ item, today }: { item: WeekChoreItem; today: string }
           <span> · {item.workloadPoints} pts</span>
         </span>
       </span>
-      <span className="chore-pill chore-pill--pending shrink-0">Up for grabs</span>
+      <button
+        type="button"
+        onClick={() => onAssign(item.chore.id, item.dueDate, late)}
+        aria-label={`Assign ${item.chore.title}`}
+        className="chore-pill chore-pill--pending shrink-0 transition-transform hover:scale-105"
+        data-testid="assign-chore"
+      >
+        Up for grabs
+      </button>
     </div>
   )
 }
@@ -306,7 +333,7 @@ function toCards(items: WeekChoreItem[], today: string): ChoreCardData[] {
       assignment: {
         id: item.id,
         choreId: item.chore.id,
-        assigneeId: item.assigneeId!,
+        assigneeId: item.assigneeId,
         dueDate: item.dueDate,
         workloadPoints: item.workloadPoints,
         completedDate: item.completedDate,

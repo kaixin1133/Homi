@@ -10,6 +10,7 @@ import type {
   ChoreAssignment,
   ChoreAvailability,
   ChoreDateOnly,
+  ChoreExchange,
   ChoreStatus,
   ContributionSummary,
 } from './chores'
@@ -31,6 +32,8 @@ export interface DemoChoresState {
   chores: Chore[]
   assignments: ChoreAssignment[]
   availability: DemoAvailability[]
+  /** Chore exchange requests (Module 09 demo). */
+  exchanges: ChoreExchange[]
   /** Fixed MYT calendar date the demo state is observed at. */
   currentDate: ChoreDateOnly
   /** Fictional member id of the "signed-in" demo user. */

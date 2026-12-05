@@ -1,0 +1,808 @@
+import type {
+  AllocationResult,
+  Chore,
+  ChoreAssignment,
+  ChoreExchange,
+  ChoreMemberInput,
+  ChoreStatus,
+  ContributionSummary,
+} from '../types/chores'
+import type { DemoAvailability, DemoMember } from '../types/chores-ui'
+import {
+  allocateChore,
+  buildContributionSummaries,
+  getAssignmentPoints,
+  getAssignmentStatus,
+} from '../utils/chores'
+import { getOccurrences } from '../utils/chores/recurrence'
+import { addDays, compareChoreDates, isValidChoreDate } from '../utils/chores/dates'
+import { isChoreArchived } from '../types/chores'
+import type { ChoresMemberView, ChoresScope, ChoresSnapshot } from './repository-types'
+
+/**
+ * Pure Chores state operations (Stage 3) — the SINGLE source of the state
+ * transformations and derivations previously duplicated between the demo
+ * hook and the production adapter. All core mathematics (allocation, status,
+ * points, recurrence, dates) stays in src/utils/chores/ and is only CALLED
+ * here, never re-implemented.
+ *
+ * Every function is pure: (state, args) -> result/new state, no side effects,
+ * no clocks (the observing date arrives via scope.currentDate), no ids
+ * minted here (the caller supplies an id generator so the demo and future
+ * Supabase adapters can source ids differently).
+ */
+
+/** The full in-memory chores state for one household scope. */
+export interface ChoresState {
+  members: DemoMember[]
+  chores: Chore[]
+  assignments: ChoreAssignment[]
+  availability: DemoAvailability[]
+  /** Chore exchange requests (Module 09, Phase 5 — local/session state only). */
+  exchanges: ChoreExchange[]
+  /** MYT calendar date the state is observed at (scope.currentDate). */
+  currentDate: string
+  /** AUTH user id of the observing member (scope.currentUserId). */
+  currentUserId: string
+}
+
+/** Creates the empty state for a scope (no fabricated data). */
+export function emptyChoresState(scope: ChoresScope): ChoresState {
+  return {
+    members: [],
+    chores: [],
+    assignments: [],
+    availability: [],
+    exchanges: [],
+    currentDate: scope.currentDate,
+    currentUserId: scope.currentUserId,
+  }
+}
+
+/** Builds a state from a repository snapshot plus the member display views. */
+export function stateFromSnapshot(
+  scope: ChoresScope,
+  snapshot: ChoresSnapshot,
+  members: ReadonlyArray<ChoresMemberView>,
+): ChoresState {
+  return {
+    members: members.map((m) => ({ id: m.userId, name: m.fullName })),
+    chores: snapshot.chores,
+    assignments: snapshot.assignments,
+    availability: snapshot.availability,
+    exchanges: snapshot.exchanges,
+    currentDate: scope.currentDate,
+    currentUserId: scope.currentUserId,
+  }
+}
+
+/** Returns the state's snapshot (data only, no display members). */
+export function snapshotOf(state: ChoresState): ChoresSnapshot {
+  return {
+    chores: state.chores,
+    assignments: state.assignments,
+    availability: state.availability,
+    exchanges: state.exchanges,
+  }
+}
+
+// --- Pure derivations --------------------------------------------------------
+
+/** Display name for a member id; "Unassigned" for null, placeholder when unknown. */
+export function memberName(state: ChoresState, memberId: string | null): string {
+  if (memberId === null) return 'Unassigned'
+  return state.members.find((m) => m.id === memberId)?.name ?? 'homi. member'
+}
+
+/** Approved and pending availability periods of one member (display). */
+export function availabilityFor(state: ChoresState, memberId: string): DemoAvailability[] {
+  return state.availability.filter((av) => av.memberId === memberId)
+}
+
+/**
+ * Assignments joined with their chore and derived status, incomplete first
+ * (earliest due date first), completed last. Assignments whose status cannot
+ * be derived (invalid dates) are skipped, never guessed. Assignments of
+ * ARCHIVED chores are retained only when they carry completion history —
+ * an archived chore's open assignments are retired with the chore.
+ */
+export function choreCards(state: ChoresState): Array<{ assignment: ChoreAssignment; chore: Chore; status: ChoreStatus }> {
+  const cards: Array<{ assignment: ChoreAssignment; chore: Chore; status: ChoreStatus }> = []
+  for (const assignment of state.assignments) {
+    const chore = state.chores.find((c) => c.id === assignment.choreId)
+    if (chore === undefined) continue
+    const outcome = getAssignmentStatus(assignment, state.currentDate)
+    if (!outcome.valid) continue
+    if (isChoreArchived(chore) && outcome.status !== 'completed') continue
+    cards.push({ assignment, chore, status: outcome.status })
+  }
+  // Incomplete by earliest due date, completed at the end.
+  return cards.sort((a, b) => {
+    const rank = (s: ChoreStatus): number => (s === 'completed' ? 1 : 0)
+    if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status)
+    return compareChoreDates(a.assignment.dueDate, b.assignment.dueDate)
+  })
+}
+
+/** Per-member contribution summaries (core buildContributionSummaries). */
+export function contributions(state: ChoresState): ContributionSummary[] {
+  return buildContributionSummaries(state.members.map((m) => ({ memberId: m.id })), state.assignments)
+}
+
+/** Contribution rows joined with member display records. */
+export function contributionRows(state: ChoresState): Array<{ member: DemoMember; summary: ContributionSummary }> {
+  return contributions(state)
+    .map((summary) => {
+      const member = state.members.find((m) => m.id === summary.memberId)
+      return member === undefined ? null : { member, summary }
+    })
+    .filter((r): r is { member: DemoMember; summary: ContributionSummary } => r !== null)
+}
+
+/** Completion history, most recent completion first. */
+export function history(state: ChoresState): Array<{ assignment: ChoreAssignment; chore: Chore; member: DemoMember }> {
+  const entries = state.assignments
+    .filter((a) => a.completedDate !== null)
+    .map((assignment) => {
+      const chore = state.chores.find((c) => c.id === assignment.choreId)
+      const member = state.members.find((m) => m.id === assignment.assigneeId)
+      return chore !== undefined && member !== undefined ? { assignment, chore, member } : null
+    })
+    .filter((e): e is { assignment: ChoreAssignment; chore: Chore; member: DemoMember } => e !== null)
+  return entries.sort((a, b) => compareChoreDates(b.assignment.completedDate!, a.assignment.completedDate!))
+}
+
+/** The observing member's contribution summary (zeros when none). */
+export function currentUserSummary(state: ChoresState): ContributionSummary {
+  const own = contributions(state).find((s) => s.memberId === state.currentUserId)
+  return (
+    own ?? {
+      memberId: state.currentUserId,
+      completedPoints: 0,
+      outstandingPoints: 0,
+      totalAssignedPoints: 0,
+    }
+  )
+}
+
+/**
+ * Live member inputs for the allocation engine: each member's completed and
+ * outstanding points plus their latest assignment date per chore.
+ */
+export function memberInputs(state: ChoresState): ChoreMemberInput[] {
+  const summaries = buildContributionSummaries(state.members.map((m) => ({ memberId: m.id })), state.assignments)
+  return state.members.map((member) => {
+    const summary = summaries.find((s) => s.memberId === member.id)
+    // Latest due date this member was assigned each chore.
+    const lastAssignedByChore: Record<string, string> = {}
+    for (const a of state.assignments) {
+      if (a.assigneeId !== member.id) continue
+      const existing = lastAssignedByChore[a.choreId]
+      if (existing === undefined || compareChoreDates(a.dueDate, existing) > 0) {
+        lastAssignedByChore[a.choreId] = a.dueDate
+      }
+    }
+    return {
+      memberId: member.id,
+      completedPoints: summary?.completedPoints ?? 0,
+      outstandingPoints: summary?.outstandingPoints ?? 0,
+      availability: state.availability.filter((av) => av.memberId === member.id),
+      lastAssignedByChore,
+    }
+  })
+}
+
+/**
+ * Runs the fair allocation engine for one chore+due date WITHOUT applying
+ * anything — the suggestion is derived from current state only. Archived
+ * chores are never allocatable.
+ */
+export function suggestAllocation(state: ChoresState, choreId: string, dueDate: string): AllocationResult {
+  const chore = state.chores.find((c) => c.id === choreId)
+  if (chore === undefined) {
+    return {
+      choreId,
+      assignedMemberId: null,
+      outcome: 'no-eligible-members',
+      explanation: null,
+      reason: 'That chore no longer exists.',
+    }
+  }
+  if (isChoreArchived(chore)) {
+    return {
+      choreId,
+      assignedMemberId: null,
+      outcome: 'no-eligible-members',
+      explanation: null,
+      reason: 'That chore is archived.',
+    }
+  }
+  return allocateChore({
+    choreId,
+    workloadPoints: chore.workloadPoints,
+    dueDate,
+    allocationDate: state.currentDate,
+    members: memberInputs(state),
+  })
+}
+
+/**
+ * An occurrence of an active chore on a due date that has NO open assignment
+ * — presented as "up for grabs" (unassigned). Recurring occurrence identity
+ * is (choreId, dueDate); a completed row for the same pair is history, so
+ * the occurrence is open for a new assignment only when no open row exists.
+ */
+export interface OpenOccurrence {
+  chore: Chore
+  dueDate: string
+  /** True when the occurrence's due date is before the observing date. */
+  missed: boolean
+}
+
+/**
+ * Derives the open (unassigned) occurrences of ACTIVE chores within an
+ * inclusive window, using the recurrence engine. Archived chores are
+ * excluded. An occurrence with ANY assignment record for the same
+ * (choreId, dueDate) is not open — an open record means it is assigned, a
+ * completed record means it was done (this matches the Week View's
+ * occurrence matching). Nothing is mutated — turning an occurrence into an
+ * assignment requires the explicit applyAssignmentToState action.
+ */
+export function openOccurrences(state: ChoresState, windowStart: string, windowEnd: string): OpenOccurrence[] {
+  const result: OpenOccurrence[] = []
+  if (!isValidChoreDate(windowStart) || !isValidChoreDate(windowEnd)) return result
+  if (compareChoreDates(windowStart, windowEnd) > 0) return result
+  for (const chore of state.chores) {
+    if (isChoreArchived(chore)) continue
+    const outcome = getOccurrences(chore, windowStart, windowEnd)
+    if (!outcome.valid) continue
+    for (const dueDate of outcome.occurrences) {
+      const recorded = state.assignments.some((a) => a.choreId === chore.id && a.dueDate === dueDate)
+      if (recorded) continue
+      result.push({ chore, dueDate, missed: compareChoreDates(dueDate, state.currentDate) < 0 })
+    }
+  }
+  return result.sort((a, b) => compareChoreDates(a.dueDate, b.dueDate))
+}
+
+/** The lookback window start for missed-occurrence derivation (14 days). */
+export const MISSED_OCCURRENCE_LOOKBACK_DAYS = 14
+
+// --- Availability workflow (Phase 4) -----------------------------------------
+
+/**
+ * Draft for submitting an availability request. Dates are inclusive MYT
+ * calendar dates; end must not be before start.
+ */
+export interface AvailabilityDraft {
+  startDate: string
+  endDate: string
+  reason: string
+}
+
+/** Validates an availability draft; returns an error message or null. */
+export function getAvailabilityDraftError(draft: AvailabilityDraft): string | null {
+  if (!isValidChoreDate(draft.startDate)) return 'Enter a valid start date (YYYY-MM-DD).'
+  if (!isValidChoreDate(draft.endDate)) return 'Enter a valid end date (YYYY-MM-DD).'
+  if (compareChoreDates(draft.endDate, draft.startDate) < 0) {
+    return 'The end date cannot be before the start date.'
+  }
+  if (draft.reason.length > 120) return 'Keep the reason under 120 characters.'
+  return null
+}
+
+/**
+ * A member submits their OWN availability request: stored pending, never
+ * affecting allocation until an admin/owner approves it.
+ */
+export function submitAvailability(
+  state: ChoresState,
+  memberId: string,
+  draft: AvailabilityDraft,
+  availabilityId: string,
+): ChoresMutationOutcome {
+  const error = getAvailabilityDraftError(draft)
+  if (error !== null) return { ok: false, message: error }
+  if (!state.members.some((m) => m.id === memberId)) {
+    return { ok: false, message: 'That member is no longer in this household.' }
+  }
+  const period: DemoAvailability = {
+    id: availabilityId,
+    memberId,
+    startDate: draft.startDate,
+    endDate: draft.endDate,
+    approved: false,
+    status: 'pending',
+    reason: draft.reason === '' ? undefined : draft.reason,
+  }
+  return { ok: true, next: { ...state, availability: [...state.availability, period] } }
+}
+
+/**
+ * An admin/owner decision on a pending request. `approved=true` marks the
+ * period approved (it then excludes the member from allocation); false
+ * rejects it. Decided or revoked requests cannot be re-decided.
+ */
+export function decideAvailability(
+  state: ChoresState,
+  availabilityId: string,
+  approved: boolean,
+): ChoresMutationOutcome {
+  const period = state.availability.find((a) => a.id === availabilityId)
+  if (period === undefined) return { ok: false, message: 'That request no longer exists.' }
+  if (period.status !== undefined && period.status !== 'pending') {
+    return { ok: false, message: 'This request was already decided.' }
+  }
+  const availability = state.availability.map((a) =>
+    a.id === availabilityId ? { ...a, approved, status: approved ? ('approved' as const) : ('rejected' as const) } : a,
+  )
+  return { ok: true, next: { ...state, availability } }
+}
+
+/**
+ * The OWNING member revokes their own request — pending or approved, a
+ * revoked period immediately stops excluding the member (approved=false).
+ * Only the owner may revoke.
+ */
+export function revokeAvailability(
+  state: ChoresState,
+  availabilityId: string,
+  actingMemberId: string,
+): ChoresMutationOutcome {
+  const period = state.availability.find((a) => a.id === availabilityId)
+  if (period === undefined) return { ok: false, message: 'That request no longer exists.' }
+  if (period.memberId !== actingMemberId) {
+    return { ok: false, message: 'Only the member who submitted this request can revoke it.' }
+  }
+  if (period.status === 'revoked') {
+    return { ok: true, next: state } // idempotent no-op
+  }
+  const availability = state.availability.map((a) =>
+    a.id === availabilityId ? { ...a, approved: false, status: 'revoked' as const } : a,
+  )
+  return { ok: true, next: { ...state, availability } }
+}
+
+/**
+ * Availability requests relevant for display: the member's own requests
+ * plus (for admins) everyone's pending requests. Pure derivation.
+ */
+export function availabilityRequests(
+  state: ChoresState,
+  currentUserId: string,
+  isAdmin: boolean,
+): Array<DemoAvailability> {
+  return state.availability.filter((a) => a.memberId === currentUserId || (isAdmin && a.status === 'pending'))
+}
+
+/**
+ * The missed occurrences of the household: open occurrences whose due date
+ * has passed, derived over a 14-day lookback (window end = observing date).
+ * Presentation-only derivation; no records are created.
+ */
+export function missedOccurrences(state: ChoresState): OpenOccurrence[] {
+  const windowStart = addDays(state.currentDate, -MISSED_OCCURRENCE_LOOKBACK_DAYS)
+  return openOccurrences(state, windowStart, state.currentDate).filter((o) => o.missed)
+}
+
+// --- Pure mutations ----------------------------------------------------------
+// Each returns { ok, message?, next?, awardedPoints? }; the caller (demo hook
+// or production adapter) decides how to commit `next` to React state. All
+// validations run BEFORE any state is produced, so a rejected mutation never
+// partially applies.
+
+export type ChoresMutationOutcome =
+  | { ok: true; next: ChoresState }
+  | { ok: false; message: string }
+
+export type ChoresCompletionOutcome =
+  | { ok: true; next: ChoresState; awardedPoints: number }
+  | { ok: false; message: string }
+
+/** Draft shape shared by create/update (description included from Phase 2). */
+export interface ChoresDraftInput {
+  title: string
+  description: string
+  /** AUTH user id of the assignee, or null to leave the chore up for grabs. */
+  assigneeId: string | null
+  dueDate: string
+  workloadPoints: number
+  recurrencePattern: Chore['recurrence']['pattern']
+}
+
+/**
+ * Creates a chore and its first assignment. When `assigneeId` is null the
+ * chore is created "up for grabs" with NO assignment row — unassigned is
+ * represented by the absence of an assignment, never a fake member id.
+ */
+export function createChore(
+  state: ChoresState,
+  draft: ChoresDraftInput,
+  newIds: { choreId: string; assignmentId: string },
+): ChoresMutationOutcome {
+  if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
+    return { ok: false, message: 'That member is no longer in this household.' }
+  }
+  const chore: Chore = {
+    id: newIds.choreId,
+    title: draft.title,
+    workloadPoints: draft.workloadPoints,
+    startDate: draft.dueDate,
+    recurrence: { pattern: draft.recurrencePattern },
+    description: draft.description === '' ? undefined : draft.description,
+    archivedAt: null,
+  }
+  if (draft.assigneeId === null) {
+    // Unassigned: the chore definition exists, no assignment is recorded.
+    // Later assignment happens through applyAssignmentToState.
+    return {
+      ok: true,
+      next: { ...state, chores: [...state.chores, chore] },
+    }
+  }
+  const assignment: ChoreAssignment = {
+    id: newIds.assignmentId,
+    choreId: newIds.choreId,
+    assigneeId: draft.assigneeId,
+    dueDate: draft.dueDate,
+    workloadPoints: draft.workloadPoints,
+    completedDate: null,
+    source: 'manual',
+  }
+  return {
+    ok: true,
+    next: {
+      ...state,
+      chores: [...state.chores, chore],
+      assignments: [...state.assignments, assignment],
+    },
+  }
+}
+
+/**
+ * Edit policy (documented, single rule for all chore kinds):
+ * - Archived chores cannot be edited.
+ * - The chore definition (title, description, points, recurrence, start date)
+ *   is updated.
+ * - OPEN assignments of this chore are updated in place (assignee, points),
+ *   KEEPING each assignment's own due date. Completed assignments are never
+ *   touched (history preservation).
+ * - Recurrence changes take effect for occurrence GENERATION only (the engine
+ *   derives occurrences from the new definition); no duplicate occurrences
+ *   can be created because occurrence identity is (choreId, dueDate) and open
+ *   assignments keep their due dates.
+ */
+export function updateChore(
+  state: ChoresState,
+  choreId: string,
+  draft: ChoresDraftInput,
+): ChoresMutationOutcome {
+  const chore = state.chores.find((c) => c.id === choreId)
+  if (chore === undefined) {
+    return { ok: false, message: 'That chore no longer exists.' }
+  }
+  if (isChoreArchived(chore)) {
+    return { ok: false, message: 'This chore is archived and can no longer be edited.' }
+  }
+  if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
+    return { ok: false, message: 'That member is no longer in this household.' }
+  }
+  const chores = state.chores.map((c) =>
+    c.id === choreId
+      ? {
+          ...c,
+          title: draft.title,
+          workloadPoints: draft.workloadPoints,
+          startDate: draft.dueDate,
+          recurrence: { pattern: draft.recurrencePattern },
+          description: draft.description === '' ? undefined : draft.description,
+        }
+      : c,
+  )
+  // Open assignments follow the new definition (assignee/points) but KEEP
+  // their own due dates — one occurrence, one row, no duplication.
+  const assignments = state.assignments.map((a) =>
+    a.choreId === choreId && a.completedDate === null
+      ? {
+          ...a,
+          assigneeId: draft.assigneeId,
+          workloadPoints: draft.workloadPoints,
+        }
+      : a,
+  )
+  return { ok: true, next: { ...state, chores, assignments } }
+}
+
+/**
+ * Archives a chore (reversible local archival — no history is deleted):
+ * - The chore gets `archivedAt` set to the observing date.
+ * - Its OPEN assignments are removed from the active state (they are retired
+ *   with the chore, contributing no outstanding workload anymore).
+ * - Completed assignments and contribution totals are fully preserved.
+ * - Idempotent: archiving an already-archived chore is a no-op success.
+ */
+export function archiveChore(state: ChoresState, choreId: string): ChoresMutationOutcome {
+  const chore = state.chores.find((c) => c.id === choreId)
+  if (chore === undefined) {
+    return { ok: false, message: 'That chore no longer exists.' }
+  }
+  if (isChoreArchived(chore)) {
+    // Repeated archive request: nothing to corrupt, stay a quiet no-op.
+    return { ok: true, next: state }
+  }
+  const chores = state.chores.map((c) =>
+    c.id === choreId ? { ...c, archivedAt: state.currentDate } : c,
+  )
+  // Retire the open assignments; completed history stays untouched.
+  const assignments = state.assignments.filter(
+    (a) => !(a.choreId === choreId && a.completedDate === null),
+  )
+  return { ok: true, next: { ...state, chores, assignments } }
+}
+
+/**
+ * Assigns (or reassigns) the open assignment for a chore occurrence, or
+ * creates it when the occurrence is up for grabs. Used by the "assign"
+ * action for unassigned chores and missed occurrences (Phase 3) and by
+ * chore exchange acceptance (Phase 5). Guards: the chore must exist and be
+ * active; the member must belong to the household; an existing completed
+ * row for the same (chore, dueDate) is history and must not be duplicated.
+ */
+export function applyAssignmentToState(
+  state: ChoresState,
+  choreId: string,
+  assigneeId: string,
+  dueDate: string,
+  newAssignmentId: string,
+): ChoresMutationOutcome {
+  const chore = state.chores.find((c) => c.id === choreId)
+  if (chore === undefined) return { ok: false, message: 'That chore no longer exists.' }
+  if (isChoreArchived(chore)) {
+    return { ok: false, message: 'That chore is archived and cannot be assigned.' }
+  }
+  if (!state.members.some((m) => m.id === assigneeId)) {
+    return { ok: false, message: 'That member is no longer in this household.' }
+  }
+  // Replace the open assignment for this chore+due date, if any. A completed
+  // record for the same pair means the occurrence was done — refuse rather
+  // than duplicating history.
+  if (state.assignments.some((a) => a.choreId === choreId && a.dueDate === dueDate && a.completedDate !== null)) {
+    return { ok: false, message: 'This occurrence was already completed.' }
+  }
+  const kept = state.assignments.filter(
+    (a) => !(a.choreId === choreId && a.dueDate === dueDate && a.completedDate === null),
+  )
+  const applied: ChoreAssignment = {
+    id: newAssignmentId,
+    choreId,
+    assigneeId,
+    dueDate,
+    workloadPoints: chore.workloadPoints,
+    completedDate: null,
+    source: 'manual',
+  }
+  return { ok: true, next: { ...state, assignments: [...kept, applied] } }
+}
+
+/**
+ * Applies an allocation result: replaces the OPEN assignment for that
+ * chore+due date (if any) with the engine's assignment. Completed history is
+ * never touched. Archived chores cannot be allocated.
+ */
+export function applyAllocationToState(
+  state: ChoresState,
+  result: AllocationResult,
+  dueDate: string,
+  newAssignmentId: string,
+): ChoresMutationOutcome {
+  if (result.outcome !== 'assigned' || result.assignedMemberId === null) {
+    return { ok: false, message: 'No member was assigned — nothing to apply.' }
+  }
+  const chore = state.chores.find((c) => c.id === result.choreId)
+  if (chore === undefined) return { ok: false, message: 'That chore no longer exists.' }
+  if (isChoreArchived(chore)) {
+    return { ok: false, message: 'That chore is archived and cannot be allocated.' }
+  }
+  if (!state.members.some((m) => m.id === result.assignedMemberId)) {
+    return { ok: false, message: 'That member is no longer in this household.' }
+  }
+  // Replace the open assignment for this chore+due date, if any.
+  const kept = state.assignments.filter(
+    (a) => !(a.choreId === result.choreId && a.dueDate === dueDate && a.completedDate === null),
+  )
+  const applied: ChoreAssignment = {
+    id: newAssignmentId,
+    choreId: result.choreId,
+    assigneeId: result.assignedMemberId,
+    dueDate,
+    workloadPoints: chore.workloadPoints,
+    completedDate: null,
+    source: 'automatic',
+  }
+  return { ok: true, next: { ...state, assignments: [...kept, applied] } }
+}
+
+/**
+ * Records a completion: validates the assignment exists and is open, derives
+ * the awarded points from the recorded fact (awarded exactly once), and sets
+ * the completion date to the observing date. Completions of ARCHIVED-chore
+ * assignments are refused (an archived chore is retired, not completable);
+ * historical completions recorded before archival are preserved untouched.
+ */
+export function completeChoreInState(state: ChoresState, assignmentId: string): ChoresCompletionOutcome {
+  const assignment = state.assignments.find((a) => a.id === assignmentId)
+  if (assignment === undefined) return { ok: false, message: 'That chore no longer exists.' }
+  if (assignment.completedDate !== null) {
+    return { ok: false, message: 'This chore is already completed — points were already awarded.' }
+  }
+  const chore = state.chores.find((c) => c.id === assignment.choreId)
+  if (chore !== undefined && isChoreArchived(chore)) {
+    return { ok: false, message: 'This chore is archived and can no longer be completed.' }
+  }
+  // Points come from the recorded completion fact, awarded exactly once.
+  const points = getAssignmentPoints(
+    { ...assignment, completedDate: state.currentDate },
+    state.currentDate,
+  )
+  if (!points.valid) return { ok: false, message: points.message }
+  return {
+    ok: true,
+    awardedPoints: points.points,
+    next: {
+      ...state,
+      assignments: state.assignments.map((a) =>
+        a.id === assignmentId ? { ...a, completedDate: state.currentDate } : a,
+      ),
+    },
+  }
+}
+
+// --- Chore Exchange (Module 09, Phase 5) -------------------------------------
+
+/**
+ * The assignee of an OPEN assignment asks another member to take it over.
+ * Only the current assignee may request; the target must be a different
+ * household member; the assignment must be open and its chore active. The
+ * assignment is NOT changed here — only when the target accepts.
+ */
+export function requestExchange(
+  state: ChoresState,
+  requesterAssignmentId: string,
+  targetMemberId: string,
+  exchangeId: string,
+): ChoresMutationOutcome {
+  const assignment = state.assignments.find((a) => a.id === requesterAssignmentId)
+  if (assignment === undefined) return { ok: false, message: 'That chore no longer exists.' }
+  if (assignment.completedDate !== null) {
+    return { ok: false, message: 'Completed chores cannot be exchanged.' }
+  }
+  const chore = state.chores.find((c) => c.id === assignment.choreId)
+  if (chore === undefined) return { ok: false, message: 'That chore no longer exists.' }
+  if (isChoreArchived(chore)) {
+    return { ok: false, message: 'Archived chores cannot be exchanged.' }
+  }
+  if (assignment.assigneeId === null) {
+    return { ok: false, message: 'This chore is up for grabs — assign it instead.' }
+  }
+  if (assignment.assigneeId !== state.currentUserId) {
+    return { ok: false, message: 'Only the member assigned this chore can offer it.' }
+  }
+  if (targetMemberId === state.currentUserId) {
+    return { ok: false, message: 'You cannot exchange a chore with yourself.' }
+  }
+  if (!state.members.some((m) => m.id === targetMemberId)) {
+    return { ok: false, message: 'That member is no longer in this household.' }
+  }
+  // One OPEN request per assignment: no duplicates while one is pending.
+  const existingPending = state.exchanges.some(
+    (e) => e.requesterAssignmentId === requesterAssignmentId && e.status === 'pending',
+  )
+  if (existingPending) {
+    return { ok: false, message: 'There is already an open exchange request for this chore.' }
+  }
+  const exchange: ChoreExchange = {
+    id: exchangeId,
+    requesterId: state.currentUserId,
+    requesterAssignmentId,
+    targetMemberId,
+    status: 'pending',
+    requestedDate: state.currentDate,
+    decidedDate: null,
+  }
+  return { ok: true, next: { ...state, exchanges: [...state.exchanges, exchange] } }
+}
+
+/**
+ * The TARGET accepts: the assignment's assignee becomes the target. All
+ * guards re-run at decision time — assignment still open, chore still
+ * active, request still pending, decider is the target, target still in the
+ * household. On acceptance the workload points stay on the assignment
+ * (points travel with the assignment, so totals stay correct and history
+ * is preserved).
+ */
+export function acceptExchange(state: ChoresState, exchangeId: string): ChoresMutationOutcome {
+  return decideExchange(state, exchangeId, 'accepted')
+}
+
+/** The target rejects: the assignment stays exactly as it was. */
+export function rejectExchange(state: ChoresState, exchangeId: string): ChoresMutationOutcome {
+  return decideExchange(state, exchangeId, 'rejected')
+}
+
+/** The requester withdraws a still-pending request. */
+export function cancelExchange(state: ChoresState, exchangeId: string): ChoresMutationOutcome {
+  const exchange = state.exchanges.find((e) => e.id === exchangeId)
+  if (exchange === undefined) return { ok: false, message: 'That exchange request no longer exists.' }
+  if (exchange.status !== 'pending') {
+    return { ok: false, message: 'This exchange request was already decided.' }
+  }
+  if (exchange.requesterId !== state.currentUserId) {
+    return { ok: false, message: 'Only the requester can cancel this exchange.' }
+  }
+  const exchanges = state.exchanges.map((e) =>
+    e.id === exchangeId ? { ...e, status: 'cancelled' as const, decidedDate: state.currentDate } : e,
+  )
+  return { ok: true, next: { ...state, exchanges } }
+}
+
+function decideExchange(
+  state: ChoresState,
+  exchangeId: string,
+  decision: 'accepted' | 'rejected',
+): ChoresMutationOutcome {
+  const exchange = state.exchanges.find((e) => e.id === exchangeId)
+  if (exchange === undefined) return { ok: false, message: 'That exchange request no longer exists.' }
+  if (exchange.status !== 'pending') {
+    return { ok: false, message: 'This exchange request was already decided.' }
+  }
+  // Only the target may accept or reject.
+  if (state.currentUserId !== exchange.targetMemberId) {
+    return { ok: false, message: 'Only the member this chore was offered to can decide.' }
+  }
+  const assignment = state.assignments.find((a) => a.id === exchange.requesterAssignmentId)
+  if (assignment === undefined) {
+    // The assignment vanished (scope switch): record the decision, change nothing.
+    const exchanges = state.exchanges.map((e) =>
+      e.id === exchangeId ? { ...e, status: 'rejected' as const, decidedDate: state.currentDate } : e,
+    )
+    return { ok: true, next: { ...state, exchanges } }
+  }
+  if (assignment.completedDate !== null) {
+    // Completed after the request: refuse, record the rejection.
+    const exchanges = state.exchanges.map((e) =>
+      e.id === exchangeId ? { ...e, status: 'rejected' as const, decidedDate: state.currentDate } : e,
+    )
+    return { ok: true, next: { ...state, exchanges } }
+  }
+  if (!state.members.some((m) => m.id === exchange.targetMemberId)) {
+    return { ok: false, message: 'That member is no longer in this household.' }
+  }
+  if (decision === 'rejected') {
+    // Original assignment unchanged.
+    const exchanges = state.exchanges.map((e) =>
+      e.id === exchangeId ? { ...e, status: 'rejected' as const, decidedDate: state.currentDate } : e,
+    )
+    return { ok: true, next: { ...state, exchanges } }
+  }
+  // Accepted: the assignment's assignee becomes the target. The assignment
+  // row (id, due date, points, completion state) is PRESERVED — only the
+  // owner changes, so history and contribution math stay intact.
+  const assignments = state.assignments.map((a) =>
+    a.id === assignment.id ? { ...a, assigneeId: exchange.targetMemberId } : a,
+  )
+  const exchanges = state.exchanges.map((e) =>
+    e.id === exchangeId ? { ...e, status: 'accepted' as const, decidedDate: state.currentDate } : e,
+  )
+  return { ok: true, next: { ...state, assignments, exchanges } }
+}
+
+/**
+ * Exchange requests visible to the observing member: incoming (targeted at
+ * them) plus their own outgoing requests (any status, so the requester sees
+ * the outcome). Pure derivation.
+ */
+export function visibleExchanges(state: ChoresState): ChoreExchange[] {
+  return state.exchanges.filter(
+    (e) => e.targetMemberId === state.currentUserId || e.requesterId === state.currentUserId,
+  )
+}

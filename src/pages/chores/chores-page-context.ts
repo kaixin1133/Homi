@@ -6,13 +6,23 @@
  */
 import { createContext, useContext } from 'react'
 import type { ChoreCardData } from '../../types/chores-ui'
-import type { ChoreDraft, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
+import type { ChoreDraft, MutationResult, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
 
 export type Overlay =
   | { kind: 'none' }
   | { kind: 'create' }
   | { kind: 'edit'; choreId: string }
   | { kind: 'detail'; assignmentId: string }
+  /**
+   * Archive confirmation for a chore (explicit Confirm/Cancel; archival is
+   * reversible in the domain but never without a deliberate user decision).
+   */
+  | { kind: 'archive-confirm'; choreId: string }
+  /**
+   * Assign an open occurrence (chore + due date) to a member — the explicit
+   * action that turns an unassigned/missed occurrence into an assignment.
+   */
+  | { kind: 'assign'; choreId: string; dueDate: string; missed: boolean }
 
 export interface ChoresPageContextValue {
   chores: UseChoresDemoStateReturn
@@ -20,10 +30,18 @@ export interface ChoresPageContextValue {
   openCreate: () => void
   openEdit: (choreId: string) => void
   openDetail: (assignmentId: string) => void
+  /** Opens the archive confirmation for a chore. */
+  openArchiveConfirm: (choreId: string) => void
+  /** Opens the assign sheet for an open occurrence. */
+  openAssign: (choreId: string, dueDate: string, missed: boolean) => void
   closeOverlay: () => void
   submitDraft: (draft: ChoreDraft) => void
   completeChore: (assignmentId: string) => void
   applyAllocation: UseChoresDemoStateReturn['applyAllocation']
+  /** Confirms archiving the chore in the open archive-confirm overlay. */
+  confirmArchive: () => void
+  /** Assigns the occurrence in the open assign overlay to the given member. */
+  assignTo: (memberId: string) => MutationResult
 }
 
 export const ChoresPageContext = createContext<ChoresPageContextValue | null>(null)

@@ -146,6 +146,10 @@ The following dated initial/preview records are retained as historical evidence 
 | 9 | Developer 03 — responsive polish pass: one header per screen, shared avatar colours across headers, missed-recurring-occurrence collapse with "Missed yesterday" notes, outside-card sentence-case headings, split late styling, bottom-nav CSS fix (button styling now applies); all logic untouched. | 2026-12-05 |
 | 10 | Developer 03 — Part A desktop layout fix: two-column grid app (240px sticky sidebar + fluid column), 960px centred content, button-aware sidebar nav styling, user at sidebar bottom with top bar hidden on desktop, Home two-column layout; mobile unchanged. | 2026-12-05 |
 | 11 | Developer 03 — Part B Week View: List/Week switch, Monday-start week navigation with day pills (mobile) and member×day rota grid (desktop), engine-driven recurring occurrences shown without creating assignments, create-form date prefill; Cleaning schedule section removed (engine and utilities preserved). | 2026-12-05 |
+| 12 | Developer 03 — Stage 2: production /chores integrated with the shared auth and active-household context (ChoresPage + useHouseholdChoresState adapter + todayMYT); ModulePlaceholderPage replaced in routes.tsx; ChoresPageProvider accepts an injectable stateSource; ready-state gating, (userId+householdId) scoping with reset-on-switch, stale-mutation scope guard; /dev/chores demo untouched; 10 new integration tests (chores-integration.test.tsx). Persistence NOT implemented — awaits approved chores schema (00020–00029 reserved); session-local state is clearly labelled unsaved. | 2026-12-05 |
+| 13 | Developer 03 — Stage 3: business logic separated from data access — new src/chores/ domain module (repository-types.ts ChoresRepository interface; operations.ts single-source pure operations; sessionLocalChoresRepository.ts non-persistent implementation; today.ts moved from pages); useChoresDemoState and useHouseholdChoresState both delegate to the shared operations (demo and production adapters now differ only in data source/scope guard); adapter gains optimistic-commit + localRevision so a late repository load can't clobber a fresh mutation; docs/CHORES_SCHEMA_REQUIREMENTS.md records the future schema/concurrency/RLS/RPC requirements (00020–00029, approval pending); 16 new tests (chores-repository.test.ts, 432 total). Core algorithms in src/utils/chores/ untouched. | 2026-12-05 |
+| 14 | Developer 03 — Stage 4: complete, reviewable database design proposal delivered in docs/CHORES_DATABASE_DESIGN_PROPOSAL.md (tables chores/chore_assignments/chore_availability with partial unique open-occurrence index and composite FKs, select-only client grants, seven SECURITY DEFINER RPCs, RLS via the deployed Core helpers, migration sequence 00020–00029 with verification steps, nine open decisions and documented risks). Cross-checked against the actual implementation and the deployed Core migrations — no invented function signatures. DESIGN ONLY: no migration files, no schema/type changes, no SQL executed, nothing deployed. | 2026-12-05 |
+| 15 | Developer 03 — Phase 1–5 feature completion (local/session-state only, no DB): (1) reversible chore archival with confirm sheet + open-assignment retirement, history/points preserved; (2) intentional unassigned chores (null assignee, no fake ids) with "Up for grabs" rows and an explicit assign sheet (engine suggestion + availability aware); (3) description persisted through create/edit/display (≤500 chars); (4) recurring-edit policy fixed — open assignments keep their own due dates (old bug re-dated every open row); (5) missed occurrences actionable in List and Week views (explicit user action only, original due date kept, duplicates refused); (6) availability workflow (submit/approve/reject/revoke, admin/owner-gated in production via household role, demo labelled); (7) Chore Exchange module 09 (request → target decides → reassign only on accept, full conflict guards). 472 tests total. | 2026-12-06 |
 
 ## Pending Tasks
 
@@ -159,9 +163,9 @@ All 19 proposed modules are pending implementation. Modules are implemented only
 | 04 | Smart Utility Split | Pending |
 | 05 | Payment and Settlement Tracking | Pending |
 | 06 | Budget Simulator | Pending |
-| 07 | Smart Chore Management | In progress — core business logic and demo-data UI done by Developer 03; persistence and Supabase integration pending |
-| 08 | Intelligent Chore Allocation | In progress — deterministic fair allocation engine and allocation UI (suggest + explain + apply) done by Developer 03; availability management and approval workflow pending |
-| 09 | Chore Exchange | Pending |
+| 07 | Smart Chore Management | Feature-complete at session-local level (create/edit/archive/unassigned/description/recurrence/missed occurrences, Developer 03); persistence awaits approved schema (00020–00029) |
+| 08 | Intelligent Chore Allocation | Feature-complete at session-local level — engine + UI + availability submit/approve/reject/revoke workflow (Developer 03); persistence awaits approved schema |
+| 09 | Chore Exchange | Feature-complete at session-local level (request/accept/reject/cancel + conflict guards, Developer 03); persistence awaits approved schema |
 | 10 | Student Lifestyle Mode | Pending |
 | 11 | Shared Asset Management | Pending |
 | 12 | Shared Facility Booking | Pending |
@@ -373,6 +377,54 @@ The Chores UI was hard-wired to the shared `src/components/ui` library (forest/s
 - Manual browser verification (dev server): mobile 360×720 — overview/chore list/schedule/allocate tabs, detail sheet, create sheet all render in the new palette; **no horizontal overflow** (scrollWidth = clientWidth = 360); completion beat captured mid-animation (checkbox, "+10 pts earned", strikethrough, "Well done!"); sheet auto-closes and state updates verified (Ben 45→55 earned, 45→35 outstanding). Desktop 1280×800 renders the 4-column stat row, no overflow. Create/edit submissions are covered by the RTL suite (env note: in-app-browser click automation became intermittent during this session — a documented environment limitation, not an app defect; the create sheet was visually verified open with all fields).
 - Production exclusion unchanged; `/chores` still redirects to `/login`.
 
+## Phase 1–5 Feature Completion (Developer 03 — 2026-12-06)
+
+Five improvements over the Stage 2/3 architecture, all in Developer 03-owned files. **Local/session-state only: no migrations, no SQL, no schema changes, no Core changes, no commits.** Verified after each phase (lint, typecheck, tests, build, preview exclusion).
+
+### Phase 1 — Archive + unassigned chores
+
+- `Chore.archivedAt?: ChoreDateOnly | null` + `isChoreArchived()` in `src/types/chores.ts`; `ops.archiveChore` sets the flag, retires OPEN assignments, preserves completed history and points; idempotent (re-archive is a no-op). All mutations (edit, complete, allocate, assign, exchange) refuse archived chores; derivations (choreCards, openOccurrences, suggestAllocation) exclude them.
+- `ChoreAssignment.assigneeId: string | null` — unassigned is represented by the absence of an assignment row (never fake ids). The create form's assignee is optional ("Up for grabs (no one yet)"); validation no longer demands a member. `ops.applyAssignmentToState` is the explicit assign action (replaces the open row for the occurrence; refuses completed occurrences — no history duplication). New `AssignOccurrenceSheet` (member select with Away members disabled + engine suggestion + Assign).
+- UI: `ArchiveChoreSheet` (Cancel/Confirm, shows the open to-dos being retired), archive action in `ChoreDetail`, "Up for grabs" rows with an Assign button in the To do list (List + Week views).
+
+### Phase 2 — Description + recurring edit fixes
+
+- `Chore.description?: string` persisted through `createChore`/`updateChore` (empty → undefined), displayed in `ChoreDetail`, collected by the form; validation ≤500 chars in `form.ts`. Existing chores without descriptions unaffected; demo data gained one example description.
+- **Recurring edit policy (fixed real bug):** the old `updateChore` re-dated EVERY open assignment to the draft due date, corrupting multi-occurrence chores. New policy: the chore definition is updated; open assignments keep their own due dates and follow the new assignee/points; completed assignments are immutable; occurrence identity `(choreId, dueDate)` + the replace-open-rule prevent duplicates on recurrence changes; archived edits blocked; editing an unassigned chore never silently assigns it. Policy documented in `operations.ts`.
+
+### Phase 3 — Actionable missed occurrences
+
+- `ops.openOccurrences` / `ops.missedOccurrences` (14-day lookback) derive open occurrences of ACTIVE chores via the recurrence engine; an occurrence with ANY assignment record (open or completed) is not "up for grabs" (matches Week View semantics).
+- List and Week views render missed/unassigned occurrences as "Up for grabs" rows whose only action is the explicit Assign sheet — viewing never creates records; navigating between views cannot duplicate; assignment keeps the original due date; completion uses the existing handler (points once); archived chores excluded; availability respected (Away members unselectable, engine suggestion).
+
+### Phase 4 — Availability management
+
+- `ChoreAvailability.status?: 'pending' | 'approved' | 'rejected' | 'revoked'` (approved boolean stays the engine's authority).
+- Pure ops: `submitAvailability` (own requests, inclusive validated date ranges, reason ≤120 chars, stored pending), `decideAvailability` (admin/owner; decided requests cannot be re-decided), `revokeAvailability` (own requests only; idempotent; immediately stops excluding), `availabilityRequests` (display scoping).
+- Production: decision authority = `useActiveHousehold().role` owner/admin (plain members refused with a message). **Demo behaviour, clearly labelled in code:** the demo household has no roles, so every member may decide. Repository: `submitAvailability`/`decideAvailability`/`revokeAvailability` added to `ChoresRepository` + session-local implementation with scope guards.
+- UI: `AvailabilityPanel` in Team (submit form with validation, own requests with status pills + revoke, admin review list with Approve/Reject). Only approved periods affect allocation (engine unchanged — verified by tests).
+
+### Phase 5 — Chore Exchange (Module 09)
+
+- `ChoreExchange` made real (`requesterId`, assignment, target, status, dates). State/snapshot/repository all carry `exchanges`.
+- Ops with full guards: request — only the assignee, target must be a different household member, assignment open, chore active, one pending request per assignment (no duplicates); accept — only the target, request still pending, assignment re-checked (completed-after-request records a rejection instead of reassigning), reassigns by changing the assignment's assignee only (id, due date, points, completion state preserved — contribution math stays intact); reject — assignment untouched, decision recorded; cancel — requester only, pending only. `visibleExchanges` scopes incoming + own outgoing.
+- UI: `ExchangePanel` in Team ("Swap offers" incoming with Take it/Pass, "Your offers" with status + Cancel) + "Offer to swap" in `ChoreDetail` (assignee's own open chores only, target member select). Demo seed: one pending incoming offer for the demo user.
+- Repository: `requestExchange`/`acceptExchange`/`rejectExchange`/`cancelExchange` with scope re-validation.
+
+### Files created
+
+`src/components/chores/AssignOccurrenceSheet.tsx`, `ArchiveChoreSheet.tsx`, `AvailabilityPanel.tsx`, `ExchangePanel.tsx`
+
+### Files modified
+
+`src/types/chores.ts` (Chore description/archivedAt, null assignee, availability status, real ChoreExchange), `src/types/chores-ui.ts` (exchanges in DemoChoresState), `src/chores/operations.ts` (archive/assign/open-occurrence/availability/exchange ops + guards), `src/chores/repository-types.ts` (new methods + snapshot.exchanges), `src/chores/sessionLocalChoresRepository.ts` (implementations), `src/hooks/useChoresDemoState.ts` + `src/pages/chores/useHouseholdChoresState.ts` (new mutations; role-gated availability decisions in production), `src/pages/chores/chores-page-context.ts` (archive/assign overlays), `ChoresPageProvider.tsx`, `ChoresOverviewPage.tsx` (open-occurrence rows, assign/archive/exchange wiring, Team panels), `WeekView.tsx` (assign action on virtual rows), `ChoreCard.tsx` (nullable assignee, assign action), `ChoreDetail.tsx` (archive + offer actions, description), `ChoreForm.tsx` (optional assignee), `ChoresDashboard.tsx`/`ChoreSchedule.tsx` (nullable assignee display), `src/utils/chores/form.ts` (optional assignee, description length), `src/utils/chores/demo-data.ts` (exchanges seed, one description), `src/components/chores/index.ts`, tests (`chores-ui.test.tsx` 38, `chores-repository.test.ts` 44, `chores-integration.test.tsx` assertions updated).
+
+### Verification (after each phase and finally)
+
+`npm run lint` PASS (0 errors) · `npm run typecheck` PASS · `npm run test` **472/472** (27 files) · `npm run build` PASS · `node scripts/verify-preview-exclusion.mjs` PASS.
+
+Browser verification (dev server, `/dev/chores`): **375×720** — the To do list stays scannable after the open-occurrence window fix (missed rows + one upcoming unassigned row per recurring chore); the assign sheet opens from a missed occurrence row ("Missed · 26 Nov 2026 · 10 pts", member list, assign disabled until selection, engine suggestion) and assigning to Amirah confirms "now has this chore"; Team renders Swap offers (Chloe's incoming offer), Time away (form + Ben's approved period with Revoke) and Requests to review (Dev's pending request with Approve/Reject after the demo-seed status fix); accepting the swap moves the 10-pt dishes assignment to Ben (45→55 to do) and clears the incoming list; approving Dev's request and revoking Ben's own request work; invalid date ranges show the validation message; the archive confirmation sheet opens from the detail sheet, Cancel keeps the chore, Confirm removes it from the active list. **1280×800** — zero horizontal overflow; **375×720** — zero horizontal overflow; Week View (mobile) shows Monday's 2 "Up for grabs" rows with Assign actions. Environment note: some Playwright role-name clicks timed out (documented IAB flakiness); CUA coordinate clicks and RTL tests cover those paths.
+
 ## Prompt 05 Implementation Details (Developer 03 — Chores preview integration)
 
 ### Files Modified
@@ -525,7 +577,7 @@ All installs resolved with **0 vulnerabilities and no force-installs**; no depen
 
 ## Known Issues
 
-1. **Chores UI not yet routed** — the Chores page is self-contained and fully tested, but wiring it into `/chores` requires Developer 01 approval (one-line change in `routes.tsx`, documented above).
+1. **Chores production persistence not implemented** — the real Chores page is wired into production `/chores` and its data access now goes through the `ChoresRepository` interface (Stage 3), but persistence awaits the approved chores schema (00020–00029 reserved). Data requirements are documented for schema review in docs/CHORES_SCHEMA_REQUIREMENTS.md. Until then the session-local repository keeps state scoped to (currentUser.id, activeHouseholdId), labelled unsaved in the UI.
 2. **Git is not installed** on the development machine (`git` is not recognized). No repository is initialised and no commits exist. Install Git before the Version Control requirement can be met.
 3. Playwright browser binaries are not installed (`npx playwright install` needed before the first e2e run). No e2e tests exist yet by design.
 4. In-app browser click automation is unreliable in this environment (see testing notes above) — a tooling constraint, not an application defect.
