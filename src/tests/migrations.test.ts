@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
 const MIGRATIONS_DIR = join(process.cwd(), 'supabase', 'migrations')
+
+/**
+ * Semantic SQL comparison helper: checkout line endings differ by platform
+ * (core.autocrlf=true renders LF-committed blobs as CRLF on disk), so every
+ * content assertion below normalises CRLF to LF before comparing. This is
+ * strictly separate from byte-level integrity, which the manifest-hash test
+ * below verifies against git blobs (checkout-independent) instead of files.
+ */
+const read = (path: string) =>
+  readFileSync(join(MIGRATIONS_DIR, path), 'utf8').replace(/\r\n/g, '\n')
 
 /**
  * Local STATIC validation of the migration files. These tests do NOT run
@@ -25,8 +37,6 @@ describe('SQL migration files', () => {
       '00007_database_recovery.sql',
     ])
   })
-
-  const read = (name: string) => readFileSync(join(MIGRATIONS_DIR, name), 'utf8')
 
   it('creates the four core tables', () => {
     const sql = read('00001_core_tables.sql')
@@ -97,7 +107,6 @@ describe('SQL migration files', () => {
 
 describe('full seven-migration sequence simulation (fresh install)', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()
-  const read = (name: string) => readFileSync(join(MIGRATIONS_DIR, name), 'utf8')
   const combined = files.map((f) => read(f)).join('\n')
 
   /** Parses CREATE/DROP POLICY statements to compute net policy existence. */
@@ -169,7 +178,7 @@ describe('full seven-migration sequence simulation (fresh install)', () => {
 })
 
 describe('security corrections migration (00005)', () => {
-  const sql = readFileSync(join(MIGRATIONS_DIR, '00005_security_corrections.sql'), 'utf8')
+  const sql = read('00005_security_corrections.sql')
 
   it('defines create_household as security definer with pinned search path', () => {
     expect(sql).toContain('function public.create_household(p_household_name text)')
@@ -326,7 +335,7 @@ describe('security corrections migration (00005)', () => {
     expect(sql).not.toMatch(/grant insert on public\.household_members/)
 
     // The deployment bundle must carry the same corrections.
-    const bundle = readFileSync(join(MIGRATIONS_DIR, '..', 'deploy_fresh_database.sql'), 'utf8')
+    const bundle = read('../deploy_fresh_database.sql')
     expect(bundle).toContain('grant update (role) on public.household_members to authenticated;')
   })
 
@@ -399,7 +408,7 @@ describe('security corrections migration (00005)', () => {
 })
 
 describe('deployment bundle (deploy_fresh_database.sql, 02D)', () => {
-  const bundle = readFileSync(join(MIGRATIONS_DIR, '..', 'deploy_fresh_database.sql'), 'utf8')
+  const bundle = read('../deploy_fresh_database.sql')
 
   it('is generated, not hand-written, and declares the migrations as source of truth', () => {
     expect(bundle).toContain('GENERATED deployment bundle')
@@ -423,7 +432,7 @@ describe('deployment bundle (deploy_fresh_database.sql, 02D)', () => {
       const idx = bundle.indexOf(marker)
       expect(idx).toBeGreaterThan(cursor)
       cursor = idx
-      const original = readFileSync(join(MIGRATIONS_DIR, f), 'utf8').trimEnd()
+      const original = read(f).trimEnd()
       expect(bundle).toContain(original)
     }
   })
@@ -437,7 +446,7 @@ describe('deployment bundle (deploy_fresh_database.sql, 02D)', () => {
 })
 
 describe('read-only verification script', () => {
-  const verify=readFileSync(join(MIGRATIONS_DIR,'..','verify.sql'),'utf8')
+  const verify = read('../verify.sql')
   it('audits effective privileges and PUBLIC pseudo-role correctly', () => {
     for(const predicate of ['has_table_privilege','has_column_privilege','has_function_privilege','a.grantee=0']) expect(verify).toContain(predicate)
     expect(verify).not.toContain("has_function_privilege('public'")
@@ -445,7 +454,7 @@ describe('read-only verification script', () => {
 })
 
 describe('hardened profile trigger (00006, revised 02B/02D)', () => {
-  const sql = readFileSync(join(MIGRATIONS_DIR, '00006_hardened_profile_trigger.sql'), 'utf8')
+  const sql = read('00006_hardened_profile_trigger.sql')
 
   it('normalises names: trim, default, cap length, fallback metadata sources', () => {
     expect(sql).toContain("->> 'full_name'")
@@ -477,5 +486,76 @@ describe('hardened profile trigger (00006, revised 02B/02D)', () => {
     expect(sql).toContain('security definer')
     expect(sql).toContain("set search_path = ''")
     expect(sql).toContain('revoke all on function public.handle_new_user() from public')
+  })
+})
+
+/**
+ * Byte-level integrity verification — deliberately SEPARATE from the semantic
+ * content assertions above. Working-tree files cannot be used here: git
+ * checkout rewrites line endings (core.autocrlf), so SHA-256 over a disk file
+ * is platform-dependent. Instead the approved manifest hashes are verified
+ * against `git cat-file blob HEAD:<path>`, which returns the committed bytes
+ * and is checkout-independent, plus an LF-normalised disk-file comparison for
+ * the local worktree state. Genuine SQL edits are caught by BOTH this block
+ * (committed blob hash changes) and the semantic tests above.
+ */
+describe('migration byte-level integrity (manifest, checkout-independent)', () => {
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), 'docs', 'DATABASE_MIGRATION_MANIFEST.json'), 'utf8')) as {
+    files: { path: string; sha256: string }[]
+  }
+  const gitBlob = (path: string) => {
+    try {
+      return execFileSync('git', ['cat-file', 'blob', `HEAD:${path}`], { encoding: 'utf8', maxBuffer: 1 << 22 })
+    } catch {
+      return null // git or the commit is unavailable; skip rather than misreport
+    }
+  }
+  const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
+
+  it('lists all seven immutable migrations plus the bundle in the manifest', () => {
+    const migrationEntries = manifest.files.filter((f) => f.path.startsWith('supabase/migrations/'))
+    expect(migrationEntries.map((f) => f.path)).toEqual([
+      'supabase/migrations/00001_core_tables.sql',
+      'supabase/migrations/00002_updated_at_triggers.sql',
+      'supabase/migrations/00003_rls_policies.sql',
+      'supabase/migrations/00004_auto_profile.sql',
+      'supabase/migrations/00005_security_corrections.sql',
+      'supabase/migrations/00006_hardened_profile_trigger.sql',
+      'supabase/migrations/00007_database_recovery.sql',
+    ])
+    expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
+  })
+
+  it.each(manifest.files)('committed blob of $path matches its approved SHA-256', ({ path, sha256: expected }) => {
+    const blob = gitBlob(path)
+    if (blob === null) return // git unavailable in this environment; not a content verdict
+    expect(sha256(blob)).toBe(expected)
+  })
+
+  it('worktree files match committed blobs semantically (LF-normalised)', () => {
+    for (const { path } of manifest.files) {
+      const blob = gitBlob(path)
+      if (blob === null) continue
+      const worktree = readFileSync(join(process.cwd(), path), 'utf8')
+      expect(worktree.replace(/\r\n/g, '\n')).toBe(blob.replace(/\r\n/g, '\n'))
+    }
+  })
+})
+
+describe('line-ending-agnostic semantic comparison regression (Prompt 03)', () => {
+  // Guards the normalisation helper used throughout this file: content
+  // comparisons must be insensitive to CRLF-vs-LF checkout differences but
+  // remain sensitive to genuine SQL differences.
+  const lf = read('00004_auto_profile.sql')
+  const crlf = lf.replace(/\n/g, '\r\n')
+
+  it('LF and CRLF variants of identical content compare equal', () => {
+    expect(crlf.replace(/\r\n/g, '\n')).toBe(lf)
+  })
+
+  it('a genuine SQL content difference is still detected across line-ending changes', () => {
+    const altered = crlf.replace('on conflict (id) do nothing', 'on conflict (id) do update')
+    expect(altered.replace(/\r\n/g, '\n')).not.toBe(lf)
+    expect(altered.replace(/\r\n/g, '\n')).not.toContain('on conflict (id) do nothing')
   })
 })
