@@ -371,7 +371,7 @@ function TodoSection() {
   )
 
   const handleToggle = (assignmentId: string): void => {
-    completeChore(assignmentId)
+    void completeChore(assignmentId)
   }
 
   const openCreateWithDate = (prefillDate?: string): void => {

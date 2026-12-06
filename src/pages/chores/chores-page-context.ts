@@ -6,7 +6,7 @@
  */
 import { createContext, useContext } from 'react'
 import type { ChoreCardData } from '../../types/chores-ui'
-import type { ChoreDraft, MutationResult, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
+import type { ChoreDraft, MaybePromise, MutationResult, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
 
 export type Overlay =
   | { kind: 'none' }
@@ -35,13 +35,13 @@ export interface ChoresPageContextValue {
   /** Opens the assign sheet for an open occurrence. */
   openAssign: (choreId: string, dueDate: string, missed: boolean) => void
   closeOverlay: () => void
-  submitDraft: (draft: ChoreDraft) => void
-  completeChore: (assignmentId: string) => void
+  submitDraft: (draft: ChoreDraft) => Promise<void>
+  completeChore: (assignmentId: string) => Promise<boolean>
   applyAllocation: UseChoresDemoStateReturn['applyAllocation']
   /** Confirms archiving the chore in the open archive-confirm overlay. */
-  confirmArchive: () => void
+  confirmArchive: () => Promise<void>
   /** Assigns the occurrence in the open assign overlay to the given member. */
-  assignTo: (memberId: string) => MutationResult
+  assignTo: (memberId: string) => MaybePromise<MutationResult>
 }
 
 export const ChoresPageContext = createContext<ChoresPageContextValue | null>(null)

@@ -18,25 +18,29 @@ export function ChoresPageProvider({
 }) {
   const chores = (stateSource ?? useChoresDemoState)()
   const [overlay, setOverlay] = useState<Overlay>({ kind: 'none' })
+  const [mutationError, setMutationError] = useState<string | null>(null)
 
   const submitDraft = useCallback(
-    (draft: ChoreDraft) => {
-      if (overlay.kind === 'edit') {
-        chores.editChore(overlay.choreId, draft)
-      } else {
-        chores.addChore(draft)
-      }
+    async (draft: ChoreDraft) => {
+      const result = overlay.kind === 'edit'
+        ? await chores.editChore(overlay.choreId, draft)
+        : await chores.addChore(draft)
+      if (!result.ok) { setMutationError(result.message); return }
+      setMutationError(null)
       setOverlay({ kind: 'none' })
     },
     [overlay, chores],
   )
 
   const completeChore = useCallback(
-    (assignmentId: string): void => {
+    async (assignmentId: string): Promise<boolean> => {
       // Records the completion (awards points exactly once). The overlay is
       // NOT closed here: ChoreDetail plays the completion beat and closes
       // itself, so the parent stays out of the animation choreography.
-      chores.completeChore(assignmentId)
+      const result = await chores.completeChore(assignmentId)
+      if (!result.ok) { setMutationError(result.message); return false }
+      setMutationError(null)
+      return true
     },
     [chores],
   )
@@ -45,6 +49,7 @@ export function ChoresPageProvider({
     () => ({
       chores,
       overlay,
+      mutationError,
       openCreate: () => setOverlay({ kind: 'create' }),
       openEdit: (choreId: string) => setOverlay({ kind: 'edit', choreId }),
       openDetail: (assignmentId: string) => setOverlay({ kind: 'detail', assignmentId }),
@@ -55,18 +60,22 @@ export function ChoresPageProvider({
       submitDraft,
       completeChore,
       applyAllocation: chores.applyAllocation,
-      confirmArchive: () => {
+      confirmArchive: async () => {
         if (overlay.kind !== 'archive-confirm') return
-        chores.archiveChore(overlay.choreId)
+        const result = await chores.archiveChore(overlay.choreId)
+        if (!result.ok) { setMutationError(result.message); return }
+        setMutationError(null)
         setOverlay({ kind: 'none' })
       },
-      assignTo: (memberId: string): MutationResult => {
+      assignTo: async (memberId: string): Promise<MutationResult> => {
         if (overlay.kind !== 'assign') return { ok: false, message: 'Nothing to assign.' }
-        return chores.assignOccurrence(overlay.choreId, memberId, overlay.dueDate)
+        const result = await chores.assignOccurrence(overlay.choreId, memberId, overlay.dueDate)
+        setMutationError(result.ok ? null : result.message)
+        return result
       },
     }),
-    [chores, overlay, submitDraft, completeChore],
+    [chores, overlay, submitDraft, completeChore, mutationError],
   )
 
-  return <ChoresPageContext.Provider value={value}>{children}</ChoresPageContext.Provider>
+  return <ChoresPageContext.Provider value={value}>{mutationError && <p role="alert" className="mx-auto max-w-lg rounded-card bg-red-50 p-3 text-sm text-red-800">{mutationError}</p>}{children}</ChoresPageContext.Provider>
 }

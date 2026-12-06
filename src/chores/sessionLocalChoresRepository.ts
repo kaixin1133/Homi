@@ -71,13 +71,13 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
         currentDate: loadedScope?.currentDate ?? '',
         currentUserId: loadedScope?.currentUserId ?? '',
       }
-    return { ...base, members: memberViews.map((m) => ({ id: m.userId, name: m.fullName })) }
+    return { ...base, enforceCompletionOwnership: true, members: memberViews.map((m) => ({ id: m.userId, name: m.fullName })) }
   }
 
   return {
     kind: 'session-local',
 
-    async load(scope: ChoresScope): Promise<ChoresSnapshot> {
+    async load(scope: ChoresScope, members): Promise<ChoresSnapshot> {
       // A scope switch resets everything: data never crosses households or
       // users, even in this non-persistent implementation.
       if (
@@ -96,6 +96,7 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
           currentUserId: scope.currentUserId,
         }
       }
+      if (members !== undefined) memberViews = members
       // Reuse the existing demo id generator for locally created entities;
       // clearly ephemeral (a server repository would mint real ids).
       const current = state ?? {
@@ -146,10 +147,10 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       return { ok: true }
     },
 
-    async archiveChore(scope, choreId): Promise<ChoresMutationResult> {
+    async archiveChore(scope, choreId, canManage = false): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
-      const outcome = archiveChoreInState(stateWithMembers(), choreId)
+      const outcome = archiveChoreInState({ ...stateWithMembers(), canManageChores: canManage }, choreId)
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }
@@ -188,9 +189,10 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       return { ok: true, awardedPoints: outcome.awardedPoints }
     },
 
-    async submitAvailability(scope, memberId, draft: AvailabilityDraft, newId): Promise<ChoresMutationResult> {
+    async submitAvailability(scope, memberId, draft: AvailabilityDraft, newId, members): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
+      if (members !== undefined) memberViews = members
       const outcome = submitAvailabilityInState(stateWithMembers(), memberId, draft, newId)
       if (!outcome.ok) return outcome
       state = outcome.next

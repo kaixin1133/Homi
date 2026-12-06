@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Sparkles } from 'lucide-react'
 import type { Chore } from '../../types/chores'
 import type { DemoMember } from '../../types/chores-ui'
+import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import type { AllocationResult, ChoreMemberInput } from '../../types/chores'
 import { ChoreAvatar, ChoreButton, ChorePanel, ChorePill, ChoreSheet } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
@@ -18,7 +19,7 @@ export interface AssignOccurrenceSheetProps {
   currentDate: string
   /** Engine suggestion for this occurrence (no state change). */
   suggest: () => AllocationResult
-  onAssign: (memberId: string) => { ok: true } | { ok: false; message: string }
+  onAssign: (memberId: string) => MaybePromise<MutationResult>
   onClose: () => void
 }
 
@@ -67,8 +68,8 @@ export function AssignOccurrenceSheet({
     setError(null)
   }
 
-  const handleAssign = (memberId: string): void => {
-    const outcome = onAssign(memberId)
+  const handleAssign = async (memberId: string): Promise<void> => {
+    const outcome = await onAssign(memberId)
     if (!outcome.ok) {
       setError(outcome.message)
       return
@@ -129,7 +130,7 @@ export function AssignOccurrenceSheet({
             <ChoreButton
               className="w-full"
               disabled={selectedId === ''}
-              onClick={() => handleAssign(selectedId)}
+              onClick={() => void handleAssign(selectedId)}
             >
               Assign to {selectedId === '' ? '…' : memberName(selectedId)}
             </ChoreButton>
@@ -150,7 +151,7 @@ export function AssignOccurrenceSheet({
                   </p>
                   <ChoreButton
                     variant="quiet"
-                    onClick={() => handleAssign(result.assignedMemberId!)}
+                    onClick={() => void handleAssign(result.assignedMemberId!)}
                   >
                     Assign
                   </ChoreButton>

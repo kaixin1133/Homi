@@ -95,7 +95,7 @@ function HouseholdFooter({ householdName, role }: { householdName: string | null
         <Info size={14} aria-hidden="true" />
       </button>
       <span className="chore-info-tip__bubble" role="tooltip">
-        Chore saving is not available yet — changes stay on this device for this session.
+        Chore saving is not available yet — changes are held in memory and will be lost when you leave or refresh this page.
       </span>
     </p>
   )

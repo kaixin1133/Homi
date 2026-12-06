@@ -82,9 +82,9 @@ export function HomeScreen() {
   const doneCount = allRows.filter((r) => r.completed).length
   const allDone = allRows.length > 0 && doneCount === allRows.length
 
-  const handleToggle = (row: TodayRow): void => {
+  const handleToggle = async (row: TodayRow): Promise<void> => {
     if (row.completed) return // duplicate completion is prevented upstream
-    const result = completeChore(row.assignmentId)
+    const result = await completeChore(row.assignmentId)
     if (result.ok) {
       setJustEarned({ id: row.assignmentId, points: result.awardedPoints })
     }

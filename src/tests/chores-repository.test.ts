@@ -4,7 +4,7 @@ import type { DemoAvailability, DemoMember } from '../types/chores-ui'
 import { getOccurrences } from '../utils/chores/recurrence'
 import * as ops from '../chores/operations'
 import { createSessionLocalChoresRepository } from '../chores/sessionLocalChoresRepository'
-import type { ChoresMemberView, ChoresScope } from '../chores/repository-types'
+import { runRepositoryMutation, type ChoresMemberView, type ChoresMutationResult, type ChoresScope } from '../chores/repository-types'
 import { buildWeekData } from '../pages/chores/WeekViewData'
 
 /**
@@ -175,6 +175,12 @@ describe('operations — availability exclusions with real user ids', () => {
 })
 
 describe('operations — recurrence and occurrence identity', () => {
+  it('excludes archived chores from Week view even when historical assignments remain', () => {
+    const archived = chore('old', { archivedAt: '2026-12-02' })
+    const week = buildWeekData([archived], [assignment('old-assignment', { choreId: 'old', dueDate: '2026-12-03', completedDate: '2026-12-03' })], '2026-12-03')
+    expect(week.days.flatMap((day) => day.items)).toHaveLength(0)
+  })
+
   it('derives occurrences and keeps (choreId, dueDate) as the occurrence key', () => {
     const daily = chore('chore-daily', { startDate: '2026-12-01', recurrence: { pattern: 'daily' } })
     const outcome = getOccurrences(daily, '2026-12-02', '2026-12-04')
@@ -226,16 +232,43 @@ describe('operations — recurrence and occurrence identity', () => {
       reason: null,
     }
     const outcome = ops.applyAllocationToState(state, result, '2026-12-05', 'new-asgn')
-    expect(outcome.ok).toBe(true)
-    if (!outcome.ok) return
-    const done = outcome.next.assignments.find((a) => a.id === 'done')
-    expect(done?.completedDate).toBe('2026-12-05') // history preserved
-    // The open assignment is ADDED (the completed row is history, not "open").
-    expect(outcome.next.assignments.length).toBe(2)
+    expect(outcome.ok).toBe(false)
+    // Completed occurrence identity is immutable and cannot be reassigned.
   })
 })
 
 describe('operations — completion and contribution-point validation', () => {
+  it('requires the assigned member and keeps the original completion beneficiary', () => {
+    const state = { ...makeState(), enforceCompletionOwnership: true, chores: [chore('chore-x')], assignments: [assignment('a1')] }
+    expect(ops.completeChoreInState({ ...state, currentUserId: BOB }, 'a1').ok).toBe(false)
+    const done = ops.completeChoreInState(state, 'a1')
+    expect(done.ok).toBe(true)
+    if (!done.ok) return
+    expect(done.next.assignments[0]?.creditedMemberId).toBe(ALICE)
+    const moved = { ...done.next, assignments: done.next.assignments.map((a) => ({ ...a, assigneeId: BOB })) }
+    expect(ops.currentUserSummary(moved).completedPoints).toBe(10)
+  })
+
+  it('rejects assignment dates outside recurrence and approved unavailable members', () => {
+    const weekly = { ...makeState(), chores: [chore('weekly', { startDate: '2026-12-01', recurrence: { pattern: 'weekly' } })] }
+    expect(ops.applyAssignmentToState(weekly, 'weekly', ALICE, '2026-12-02', 'x').ok).toBe(false)
+    const unavailable = { ...weekly, availability: [{ id: 'away', memberId: ALICE, startDate: '2026-12-08', endDate: '2026-12-08', approved: true, status: 'approved' as const }] }
+    expect(ops.applyAssignmentToState(unavailable, 'weekly', ALICE, '2026-12-08', 'x').ok).toBe(false)
+  })
+
+  it('rejects invalid dates, non-members, and completed occurrences at assignment boundary', () => {
+    const base = { ...makeState(), chores: [chore('daily', { recurrence: { pattern: 'daily' } })] }
+    expect(ops.applyAssignmentToState(base, 'daily', ALICE, '2026-02-30', 'bad-date').ok).toBe(false)
+    expect(ops.applyAssignmentToState(base, 'daily', MEMBERSHIP_ALICE, '2026-12-03', 'bad-member').ok).toBe(false)
+    const completed = { ...base, assignments: [assignment('done', { choreId: 'daily', dueDate: '2026-12-03', completedDate: '2026-12-03' })] }
+    expect(ops.applyAssignmentToState(completed, 'daily', ALICE, '2026-12-03', 'duplicate').ok).toBe(false)
+  })
+
+  it('blocks archive at the operation boundary for non-admin scope', () => {
+    const state = { ...makeState(), canManageChores: false, chores: [chore('chore-x')] }
+    expect(ops.archiveChore(state, 'chore-x').ok).toBe(false)
+  })
+
   it('awards points exactly once and rejects duplicate completion', () => {
     const state: ops.ChoresState = {
       ...makeState(),
@@ -278,7 +311,7 @@ describe('Phase 1 — archive and unassigned chores', () => {
         assignment('done1', { choreId: 'chore-x', assigneeId: BOB, dueDate: '2026-12-01', completedDate: '2026-12-01' }),
       ],
     }
-    const outcome = ops.archiveChore(state, 'chore-x')
+    const outcome = ops.archiveChore({ ...state, canManageChores: true }, 'chore-x')
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) return
     // Archived flag set with the observing date.
@@ -293,6 +326,7 @@ describe('Phase 1 — archive and unassigned chores', () => {
   it('repeated archive requests are safe no-ops (state not corrupted)', () => {
     const state: ops.ChoresState = {
       ...makeState(),
+      canManageChores: true,
       chores: [chore('chore-x', { archivedAt: '2026-12-02' })],
       assignments: [],
     }
@@ -587,6 +621,25 @@ describe('Phase 4 — availability workflow', () => {
 })
 
 describe('session-local repository — interface behavior and isolation', () => {
+  it('reports an injected repository exception as a failed mutation result', async () => {
+    const failingWrite = async (): Promise<ChoresMutationResult> => {
+      throw new Error('simulated repository outage')
+    }
+
+    await expect(
+      runRepositoryMutation(failingWrite, 'Could not create chore. Please try again.'),
+    ).resolves.toEqual({ ok: false, message: 'Could not create chore. Please try again.' })
+  })
+
+  it('initializes member views on an availability-first mutation', async () => {
+    const repo = createSessionLocalChoresRepository()
+    const scope = scopeFor()
+    await repo.load(scope)
+    const result = await repo.submitAvailability(scope, ALICE, { startDate: '2026-12-10', endDate: '2026-12-11', reason: '' }, 'first-availability', MEMBER_VIEWS)
+    expect(result.ok).toBe(true)
+    expect((await repo.load(scope)).availability[0]?.memberId).toBe(ALICE)
+  })
+
   it('loads empty for a new scope and applies mutations within the scope', async () => {
     const repo = createSessionLocalChoresRepository()
     const scope = scopeFor()
@@ -633,7 +686,7 @@ describe('session-local repository — interface behavior and isolation', () => 
     const repo = createSessionLocalChoresRepository()
     const scope = scopeFor()
     await repo.load(scope)
-    await repo.createChore(scope, draft(), MEMBER_VIEWS)
+    await repo.createChore(scope, draft(ALICE), MEMBER_VIEWS)
     const snapshot = await repo.load(scope)
     const assignmentId = snapshot.assignments[0]!.id
     const first = await repo.completeChore(scope, assignmentId)
@@ -657,6 +710,16 @@ describe('session-local repository — interface behavior and isolation', () => 
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('expected rejection')
     expect(result.message).toMatch(/not ready/i)
+  })
+
+  it('denies repository archive when caller supplies no owner/admin authority', async () => {
+    const repo = createSessionLocalChoresRepository()
+    const scope = scopeFor()
+    await repo.load(scope)
+    await repo.createChore(scope, draft(null), MEMBER_VIEWS)
+    const choreId = (await repo.load(scope)).chores[0]!.id
+    const result = await repo.archiveChore(scope, choreId)
+    expect(result).toEqual({ ok: false, message: 'Only a household owner or admin can archive chores.' })
   })
 })
 
@@ -714,6 +777,15 @@ describe('Phase 5 — chore exchange', () => {
     expect(outcome.ok).toBe(false)
     if (outcome.ok) throw new Error('expected rejection')
     expect(outcome.message).toMatch(/only the member assigned/i)
+  })
+
+  it('rejects acceptance after the offered assignment changed', () => {
+    const requested = ops.requestExchange(exchangeState(), 'a-open', ALICE, 'exch-stale')
+    expect(requested.ok).toBe(true)
+    if (!requested.ok) return
+    const stale = { ...requested.next, assignments: requested.next.assignments.map((a) => ({ ...a, assigneeId: ALICE })) }
+    const accepted = ops.acceptExchange({ ...stale, currentUserId: ALICE }, 'exch-stale')
+    expect(accepted.ok).toBe(false)
   })
 
   it('rejects self-exchange, completed and archived chores, and duplicates', () => {

@@ -75,6 +75,18 @@ export type ChoresCompletionResult =
   | { ok: true; awardedPoints: number }
   | { ok: false; message: string }
 
+/** Convert repository throws into a normal, user-reportable mutation failure. */
+export async function runRepositoryMutation<Result extends ChoresMutationResult | ChoresCompletionResult>(
+  operation: () => Promise<Result>,
+  failureMessage: string,
+): Promise<Result | { ok: false; message: string }> {
+  try {
+    return await operation()
+  } catch {
+    return { ok: false, message: failureMessage }
+  }
+}
+
 /**
  * Read + write data access for the Chores module. All reads are scoped to a
  * household; all writes re-validate the scope before applying.
@@ -84,7 +96,7 @@ export interface ChoresRepository {
   readonly kind: string
 
   /** Loads the chores snapshot for a scope (reads always scope by household). */
-  load(scope: ChoresScope): Promise<ChoresSnapshot>
+  load(scope: ChoresScope, members?: ReadonlyArray<ChoresMemberView>): Promise<ChoresSnapshot>
 
   /**
    * True when the given scope is the repository's currently loaded scope —
@@ -102,7 +114,7 @@ export interface ChoresRepository {
   updateChore(scope: ChoresScope, choreId: string, draft: ChoresChoreDraft, members: ReadonlyArray<ChoresMemberView>): Promise<ChoresMutationResult>
 
   /** Archives a chore (retires open assignments, preserves completed history). */
-  archiveChore(scope: ChoresScope, choreId: string): Promise<ChoresMutationResult>
+  archiveChore(scope: ChoresScope, choreId: string, canManage?: boolean): Promise<ChoresMutationResult>
 
   applyAllocation(
     scope: ChoresScope,
@@ -129,7 +141,7 @@ export interface ChoresRepository {
   completeChore(scope: ChoresScope, assignmentId: string): Promise<ChoresCompletionResult>
 
   /** A member submits their own availability request (stored pending). */
-  submitAvailability(scope: ChoresScope, memberId: string, draft: AvailabilityDraft, newId: string): Promise<ChoresMutationResult>
+  submitAvailability(scope: ChoresScope, memberId: string, draft: AvailabilityDraft, newId: string, members?: ReadonlyArray<ChoresMemberView>): Promise<ChoresMutationResult>
 
   /** Admin/owner decision on a pending availability request. */
   decideAvailability(scope: ChoresScope, availabilityId: string, approved: boolean): Promise<ChoresMutationResult>

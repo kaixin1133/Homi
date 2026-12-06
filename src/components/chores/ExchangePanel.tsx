@@ -2,6 +2,7 @@ import { useState, type ReactElement } from 'react'
 import { ArrowLeftRight } from 'lucide-react'
 import type { ChoreAssignment, ChoreExchange } from '../../types/chores'
 import type { DemoMember } from '../../types/chores-ui'
+import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import { formatChoreDateLabel } from '../../utils/chores/display'
 import { ChoreAvatar, ChoreButton, ChoreEmpty, ChorePanel, ChorePill } from './ui'
 
@@ -13,9 +14,9 @@ export interface ExchangePanelProps {
   memberName: (memberId: string | null) => string
   currentUserId: string
   currentDate: string
-  onAccept: (exchangeId: string) => { ok: true } | { ok: false; message: string }
-  onReject: (exchangeId: string) => { ok: true } | { ok: false; message: string }
-  onCancel: (exchangeId: string) => { ok: true } | { ok: false; message: string }
+  onAccept: (exchangeId: string) => MaybePromise<MutationResult>
+  onReject: (exchangeId: string) => MaybePromise<MutationResult>
+  onCancel: (exchangeId: string) => MaybePromise<MutationResult>
 }
 
 const STATUS_PILL: Record<string, { label: string; variant: 'pending' | 'completed' | 'overdue' | 'attention' }> = {
@@ -47,8 +48,8 @@ export function ExchangePanel({
   const own = exchanges.filter((e) => e.requesterId === currentUserId)
   const [error, setError] = useState<string | null>(null)
 
-  const handle = (fn: (id: string) => { ok: true } | { ok: false; message: string }, id: string): void => {
-    const outcome = fn(id)
+  const handle = async (fn: (id: string) => MaybePromise<MutationResult>, id: string): Promise<void> => {
+    const outcome = await fn(id)
     if (!outcome.ok) setError(outcome.message)
     else setError(null)
   }
@@ -81,7 +82,7 @@ export function ExchangePanel({
                     <ChoreButton
                       variant="quiet"
                       aria-label="Accept this swap"
-                      onClick={() => handle(onAccept, exchange.id)}
+                      onClick={() => void handle(onAccept, exchange.id)}
                     >
                       <ArrowLeftRight size={14} aria-hidden="true" />
                       Take it
@@ -89,7 +90,7 @@ export function ExchangePanel({
                     <ChoreButton
                       variant="ghost"
                       aria-label="Reject this swap"
-                      onClick={() => handle(onReject, exchange.id)}
+                      onClick={() => void handle(onReject, exchange.id)}
                     >
                       Pass
                     </ChoreButton>
@@ -125,7 +126,7 @@ export function ExchangePanel({
                     <ChoreButton
                       variant="ghost"
                       aria-label="Cancel your swap offer"
-                      onClick={() => handle(onCancel, exchange.id)}
+                      onClick={() => void handle(onCancel, exchange.id)}
                     >
                       Cancel
                     </ChoreButton>

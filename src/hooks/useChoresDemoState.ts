@@ -32,6 +32,7 @@ export type CompleteChoreResult =
   | { ok: false; message: string }
 
 export type MutationResult = { ok: true } | { ok: false; message: string }
+export type MaybePromise<T> = T | Promise<T>
 
 export interface UseChoresDemoStateReturn {
   state: DemoChoresState
@@ -42,29 +43,29 @@ export interface UseChoresDemoStateReturn {
   currentUserSummary: ContributionSummary
   memberName: (memberId: string | null) => string
   availabilityFor: (memberId: string) => DemoAvailability[]
-  completeChore: (assignmentId: string) => CompleteChoreResult
-  addChore: (draft: ChoreDraft) => MutationResult
-  editChore: (choreId: string, draft: ChoreDraft) => MutationResult
+  completeChore: (assignmentId: string) => CompleteChoreResult | Promise<CompleteChoreResult>
+  addChore: (draft: ChoreDraft) => MutationResult | Promise<MutationResult>
+  editChore: (choreId: string, draft: ChoreDraft) => MutationResult | Promise<MutationResult>
   /** Archives a chore: retires open assignments, preserves completed history. */
-  archiveChore: (choreId: string) => MutationResult
+  archiveChore: (choreId: string) => MutationResult | Promise<MutationResult>
   /** Assigns an open occurrence (chore + due date) to a member. */
-  assignOccurrence: (choreId: string, assigneeId: string, dueDate: string) => MutationResult
+  assignOccurrence: (choreId: string, assigneeId: string, dueDate: string) => MaybePromise<MutationResult>
   /** Submits the current user's own availability request (pending). */
-  submitAvailability: (draft: ops.AvailabilityDraft) => MutationResult
+  submitAvailability: (draft: ops.AvailabilityDraft) => MaybePromise<MutationResult>
   /** Admin decision on a pending availability request. */
-  decideAvailability: (availabilityId: string, approved: boolean) => MutationResult
+  decideAvailability: (availabilityId: string, approved: boolean) => MaybePromise<MutationResult>
   /** The current user revokes their own availability request. */
-  revokeAvailability: (availabilityId: string) => MutationResult
+  revokeAvailability: (availabilityId: string) => MaybePromise<MutationResult>
   /** True when the observing member may decide availability requests (owner/admin). */
   canDecideAvailability: () => boolean
   /** Offers one of the user's OWN open assignments to another member. */
-  requestExchange: (assignmentId: string, targetMemberId: string) => MutationResult
+  requestExchange: (assignmentId: string, targetMemberId: string) => MaybePromise<MutationResult>
   /** Accepts an incoming exchange request (target only; reassigns on accept). */
-  acceptExchange: (exchangeId: string) => MutationResult
+  acceptExchange: (exchangeId: string) => MaybePromise<MutationResult>
   /** Rejects an incoming exchange request (target only). */
-  rejectExchange: (exchangeId: string) => MutationResult
+  rejectExchange: (exchangeId: string) => MaybePromise<MutationResult>
   /** Cancels the user's own outgoing pending request. */
-  cancelExchange: (exchangeId: string) => MutationResult
+  cancelExchange: (exchangeId: string) => MaybePromise<MutationResult>
   /** Exchange requests visible to the user (incoming + own outgoing). */
   visibleExchanges: () => ChoreExchange[]
   getChoreById: (choreId: string) => Chore | undefined
@@ -72,7 +73,7 @@ export interface UseChoresDemoStateReturn {
   /** Live member inputs for the allocation engine. */
   buildMemberInputs: () => ChoreMemberInput[]
   suggestAllocation: (choreId: string, dueDate: string) => AllocationResult
-  applyAllocation: (result: AllocationResult, dueDate: string) => MutationResult
+  applyAllocation: (result: AllocationResult, dueDate: string) => MaybePromise<MutationResult>
 }
 
 export function useChoresDemoState(): UseChoresDemoStateReturn {
@@ -136,7 +137,7 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
 
   const archiveChore = useCallback(
     (choreId: string): MutationResult => {
-      const outcome = ops.archiveChore(state, choreId)
+      const outcome = ops.archiveChore({ ...state, canManageChores: true }, choreId)
       if (!outcome.ok) return outcome
       setState(outcome.next)
       return { ok: true }

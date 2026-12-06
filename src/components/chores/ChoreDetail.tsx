@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeftRight, CalendarDays, Check, Repeat, User } from 'lucide-react'
 import type { ChoreCardData, DemoMember } from '../../types/chores-ui'
+import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import {
   formatChoreDateLabel,
   getRecurrenceSummary,
@@ -14,13 +15,13 @@ export interface ChoreDetailProps {
   currentDate: string
   description?: string
   onClose: () => void
-  onComplete: (assignmentId: string) => void
+  onComplete: (assignmentId: string) => Promise<boolean>
   /** Receives the assignment id of the chore being viewed. */
   onEdit: (choreId: string) => void
   /** Opens the archive confirmation (Phase 1). */
   onArchive?: (choreId: string) => void
   /** Offer this chore to another member (Chore Exchange, Phase 5). */
-  onOffer?: (assignmentId: string, targetMemberId: string) => { ok: true } | { ok: false; message: string }
+  onOffer?: (assignmentId: string, targetMemberId: string) => MaybePromise<MutationResult>
   /** Household members (for the offer target select). */
   members?: DemoMember[]
   /** The observing member's id — only the assignee may offer. */
@@ -69,6 +70,7 @@ function CompletionCheckbox({ done, label }: { done: boolean; label: string }) {
 export function ChoreDetail({ card, assigneeName, currentDate, description, onClose, onComplete, onEdit, onArchive, onOffer, members, currentUserId }: ChoreDetailProps) {
   const { assignment, chore, status } = card
   const [closing, setClosing] = useState(false)
+  const [completing, setCompleting] = useState(false)
   const [offering, setOffering] = useState(false)
   const [targetId, setTargetId] = useState('')
   const [offerError, setOfferError] = useState<string | null>(null)
@@ -82,9 +84,9 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
     assignment.assigneeId === currentUserId
   const candidateTargets = (members ?? []).filter((m) => m.id !== currentUserId)
 
-  const handleOffer = (): void => {
+  const handleOffer = async (): Promise<void> => {
     if (onOffer === undefined || targetId === '') return
-    const outcome = onOffer(assignment.id, targetId)
+    const outcome = await onOffer(assignment.id, targetId)
     if (!outcome.ok) {
       setOfferError(outcome.message)
       return
@@ -93,12 +95,17 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
     setOfferedName(candidateTargets.find((m) => m.id === targetId)?.name ?? '')
   }
 
-  const handleCompleteClick = (): void => {
-    if (done || closing) return
+  const handleCompleteClick = async (): Promise<void> => {
+    if (done || closing || completing) return
     // Points are recorded by the parent immediately (exactly once — the
     // button is disabled hereafter, and the parent's own state guard
     // refuses duplicate completion). The beat below is purely visual.
-    onComplete(assignment.id)
+    setCompleting(true)
+    const succeeded = await onComplete(assignment.id)
+    if (!succeeded) {
+      setCompleting(false)
+      return
+    }
     setClosing(true)
     setTimeout(onClose, 900)
   }
@@ -186,7 +193,7 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
 
         {!done && (
           <div className="flex justify-end">
-            <ChoreButton onClick={handleCompleteClick} disabled={closing}>
+            <ChoreButton onClick={() => void handleCompleteClick()} disabled={closing || completing}>
               <Check size={16} aria-hidden="true" />
               {closing ? 'Well done!' : 'Mark as completed'}
             </ChoreButton>
@@ -230,7 +237,7 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
                   <ChoreButton variant="quiet" onClick={() => setOffering(false)}>
                     Never mind
                   </ChoreButton>
-                  <ChoreButton disabled={targetId === ''} onClick={handleOffer}>
+                  <ChoreButton disabled={targetId === ''} onClick={() => void handleOffer()}>
                     Send offer
                   </ChoreButton>
                 </div>

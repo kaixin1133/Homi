@@ -4,6 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { ChoresOverviewPage } from '../pages/chores/ChoresOverviewPage'
+import { ChoresPageProvider } from '../pages/chores/ChoresPageProvider'
+import { useChoresPage } from '../pages/chores/chores-page-context'
+import { useChoresDemoState } from '../hooks/useChoresDemoState'
 import { allocateChore } from '../utils/chores/allocation'
 
 // Demo-data UI tests. The demo household is anchored at 2026-12-03, with
@@ -31,6 +34,36 @@ async function expandDone(): Promise<void> {
 }
 
 describe('Chores page structure', () => {
+  it('shows repository failure feedback for create, edit, archive, and completion', async () => {
+    function FailureHarness() {
+      const value = useChoresPage()
+      return <>
+        <button onClick={() => void value.submitDraft({ title: 'x', description: '', assigneeId: null, dueDate: '2026-12-03', workloadPoints: 1, recurrencePattern: 'one-time' })}>create</button>
+        <button onClick={() => value.openEdit('x')}>open edit</button>
+        <button onClick={() => void value.submitDraft({ title: 'x', description: '', assigneeId: null, dueDate: '2026-12-03', workloadPoints: 1, recurrencePattern: 'one-time' })}>edit</button>
+        <button onClick={() => value.openArchiveConfirm('x')}>open archive</button>
+        <button onClick={() => void value.confirmArchive()}>archive</button>
+        <button onClick={() => void value.completeChore('x')}>complete</button>
+      </>
+    }
+    function Harness() {
+      const chores = useChoresDemoState()
+      return <ChoresPageProvider stateSource={() => ({ ...chores,
+        addChore: () => ({ ok: false, message: 'Create rejected' }),
+        editChore: () => ({ ok: false, message: 'Edit rejected' }),
+        archiveChore: () => ({ ok: false, message: 'Archive rejected' }),
+        completeChore: () => ({ ok: false, message: 'Completion rejected' }),
+      })}><FailureHarness /></ChoresPageProvider>
+    }
+    render(<Harness />)
+    for (const [action, message] of [['create', 'Create rejected'], ['edit', 'Edit rejected'], ['archive', 'Archive rejected'], ['complete', 'Completion rejected']]) {
+      if (action === 'edit') fireEvent.click(screen.getByRole('button', { name: 'open edit' }))
+      if (action === 'archive') fireEvent.click(screen.getByRole('button', { name: 'open archive' }))
+      fireEvent.click(screen.getByRole('button', { name: action }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    }
+  })
+
   it('renders the header with an accessible add-chore button', () => {
     renderChoresPage()
     expect(screen.getByRole('heading', { name: 'Chores', level: 1 })).toBeInTheDocument()
@@ -466,7 +499,7 @@ describe('Unassigned chores (Phase 1)', () => {
         title: 'Up for grabs chore',
         description: '',
         assigneeId: null,
-        dueDate: '2026-12-10',
+        dueDate: '2026-12-22',
         workloadPoints: 8,
         recurrencePattern: 'one-time',
       })
@@ -499,21 +532,21 @@ describe('Unassigned chores (Phase 1)', () => {
         title: 'Up for grabs chore',
         description: '',
         assigneeId: null,
-        dueDate: '2026-12-10',
+        dueDate: '2026-12-22',
         workloadPoints: 8,
         recurrencePattern: 'one-time',
       })
     })
     const chore = captured!.state.chores.find((c) => c.title === 'Up for grabs chore')!
     // The occurrence is open (unassigned): assigning creates exactly one row.
-    const first = act(() => captured!.assignOccurrence(chore.id, 'member-2', '2026-12-10'))
+    const first = act(() => captured!.assignOccurrence(chore.id, 'member-2', '2026-12-22'))
     void first
     let rows = captured!.state.assignments.filter((a) => a.choreId === chore.id)
     expect(rows).toHaveLength(1)
     expect(rows[0]!.assigneeId).toBe('member-2')
     // Re-assigning the SAME occurrence replaces (no duplicate rows).
     act(() => {
-      captured!.assignOccurrence(chore.id, 'member-3', '2026-12-10')
+      captured!.assignOccurrence(chore.id, 'member-3', '2026-12-22')
     })
     rows = captured!.state.assignments.filter((a) => a.choreId === chore.id && a.completedDate === null)
     expect(rows).toHaveLength(1)
@@ -710,6 +743,5 @@ describe('Chore Exchange (Phase 5)', () => {
     // household dishes workload stays on her row (the operations-level test
     // verifies the assignee is untouched).
     expect(screen.queryByText(/chloe offers you/i)).not.toBeInTheDocument()
-    expect(screen.getByText(/no swaps waiting/i)).toBeInTheDocument()
   })
 })

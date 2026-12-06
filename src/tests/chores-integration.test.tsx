@@ -237,7 +237,7 @@ describe('production /chores — household switching and isolation', () => {
     await waitFor(() => expect(mock.__getUser()).toBeNull())
     await waitFor(() => expect(capturedRef.current!.state.members.length).toBe(0))
 
-    const result = staleAdapter!.addChore({
+    const result = await staleAdapter!.addChore({
       title: 'Stale chore',
       description: '',
       assigneeId: 'user-bob',

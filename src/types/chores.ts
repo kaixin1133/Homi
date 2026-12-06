@@ -82,6 +82,8 @@ export interface ChoreAssignment {
   workloadPoints: number
   /** Calendar date the assignment was completed, or null while incomplete. */
   completedDate: ChoreDateOnly | null
+  /** Immutable contribution beneficiary captured when completion is recorded. */
+  creditedMemberId?: string | null
   /** Future use: how the assignment was made. */
   source?: ChoreAssignmentSource
   /** Future use: approval state for manual overrides. */
@@ -134,6 +136,10 @@ export interface ChoreExchange {
   requestedDate: ChoreDateOnly
   /** MYT calendar date the request was decided, or null while pending. */
   decidedDate: ChoreDateOnly | null
+  /** Assignment facts captured at request time; acceptance rejects stale offers. */
+  requestedAssigneeId?: string
+  requestedDueDate?: ChoreDateOnly
+  requestedWorkloadPoints?: number
 }
 
 /**

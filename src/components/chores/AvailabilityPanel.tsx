@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactElement } from 'react'
 import { CalendarOff } from 'lucide-react'
 import type { DemoAvailability, DemoMember } from '../../types/chores-ui'
+import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import { getAvailabilityDraftError, type AvailabilityDraft } from '../../chores/operations'
 import { formatChoreDateLabel } from '../../utils/chores/display'
 import { ChoreAvatar, ChoreButton, ChoreEmpty, ChoreField, ChorePanel, ChorePill } from './ui'
@@ -18,9 +19,9 @@ export interface AvailabilityPanelProps {
   canDecide: boolean
   /** Label explaining where the decision authority comes from. */
   canDecideNote: string
-  onSubmit: (draft: AvailabilityDraft) => { ok: true } | { ok: false; message: string }
-  onDecide: (availabilityId: string, approved: boolean) => { ok: true } | { ok: false; message: string }
-  onRevoke: (availabilityId: string) => { ok: true } | { ok: false; message: string }
+  onSubmit: (draft: AvailabilityDraft) => MaybePromise<MutationResult>
+  onDecide: (availabilityId: string, approved: boolean) => MaybePromise<MutationResult>
+  onRevoke: (availabilityId: string) => MaybePromise<MutationResult>
 }
 
 const STATUS_PILL: Record<string, { label: string; variant: 'pending' | 'completed' | 'overdue' | 'attention' }> = {
@@ -54,7 +55,7 @@ export function AvailabilityPanel({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const handleSubmit = (e: FormEvent): void => {
+  const handleSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault()
     const draft: AvailabilityDraft = { startDate, endDate, reason: reason.trim() }
     const validation = getAvailabilityDraftError(draft)
@@ -63,7 +64,7 @@ export function AvailabilityPanel({
       setNotice(null)
       return
     }
-    const outcome = onSubmit(draft)
+    const outcome = await onSubmit(draft)
     if (!outcome.ok) {
       setError(outcome.message)
       return
@@ -75,12 +76,24 @@ export function AvailabilityPanel({
     setReason('')
   }
 
+  const handleDecide = async (availabilityId: string, approved: boolean): Promise<MutationResult> => {
+    const outcome = await onDecide(availabilityId, approved)
+    setError(outcome.ok ? null : outcome.message)
+    return outcome
+  }
+
+  const handleRevoke = async (availabilityId: string): Promise<MutationResult> => {
+    const outcome = await onRevoke(availabilityId)
+    setError(outcome.ok ? null : outcome.message)
+    return outcome
+  }
+
   const pendingFromOthers = requests.filter((r) => r.memberId !== currentUserId && (r.status ?? (r.approved ? 'approved' : 'pending')) === 'pending')
 
   return (
     <div className="space-y-4">
       <ChorePanel label="Time away">
-        <form className="space-y-3" onSubmit={handleSubmit} noValidate>
+        <form className="space-y-3" onSubmit={(event) => void handleSubmit(event)} noValidate>
           <div className="grid gap-3 sm:grid-cols-2">
             <ChoreField
               label="From"
@@ -121,8 +134,8 @@ export function AvailabilityPanel({
                 request={r}
                 name="You"
                 isOwn
-                onDecide={onDecide}
-                onRevoke={onRevoke}
+                onDecide={handleDecide}
+                onRevoke={handleRevoke}
                 showDecide={false}
               />
             ))}
@@ -147,8 +160,8 @@ export function AvailabilityPanel({
                   request={r}
                   name={memberName(r.memberId)}
                   isOwn={false}
-                  onDecide={onDecide}
-                  onRevoke={onRevoke}
+                  onDecide={handleDecide}
+                  onRevoke={handleRevoke}
                   showDecide={r.status === 'pending'}
                 />
               ))}
@@ -165,8 +178,8 @@ export function AvailabilityPanel({
                   request={r}
                   name={memberName(r.memberId)}
                   isOwn={false}
-                  onDecide={onDecide}
-                  onRevoke={onRevoke}
+                  onDecide={handleDecide}
+                  onRevoke={handleRevoke}
                   showDecide={false}
                 />
               ))}
@@ -195,8 +208,8 @@ function AvailabilityRow({
   name: string
   isOwn: boolean
   showDecide: boolean
-  onDecide: (availabilityId: string, approved: boolean) => { ok: true } | { ok: false; message: string }
-  onRevoke: (availabilityId: string) => { ok: true } | { ok: false; message: string }
+  onDecide: (availabilityId: string, approved: boolean) => MaybePromise<MutationResult>
+  onRevoke: (availabilityId: string) => MaybePromise<MutationResult>
 }): ReactElement {
   const status = STATUS_PILL[request.status ?? (request.approved ? 'approved' : 'pending')] ?? STATUS_PILL.pending!
   return (
@@ -222,14 +235,14 @@ function AvailabilityRow({
             <ChoreButton
               variant="quiet"
               aria-label={`Approve ${name}'s request`}
-              onClick={() => onDecide(request.id, true)}
+              onClick={() => void onDecide(request.id, true)}
             >
               Approve
             </ChoreButton>
             <ChoreButton
               variant="ghost"
               aria-label={`Reject ${name}'s request`}
-              onClick={() => onDecide(request.id, false)}
+              onClick={() => void onDecide(request.id, false)}
             >
               Reject
             </ChoreButton>
@@ -239,7 +252,7 @@ function AvailabilityRow({
           <ChoreButton
             variant="ghost"
             aria-label="Revoke your request"
-            onClick={() => onRevoke(request.id)}
+            onClick={() => void onRevoke(request.id)}
           >
             Revoke
           </ChoreButton>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Sparkles } from 'lucide-react'
 import type { AllocationResult, ChoreMemberInput, Chore } from '../../types/chores'
 import type { DemoMember } from '../../types/chores-ui'
+import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import { ChoreAvatar, ChoreButton, ChoreEmpty, ChorePanel, ChorePill, ChoreSelect, ChoreField } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
 import { isDateInRange } from '../../utils/chores/dates'
@@ -14,7 +15,7 @@ export interface AllocationSuggestionProps {
   memberName: (memberId: string) => string
   currentDate: string
   onSuggest: (choreId: string, dueDate: string) => AllocationResult
-  onApply: (result: AllocationResult, dueDate: string) => { ok: true } | { ok: false; message: string }
+  onApply: (result: AllocationResult, dueDate: string) => MaybePromise<MutationResult>
 }
 
 /**
@@ -46,9 +47,9 @@ export function AllocationSuggestion({
     setResult(onSuggest(choreId, dueDate))
   }
 
-  const handleApply = (): void => {
+  const handleApply = async (): Promise<void> => {
     if (result === null) return
-    const outcome = onApply(result, dueDate)
+    const outcome = await onApply(result, dueDate)
     if (outcome.ok) {
       setApplied(result.assignedMemberId!)
       setApplyError(null)
@@ -144,7 +145,7 @@ export function AllocationSuggestion({
                   Done — {memberName(applied)} now has this chore.
                 </p>
               ) : (
-                <ChoreButton onClick={handleApply} className="w-full">
+                <ChoreButton onClick={() => void handleApply()} className="w-full">
                   Apply this assignment
                 </ChoreButton>
               )}

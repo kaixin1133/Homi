@@ -56,6 +56,7 @@ export function buildWeekData(
   const scheduledKeys = new Set<string>()
 
   for (const chore of chores) {
+    if (isChoreArchived(chore)) continue
     // One-time chores only appear on their start date.
     if (chore.recurrence.pattern === 'one-time') {
       const day = byDate.get(chore.startDate)
