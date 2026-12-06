@@ -8,7 +8,7 @@ Developer 03 authored these from the approved Chores design (Revision 2 final, d
 
 | File | Contents |
 |---|---|
-| 00020_chores_schema.sql | Tables `chores`, `chore_assignments`, `chore_availability`, plus constraints, indexes, `set_updated_at` triggers and guard triggers (no deletes; completed and retired occurrences immutable). Also the D1 trigger `household_members_release_chores`, RLS (member SELECT policies) and privileges (SELECT only), all in one migration. |
+| 00020_chores_schema.sql | Tables `chores`, `chore_assignments`, `chore_availability`, constraints, indexes and guards; the D1 departure trigger; RLS; and a reason-masked `chore_availability_visible` view. Authenticated clients read the two ordinary Chores tables directly, but read availability only through the view. |
 | 00021_chores_rpc_core.sql | Internal helpers (`chores_lock_household`, `chores_occurs_on`, `chores_member_excluded_on`, `chores_today_myt`, `chores_clean_text`, `chores_assert_chore_fields`), plus RPCs `create_chore`, `update_chore`, `assign_chore_occurrence`, `complete_chore_assignment` and `get_chore_contribution_totals` |
 | 00022_chores_rpc_availability.sql | `submit_availability`, `decide_availability`, `withdraw_availability`, `revoke_availability` |
 | 00023_chores_archive.sql | `archive_chore` (soft archive; retires open occurrences) |
@@ -17,15 +17,16 @@ Key rules:
 - **One permanent record per occurrence:** `UNIQUE (chore_id, due_date)`. Reassignment updates the open record in place.
 - **Completion is exactly once,** and the date is generated server-side in Asia/Kuala_Lumpur.
 - **Household-first locking with membership re-check** in every write. This is the same lock statement as the Core membership RPCs.
-- **Stale-write protection:** expected assignee, or expected `updated_at` for chore edits.
+- **Stale-write protection:** every assignment RPC call must provide the expected current assignee (`NULL` means observed unassigned); edits require expected `updated_at`.
 - **Server-side recurrence and exclusion checks** on create, edit and assignment.
 - **Owner/admin** for reallocating another member's occurrence, approving, rejecting, revoking and archiving.
 - **Person columns** store auth user ids without `profiles` FKs (D3), so completed history survives departure and future account deletion.
+- **Availability privacy:** all household members can read dates, mode and status through `chore_availability_visible`; only the requester and owners/admins see the free-text reason. Direct SELECT on `chore_availability` is revoked.
 - **The availability FK** references the existing Core `unique (household_id, user_id)` with `ON DELETE CASCADE`. No Core constraint or Core migration is modified.
 
 **For a future authorised deployment on the existing project,** apply only 00020–00023, in order, never the fresh-install bundle. The bundle (`deploy_fresh_database.sql`) was regenerated to include them, for fresh-install and local testing only.
 
-**Local evidence:** `supabase/tests/chores_behavioral_tests.sql` runs after `tests/local_bootstrap.sql` and all migrations on a disposable database, and rolls back. It is single-session; true multi-session concurrency is not exercised.
+**Local evidence:** `supabase/tests/chores_behavioral_tests.sql` runs after `tests/local_bootstrap.sql` and all migrations on a disposable database, and rolls back. It is single-session. Multi-session Chores races remain a pre-deployment verification requirement and are not claimed as passing evidence.
 
 ## Schema and identities
 

@@ -38,15 +38,15 @@
     },
     {
       "path": "supabase/migrations/00020_chores_schema.sql",
-      "sha256": "f17d2d8e684a7e9de93268d0aa25d95a41fd9ec7b574e25a20ed662b877fa3e6"
+      "sha256": "01f428a7851a6cffb7ca7960b51bde0a3602765ba74a479f1203fd2b9f910c90"
     },
     {
       "path": "supabase/migrations/00021_chores_rpc_core.sql",
-      "sha256": "971119cb4e0198691f8e0a3280d26f0519a006295392dd3c61d7c8e98f7755b8"
+      "sha256": "0e7e138c235b39b1237cb61f0730c95a10435fcd2bbf38794719b0e76c26f10c"
     },
     {
       "path": "supabase/migrations/00022_chores_rpc_availability.sql",
-      "sha256": "d6edd65e6e5621ee6a1a2c499d1d0ee00b9cf08259a0a12be624c080ce8ba4aa"
+      "sha256": "b00a5b4864f72c30af7cf302756529272a4193cd39fbef968accb82389d8fafa"
     },
     {
       "path": "supabase/migrations/00023_chores_archive.sql",
@@ -54,7 +54,7 @@
     },
     {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "e60ed3ec38e357b3e2e8b2eb22473119a4508771d899f63ff98df0a2b9909e51"
+      "sha256": "0e6198f4ee559aa4eabba8cbf5e3ea1616c716f2fd2df110f7a0570bfecd5341"
     }
   ]
 }

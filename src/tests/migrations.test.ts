@@ -576,8 +576,41 @@ describe('Chores migrations 00020-00023 (static)', () => {
       expect(schema).toMatch(new RegExp(`create policy "${table}_select_member" on public\\.${table}\\s+for select to authenticated\\s+using \\(public\\.is_household_member\\(household_id\\)\\)`))
     }
     expect(schema).toContain('revoke all on public.chores, public.chore_assignments, public.chore_availability\n  from public, anon, authenticated;')
-    expect(schema).toContain('grant select on public.chores, public.chore_assignments, public.chore_availability\n  to authenticated;')
+    expect(schema).toContain('grant select on public.chores, public.chore_assignments to authenticated;')
+    expect(schema).toContain('grant select on public.chore_availability_visible to authenticated;')
+    expect(schema).toContain('revoke all on public.chore_availability_visible from public, anon, authenticated;')
+    expect(schema).not.toContain('grant select on public.chore_availability to authenticated;')
     expect(all).not.toMatch(/grant (insert|update|delete)[^;]*on public\.chore/)
+  })
+
+  it('masks availability reasons and removes direct base-table reads', () => {
+    expect(schema).toContain('create view public.chore_availability_visible')
+    expect(schema).toContain('with (security_barrier = true)')
+    expect(schema).toContain('when member_id = auth.uid() or public.is_household_admin(household_id)')
+    expect(schema).toContain('else null')
+    expect(schema).toContain('where public.is_household_member(household_id)')
+    expect(schema).toContain('grant select on public.chore_availability_visible to authenticated;')
+    expect(schema).not.toContain('grant select on public.chore_availability to authenticated;')
+  })
+
+  it('requires expected-assignee comparison on every assignment RPC call', () => {
+    const assign = functionBlocks.find((b) => b.startsWith('create function public.assign_chore_occurrence('))!
+    expect(assign).toContain('p_expected_assignee_id uuid,')
+    expect(assign).not.toContain('p_check_expected')
+    expect(assign).toContain('if v_current is distinct from p_expected_assignee_id then')
+    expect(all).toContain('public.assign_chore_occurrence(uuid, date, uuid, uuid, text)')
+    expect(all).not.toContain('public.assign_chore_occurrence(uuid, date, uuid, text, boolean, uuid)')
+  })
+
+  it('revalidates availability on edits even when assignee and due date are unchanged', () => {
+    const update = functionBlocks.find((b) => b.startsWith('create function public.update_chore('))!
+    expect(update).toContain('public.chores_member_excluded_on(v_household, p_assignee_id, v_due)')
+    expect(update).not.toContain('v_row.assignee_id is distinct from p_assignee_id or v_due <> v_row.due_date')
+  })
+
+  it('uses a non-reserved SQLSTATE for prerequisite-state conflicts', () => {
+    expect(all).toContain("errcode = '55000'")
+    expect(all).not.toContain("errcode = 'P0004'")
   })
 
   it('enforces one permanent record per occurrence and the composite household FK', () => {

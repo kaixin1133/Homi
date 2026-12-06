@@ -11,8 +11,7 @@ returns void language plpgsql as $$
 declare actual_state text; actual_message text;
 begin
   begin execute statement;
-  -- P0004 is PostgreSQL's assert_failure, which WHEN OTHERS does not catch.
-  exception when others or assert_failure then
+  exception when others then
     get stacked diagnostics actual_state = returned_sqlstate, actual_message = message_text;
     if actual_state = expected_state and (expected_message is null or actual_message = expected_message) then return; end if;
     raise exception 'WRONG_ERROR for %: got % %, expected % %', statement, actual_state, actual_message, expected_state, coalesce(expected_message, '');
@@ -92,22 +91,26 @@ set local role authenticated;
 
 -- ---------------------------------------------------------------- assignment: permanent record, stale, R1
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000b');
+-- The expected-assignee argument is mandatory; omitting it cannot call the RPC.
 select pg_temp.chores_expect_error(format(
-  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-08'', %L::uuid)',
+  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-14'', %L::uuid)',
+  current_setting('t.c'), '20000000-0000-0000-0000-00000000000b'), '42883');
+select pg_temp.chores_expect_error(format(
+  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-08'', %L::uuid, null)',
   current_setting('t.c'), '20000000-0000-0000-0000-00000000000b'), '22023', 'NOT_AN_OCCURRENCE');
 
 -- Any member may assign an unassigned occurrence (to anyone eligible).
 select set_config('t.a14', public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-14',
-  '20000000-0000-0000-0000-00000000000c', 'automatic', true, null)::text, true);
+  '20000000-0000-0000-0000-00000000000c', null, 'automatic')::text, true);
 
 -- Stale: caller saw it unassigned, but it is now assigned to L.
 select pg_temp.chores_expect_error(format(
-  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-14'', %L::uuid, ''manual'', true, null)',
+  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-14'', %L::uuid, null, ''manual'')',
   current_setting('t.c'), '20000000-0000-0000-0000-00000000000b'), 'P0001', 'STALE_ASSIGNMENT');
 
 -- Plain member M cannot take L's occurrence.
 select pg_temp.chores_expect_error(format(
-  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-14'', %L::uuid, ''manual'', true, %L::uuid)',
+  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-14'', %L::uuid, %L::uuid, ''manual'')',
   current_setting('t.c'), '20000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-00000000000c'),
   '42501', 'NOT_AUTHORISED_REALLOCATION');
 
@@ -115,7 +118,7 @@ select pg_temp.chores_expect_error(format(
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
 select pg_temp.chores_check(
   public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-14',
-    '20000000-0000-0000-0000-00000000000b', 'manual', true, '20000000-0000-0000-0000-00000000000c')
+    '20000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-00000000000c', 'manual')
   = current_setting('t.a14')::uuid, 'admin reallocation keeps the same record id');
 select pg_temp.chores_check(
   (select count(*) = 1 from public.chore_assignments where chore_id = current_setting('t.c')::uuid and due_date = '2026-12-14'),
@@ -123,7 +126,7 @@ select pg_temp.chores_check(
 
 -- A member may reassign their OWN open occurrence.
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000b');
-select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-14', '20000000-0000-0000-0000-00000000000c');
+select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-14', '20000000-0000-0000-0000-00000000000c', '20000000-0000-0000-0000-00000000000b');
 
 -- ---------------------------------------------------------------- availability / Lifestyle Mode
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000c');
@@ -133,21 +136,21 @@ select pg_temp.chores_expect_error(format('select public.submit_availability(%L:
 select pg_temp.chores_expect_error(format('select public.submit_availability(%L::uuid, date ''2026-12-21'', date ''2026-12-27'', ''away'', %L)', current_setting('t.h'), repeat('r', 121)), '22023', 'INVALID_AVAILABILITY_REASON');
 select set_config('t.away', public.submit_availability(current_setting('t.h')::uuid, date '2026-12-21', date '2026-12-27', 'away', null)::text, true);
 select pg_temp.chores_check(
-  (select status = 'pending' and member_id = '20000000-0000-0000-0000-00000000000c' from public.chore_availability where id = current_setting('t.away')::uuid),
+  (select status = 'pending' and member_id = '20000000-0000-0000-0000-00000000000c' from public.chore_availability_visible where id = current_setting('t.away')::uuid),
   'request stored pending for the caller');
 
 -- Pending never excludes.
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000b');
-select set_config('t.a21', public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-21', '20000000-0000-0000-0000-00000000000c')::text, true);
+select set_config('t.a21', public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-21', '20000000-0000-0000-0000-00000000000c', null)::text, true);
 -- Members cannot decide; owner approves; decided once only.
 select pg_temp.chores_expect_error(format('select public.decide_availability(%L::uuid, true)', current_setting('t.away')), '42501', 'NOT_AUTHORISED');
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
 select public.decide_availability(current_setting('t.away')::uuid, true);
-select pg_temp.chores_expect_error(format('select public.decide_availability(%L::uuid, false)', current_setting('t.away')), 'P0004', 'AVAILABILITY_NOT_PENDING');
+select pg_temp.chores_expect_error(format('select public.decide_availability(%L::uuid, false)', current_setting('t.away')), '55000', 'AVAILABILITY_NOT_PENDING');
 -- Approved Away excludes L (create, edit and assignment are all revalidated).
 select pg_temp.chores_expect_error(format(
-  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-21'', %L::uuid)',
-  current_setting('t.c'), '20000000-0000-0000-0000-00000000000c'), '22023', 'ASSIGNEE_UNAVAILABLE');
+  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-21'', %L::uuid, %L::uuid)',
+  current_setting('t.c'), '20000000-0000-0000-0000-00000000000c', '20000000-0000-0000-0000-00000000000c'), '22023', 'ASSIGNEE_UNAVAILABLE');
 select pg_temp.chores_expect_error(format(
   'select public.create_chore(%L::uuid, ''Bins'', null, 5, date ''2026-12-23'', ''one-time'', %L::uuid)',
   current_setting('t.h'), '20000000-0000-0000-0000-00000000000c'), '22023', 'ASSIGNEE_UNAVAILABLE');
@@ -161,7 +164,7 @@ select pg_temp.chores_as('20000000-0000-0000-0000-00000000000b');
 select set_config('t.exam', public.submit_availability(current_setting('t.h')::uuid, date '2027-01-01', date '2027-01-31', 'exam', null)::text, true);
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
 select public.decide_availability(current_setting('t.exam')::uuid, true);
-select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-04', '20000000-0000-0000-0000-00000000000b');
+select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-04', '20000000-0000-0000-0000-00000000000b', null);
 
 -- Withdraw (owner of the request only), revoke (admin; approved only).
 select pg_temp.chores_expect_error(format('select public.withdraw_availability(%L::uuid)', current_setting('t.exam')), '42501', 'NOT_AUTHORISED');
@@ -170,24 +173,50 @@ select pg_temp.chores_expect_error(format('select public.revoke_availability(%L:
 select public.withdraw_availability(current_setting('t.exam')::uuid);
 select public.withdraw_availability(current_setting('t.exam')::uuid); -- idempotent
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
-select pg_temp.chores_expect_error(format('select public.revoke_availability(%L::uuid)', current_setting('t.exam')), 'P0004', 'AVAILABILITY_NOT_APPROVED');
+select pg_temp.chores_expect_error(format('select public.revoke_availability(%L::uuid)', current_setting('t.exam')), '55000', 'AVAILABILITY_NOT_APPROVED');
 select public.revoke_availability(current_setting('t.away')::uuid);
 select public.revoke_availability(current_setting('t.away')::uuid); -- idempotent
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000c');
-select pg_temp.chores_expect_error(format('select public.withdraw_availability(%L::uuid)', current_setting('t.away')), 'P0004', 'AVAILABILITY_NOT_ACTIVE');
+select pg_temp.chores_expect_error(format('select public.withdraw_availability(%L::uuid)', current_setting('t.away')), '55000', 'AVAILABILITY_NOT_ACTIVE');
 -- Revoked no longer excludes; "other" with a reason excludes.
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
-select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-21', '20000000-0000-0000-0000-00000000000c');
+select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2026-12-21', '20000000-0000-0000-0000-00000000000c', '20000000-0000-0000-0000-00000000000c');
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000c');
 select set_config('t.other', public.submit_availability(current_setting('t.h')::uuid, date '2027-02-01', date '2027-02-07', 'other', ' Family matter ')::text, true);
+
+-- Ordinary members receive allocation metadata but not another member's reason.
+select pg_temp.chores_as('20000000-0000-0000-0000-00000000000b');
+select pg_temp.chores_check(
+  (select reason is null and start_date = date '2027-02-01' and end_date = date '2027-02-07'
+      and mode = 'other' and status = 'pending'
+     from public.chore_availability_visible where id = current_setting('t.other')::uuid),
+  'ordinary member sees availability metadata but not another member reason');
+select pg_temp.chores_as('20000000-0000-0000-0000-00000000000c');
+select pg_temp.chores_check(
+  (select reason = 'Family matter' from public.chore_availability_visible where id = current_setting('t.other')::uuid),
+  'requester sees own availability reason');
+
+-- Establish an open assignment while the request is pending; approval does not
+-- retroactively reassign it, but every later edit must revalidate availability.
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
+select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-02-01',
+  '20000000-0000-0000-0000-00000000000c', null);
+select set_config('t.other_version',
+  (select updated_at::text from public.chores where id = current_setting('t.c')::uuid), true);
 select public.decide_availability(current_setting('t.other')::uuid, true);
+select pg_temp.chores_check(
+  (select reason = 'Family matter' from public.chore_availability_visible where id = current_setting('t.other')::uuid),
+  'household owner sees another member reason');
 select pg_temp.chores_expect_error(format(
-  'select public.assign_chore_occurrence(%L::uuid, date ''2027-02-01'', %L::uuid)',
-  current_setting('t.c'), '20000000-0000-0000-0000-00000000000c'), '22023', 'ASSIGNEE_UNAVAILABLE');
+  'select public.update_chore(%L::uuid, ''Dishes'', null, 10, date ''2026-12-07'', ''weekly'', %L::uuid, %L::timestamptz)',
+  current_setting('t.c'), '20000000-0000-0000-0000-00000000000c', current_setting('t.other_version')),
+  '22023', 'ASSIGNEE_UNAVAILABLE');
+select pg_temp.chores_expect_error(format(
+  'select public.assign_chore_occurrence(%L::uuid, date ''2027-02-01'', %L::uuid, %L::uuid)',
+  current_setting('t.c'), '20000000-0000-0000-0000-00000000000c', '20000000-0000-0000-0000-00000000000c'), '22023', 'ASSIGNEE_UNAVAILABLE');
 
 -- ---------------------------------------------------------------- update_chore
-select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-02-01', '20000000-0000-0000-0000-00000000000b');
+select public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-02-01', '20000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-00000000000c');
 select set_config('t.v', (select updated_at::text from public.chores where id = current_setting('t.c')::uuid), true);
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000c');
 select pg_temp.chores_expect_error(format(
@@ -227,8 +256,8 @@ select pg_temp.chores_check(
      from public.chore_assignments where id = current_setting('t.a14')::uuid),
   'server-generated MYT completion date and fixed credit');
 select pg_temp.chores_expect_error(format(
-  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-14'', %L::uuid)',
-  current_setting('t.c'), '20000000-0000-0000-0000-00000000000b'), 'P0003', 'ALREADY_COMPLETED');
+  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-14'', %L::uuid, %L::uuid)',
+  current_setting('t.c'), '20000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-00000000000b'), 'P0003', 'ALREADY_COMPLETED');
 reset role;
 set local timezone = 'America/Los_Angeles';
 select pg_temp.chores_check(public.chores_today_myt() = (now() at time zone 'Asia/Kuala_Lumpur')::date, 'MYT date independent of session time zone');
@@ -243,13 +272,14 @@ select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
 select pg_temp.chores_expect_error(format('insert into public.chores(household_id, title, workload_points, start_date, recurrence_pattern, created_by) values (%L::uuid, ''x'', 1, current_date, ''daily'', auth.uid())', current_setting('t.h')), '42501');
 select pg_temp.chores_expect_error('update public.chore_assignments set workload_points = 0', '42501');
 select pg_temp.chores_expect_error('delete from public.chore_availability', '42501');
+select pg_temp.chores_expect_error('select reason from public.chore_availability', '42501');
 select pg_temp.chores_expect_error('select public.chores_lock_household(gen_random_uuid())', '42501');
 
 -- ---------------------------------------------------------------- D1: departure releases open work, keeps history
 -- L completes one occurrence so they have history, then leaves.
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000a');
-select set_config('t.a35', public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-11', '20000000-0000-0000-0000-00000000000c')::text, true);
-select set_config('t.a18', public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-18', '20000000-0000-0000-0000-00000000000c')::text, true);
+select set_config('t.a35', public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-11', '20000000-0000-0000-0000-00000000000c', null)::text, true);
+select set_config('t.a18', public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-18', '20000000-0000-0000-0000-00000000000c', null)::text, true);
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000c');
 select public.complete_chore_assignment(current_setting('t.a35')::uuid);
 select public.manage_household_member(
@@ -270,7 +300,7 @@ select pg_temp.chores_check(
   (select credited_member_id = '20000000-0000-0000-0000-00000000000c' from public.chore_assignments where id = current_setting('t.a35')::uuid),
   'former member completed history kept and readable');
 select pg_temp.chores_check(
-  (select count(*) = 0 from public.chore_availability where member_id = '20000000-0000-0000-0000-00000000000c'),
+  (select count(*) = 0 from public.chore_availability_visible where member_id = '20000000-0000-0000-0000-00000000000c'),
   'availability removed by cascade');
 select pg_temp.chores_check(
   (select completed_points = 12 and completed_count = 1
@@ -278,12 +308,12 @@ select pg_temp.chores_check(
     where member_id = '20000000-0000-0000-0000-00000000000c'),
   'totals include the former member');
 select pg_temp.chores_expect_error(format(
-  'select public.assign_chore_occurrence(%L::uuid, date ''2027-01-18'', %L::uuid)',
+  'select public.assign_chore_occurrence(%L::uuid, date ''2027-01-18'', %L::uuid, null)',
   current_setting('t.c'), '20000000-0000-0000-0000-00000000000c'), '23503', 'ASSIGNEE_NOT_A_MEMBER');
 -- Released occurrence can be reassigned by any member (unassigned now).
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000b');
 select pg_temp.chores_check(
-  public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-18', '20000000-0000-0000-0000-00000000000b', 'manual', true, null)
+  public.assign_chore_occurrence(current_setting('t.c')::uuid, date '2027-01-18', '20000000-0000-0000-0000-00000000000b', null, 'manual')
   = current_setting('t.a18')::uuid, 'released occurrence reassigned in place');
 
 -- ---------------------------------------------------------------- archive
@@ -299,15 +329,15 @@ select pg_temp.chores_check(
 select pg_temp.chores_check(
   (select count(*) = 2 from public.chore_assignments where chore_id = current_setting('t.c')::uuid and completed_date is not null and retired_date is null),
   'completed history untouched by archive');
-select pg_temp.chores_expect_error(format('select public.assign_chore_occurrence(%L::uuid, date ''2027-03-01'', %L::uuid)', current_setting('t.c'), '20000000-0000-0000-0000-00000000000b'), 'P0004', 'CHORE_ARCHIVED');
-select pg_temp.chores_expect_error(format('select public.complete_chore_assignment(%L::uuid)', current_setting('t.a21')), 'P0004', 'CHORE_ARCHIVED');
+select pg_temp.chores_expect_error(format('select public.assign_chore_occurrence(%L::uuid, date ''2027-03-01'', %L::uuid, null)', current_setting('t.c'), '20000000-0000-0000-0000-00000000000b'), '55000', 'CHORE_ARCHIVED');
+select pg_temp.chores_expect_error(format('select public.complete_chore_assignment(%L::uuid)', current_setting('t.a21')), '55000', 'CHORE_ARCHIVED');
 select pg_temp.chores_expect_error(format(
-  'select public.update_chore(%L::uuid, ''Dishes'', null, 1, date ''2026-12-07'', ''weekly'', null, now())', current_setting('t.c')), 'P0004', 'CHORE_ARCHIVED');
+  'select public.update_chore(%L::uuid, ''Dishes'', null, 1, date ''2026-12-07'', ''weekly'', null, now())', current_setting('t.c')), '55000', 'CHORE_ARCHIVED');
 
 -- ---------------------------------------------------------------- RLS isolation and privileges
 select pg_temp.chores_as('20000000-0000-0000-0000-00000000000d');
 select pg_temp.chores_check(
-  (select count(*) from public.chores) + (select count(*) from public.chore_assignments) + (select count(*) from public.chore_availability) = 0,
+  (select count(*) from public.chores) + (select count(*) from public.chore_assignments) + (select count(*) from public.chore_availability_visible) = 0,
   'outsider sees no Chores rows');
 select pg_temp.chores_expect_error(format('select * from public.get_chore_contribution_totals(%L::uuid)', current_setting('t.h')), '42501', 'NOT_AUTHORISED');
 set local role anon;
@@ -320,8 +350,10 @@ do $$ begin
      or has_table_privilege('anon', 'public.chores', 'SELECT') then
     raise exception 'EXCESSIVE_CHORES_TABLE_PRIVILEGE';
   end if;
-  if not has_table_privilege('authenticated', 'public.chore_assignments', 'SELECT') then
-    raise exception 'MISSING_CHORES_SELECT';
+  if not has_table_privilege('authenticated', 'public.chore_assignments', 'SELECT')
+     or has_table_privilege('authenticated', 'public.chore_availability', 'SELECT')
+     or not has_table_privilege('authenticated', 'public.chore_availability_visible', 'SELECT') then
+    raise exception 'INVALID_AVAILABILITY_READ_PRIVILEGES';
   end if;
   if has_function_privilege('anon', 'public.create_chore(uuid,text,text,integer,date,text,uuid)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.chores_lock_household(uuid)', 'EXECUTE')
