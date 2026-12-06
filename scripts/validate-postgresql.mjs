@@ -81,6 +81,151 @@ async function concurrency(database) {
     console.log(`PASS concurrency ${scenario}: first committed; second ${expected || 'committed'}; integrity intact`)
   }
 }
+
+function scalar(database, input) {
+  return run('psql', ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', database], input).trim()
+}
+function seedChoresHousehold(database) {
+  const owner = randomUUID(), member = randomUUID(), household = randomUUID(), membership = randomUUID()
+  sql(database,
+    "begin; " +
+    "insert into auth.users(id,email) values ('" + owner + "','chores-owner@example.invalid'),('" + member + "','chores-member@example.invalid'); " +
+    "insert into public.households(id,name,created_by) values ('" + household + "','Chores race','" + owner + "'); " +
+    "insert into public.household_members(id,household_id,user_id,role) values " +
+    "('" + membership + "','" + household + "','" + owner + "','owner'), " +
+    "(gen_random_uuid(),'" + household + "','" + member + "','member'); commit;")
+  return { owner, member, household, membership }
+}
+function createRaceChore(database, fixture, title, startDate, recurrence = 'daily', assignee = null) {
+  const assigneeSql = assignee ? "'" + assignee + "'::uuid" : "null"
+  const statement = "select public.create_chore('" + fixture.household + "'::uuid, '" + title +
+    "', null, 10, date '" + startDate + "', '" + recurrence + "', " + assigneeSql + ")"
+  return scalar(database, role(fixture.owner, statement))
+}
+async function waitForSleep(database, appName) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const count = scalar(database,
+      "select count(*) from pg_stat_activity where application_name='" + appName + "' and wait_event='PgSleep'")
+    if (count === '1') return
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  throw Error("Chores concurrency barrier failed: " + appName)
+}
+async function choresRace(database, label, firstUser, firstStatement, secondUser, secondStatement, expectedSecondMessage = null) {
+  const appName = "homi-chores-" + label
+  const firstInput = role(firstUser,
+    "set local application_name='" + appName + "'; " + firstStatement + "; select pg_sleep(1)")
+  const first = session(database, firstInput)
+  await waitForSleep(database, appName)
+  const second = await session(database, role(secondUser, secondStatement))
+  const firstResult = await first
+  if (firstResult.code !== 0) throw Error("Chores race " + label + ": first session failed: " + firstResult.err)
+  if (expectedSecondMessage) {
+    if (second.code === 0 || !second.err.includes(expectedSecondMessage)) {
+      throw Error("Chores race " + label + ": expected second-session " + expectedSecondMessage +
+        "; got " + second.code + ": " + second.err)
+    }
+  } else if (second.code !== 0) {
+    throw Error("Chores race " + label + ": second session failed: " + second.err)
+  }
+  if (second.err.includes('40P01') || firstResult.err.includes('40P01')) {
+    throw Error("Chores race " + label + ": deadlock detected")
+  }
+}
+async function choresConcurrency(database) {
+  // Assignment vs member departure. Assignment-first is released by the
+  // departure trigger; departure-first rejects the assignment.
+  {
+    const f = seedChoresHousehold(database)
+    const chore = createRaceChore(database, f, 'Assignment before departure', '2099-01-01')
+    await choresRace(database, 'assignment-before-departure', f.owner,
+      "select public.assign_chore_occurrence('" + chore + "'::uuid, date '2099-01-01', '" + f.member + "'::uuid, null)",
+      f.owner, "select public.manage_household_member('" + f.membership + "'::uuid, null, true)")
+    const ok = scalar(database,
+      "select (not exists(select 1 from public.household_members where household_id='" + f.household +
+      "' and user_id='" + f.member + "') and exists(select 1 from public.chore_assignments where chore_id='" +
+      chore + "' and assignee_id is null))")
+    if (ok !== 't') throw Error('Chores race assignment-before-departure: open work was not released')
+    console.log('PASS Chores concurrency assignment-before-departure')
+  }
+  {
+    const f = seedChoresHousehold(database)
+    const chore = createRaceChore(database, f, 'Departure before assignment', '2099-01-01')
+    await choresRace(database, 'departure-before-assignment', f.owner,
+      "select public.manage_household_member('" + f.membership + "'::uuid, null, true)",
+      f.owner, "select public.assign_chore_occurrence('" + chore + "'::uuid, date '2099-01-01', '" + f.member + "'::uuid, null)",
+      'ASSIGNEE_NOT_A_MEMBER')
+    const ok = scalar(database,
+      "select not exists(select 1 from public.household_members where household_id='" + f.household +
+      "' and user_id='" + f.member + "') and not exists(select 1 from public.chore_assignments where chore_id='" +
+      chore + "' and assignee_id='" + f.member + "')")
+    if (ok !== 't') throw Error('Chores race departure-before-assignment: departed member was assigned')
+    console.log('PASS Chores concurrency departure-before-assignment')
+  }
+
+  // Assignment vs availability approval. Existing commitments remain assigned
+  // if they commit first; approval-first prevents a new excluded assignment.
+  {
+    const f = seedChoresHousehold(database)
+    const chore = createRaceChore(database, f, 'Assignment before approval', '2099-02-01')
+    const request = scalar(database, role(f.member,
+      "select public.submit_availability('" + f.household + "'::uuid, date '2099-02-01', date '2099-02-05', 'away', null)"))
+    await choresRace(database, 'assignment-before-approval', f.owner,
+      "select public.assign_chore_occurrence('" + chore + "'::uuid, date '2099-02-02', '" + f.member + "'::uuid, null)",
+      f.owner, "select public.decide_availability('" + request + "'::uuid, true)")
+    const ok = scalar(database,
+      "select (select status='approved' from public.chore_availability where id='" + request +
+      "') and (select assignee_id='" + f.member + "' from public.chore_assignments where chore_id='" + chore + "')")
+    if (ok !== 't') throw Error('Chores race assignment-before-approval: expected existing assignment to remain')
+    console.log('PASS Chores concurrency assignment-before-approval')
+  }
+  {
+    const f = seedChoresHousehold(database)
+    const chore = createRaceChore(database, f, 'Approval before assignment', '2099-02-01')
+    const request = scalar(database, role(f.member,
+      "select public.submit_availability('" + f.household + "'::uuid, date '2099-02-01', date '2099-02-05', 'away', null)"))
+    await choresRace(database, 'approval-before-assignment', f.owner,
+      "select public.decide_availability('" + request + "'::uuid, true)",
+      f.owner, "select public.assign_chore_occurrence('" + chore + "'::uuid, date '2099-02-02', '" + f.member + "'::uuid, null)",
+      'ASSIGNEE_UNAVAILABLE')
+    const ok = scalar(database,
+      "select (select status='approved' from public.chore_availability where id='" + request +
+      "') and not exists(select 1 from public.chore_assignments where chore_id='" + chore + "' and due_date='2099-02-02')")
+    if (ok !== 't') throw Error('Chores race approval-before-assignment: excluded member received an assignment')
+    console.log('PASS Chores concurrency approval-before-assignment')
+  }
+
+  // Completion vs archive. Completion-first preserves history; archive-first
+  // retires the occurrence and prevents completion.
+  {
+    const f = seedChoresHousehold(database)
+    const chore = createRaceChore(database, f, 'Completion before archive', '2099-03-01', 'one-time', f.member)
+    const assignment = scalar(database, "select id from public.chore_assignments where chore_id='" + chore + "'")
+    await choresRace(database, 'completion-before-archive', f.member,
+      "select public.complete_chore_assignment('" + assignment + "'::uuid)",
+      f.owner, "select public.archive_chore('" + chore + "'::uuid)")
+    const ok = scalar(database,
+      "select (select archived_at is not null from public.chores where id='" + chore +
+      "') and (select completed_date is not null and retired_date is null from public.chore_assignments where id='" + assignment + "')")
+    if (ok !== 't') throw Error('Chores race completion-before-archive: completed history was not preserved')
+    console.log('PASS Chores concurrency completion-before-archive')
+  }
+  {
+    const f = seedChoresHousehold(database)
+    const chore = createRaceChore(database, f, 'Archive before completion', '2099-03-01', 'one-time', f.member)
+    const assignment = scalar(database, "select id from public.chore_assignments where chore_id='" + chore + "'")
+    await choresRace(database, 'archive-before-completion', f.owner,
+      "select public.archive_chore('" + chore + "'::uuid)",
+      f.member, "select public.complete_chore_assignment('" + assignment + "'::uuid)",
+      'CHORE_ARCHIVED')
+    const ok = scalar(database,
+      "select (select archived_at is not null from public.chores where id='" + chore +
+      "') and (select completed_date is null and retired_date is not null from public.chore_assignments where id='" + assignment + "')")
+    if (ok !== 't') throw Error('Chores race archive-before-completion: retired occurrence was completed')
+    console.log('PASS Chores concurrency archive-before-completion')
+  }
+}
+
 run('initdb', ['-D', data, '-U', 'homi_test_admin', '-A', 'scram-sha-256', '--pwfile', pwfile, '--encoding=UTF8', '--no-locale'])
 const config = join(data, 'postgresql.auto.conf')
 writeFileSync(config, "listen_addresses='127.0.0.1'\nport=55439\n")
@@ -113,8 +258,10 @@ try {
     } else sql(database, readFileSync('supabase/deploy_fresh_database.sql', 'utf8'))
     sql(database, readFileSync('supabase/verify.sql', 'utf8'))
     sql(database, readFileSync('supabase/behavioral_tests.sql', 'utf8'))
-    console.log(`PASS ${database} migrations, catalogue script and behavioural script`)
+    sql(database, readFileSync('supabase/tests/chores_behavioral_tests.sql', 'utf8'))
+    console.log(`PASS ${database} migrations, catalogue script and Core/Chores behavioural scripts`)
     await concurrency(database)
+    await choresConcurrency(database)
     schemas.push(run('pg_dump', ['--schema-only', '--no-owner', '-d', database]).replace(/^\\(?:un)?restrict.*$/gm, '').replace(/\r\n/g, '\n'))
   }
   if (schemas[0] !== schemas[1]) throw Error('Individual and bundle database schemas differ')

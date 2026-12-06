@@ -1,3 +1,14 @@
+## Chores database review fixes (Developer 01, 2026-12-07)
+
+- Created isolated branch `fix/chores-db-review-findings` from PR #10 commit `1518e9d582fa009721815fbf586f3817c62190bc`; original PR #10 branch and PR #7 remain untouched.
+- Replaced Chores P0004 prerequisite-state errors with SQLSTATE 55000.
+- Added `chore_availability_visible`: household members see allocation metadata; reasons are visible only to the requester and household owners/admins; direct base-table SELECT is revoked.
+- Made expected-assignee input mandatory for every `assign_chore_occurrence` call and added missing-argument/stale-write tests.
+- Changed `update_chore` to revalidate every affected open assignment against approved excluded periods, even when the assignee and due date are unchanged.
+- Added disposable SQL regressions for reason privacy and unchanged-edit availability validation.
+- Extended `scripts/validate-postgresql.mjs` with six real multi-session Chores race schedules across both lock orders. These have not yet been executed; local PostgreSQL validation is still required.
+- No Supabase migration was run or deployed.
+
 # DEVELOPMENT_PROGRESS.md — Homi
 
 ## Chores database migrations 00020–00023 (Developer 03, 2026-12-07)

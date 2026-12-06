@@ -26,7 +26,7 @@ Key rules:
 
 **For a future authorised deployment on the existing project,** apply only 00020–00023, in order, never the fresh-install bundle. The bundle (`deploy_fresh_database.sql`) was regenerated to include them, for fresh-install and local testing only.
 
-**Local evidence:** `supabase/tests/chores_behavioral_tests.sql` runs after `tests/local_bootstrap.sql` and all migrations on a disposable database, and rolls back. It is single-session. Multi-session Chores races remain a pre-deployment verification requirement and are not claimed as passing evidence.
+**Local evidence:** `supabase/tests/chores_behavioral_tests.sql` runs after `tests/local_bootstrap.sql` and all migrations on a disposable database, and rolls back. It is single-session. `scripts/validate-postgresql.mjs` now runs six multi-session Chores races: assignment/departure, assignment/availability approval and completion/archive, each in both lock orders. The new race coverage is not yet executed or claimed as passing evidence; run the validator on a disposable local PostgreSQL cluster before deployment.
 
 ## Schema and identities
 
