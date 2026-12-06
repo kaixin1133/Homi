@@ -63,7 +63,6 @@ describe('PaymentOverview', () => {
     expect(screen.getAllByText('RM 60.00').length).toBeGreaterThan(0)
     expect(screen.getAllByText('RM 40.00').length).toBeGreaterThan(0)
     expect(screen.getByText(/1 partial/)).toBeInTheDocument()
-    expect(screen.getByText(/Amy should receive/)).toBeInTheDocument()
   })
 
   it('shows settled status counts when all obligations are paid', () => {

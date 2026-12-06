@@ -29,6 +29,27 @@ export const EXPENSE_CATEGORIES = [
 
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]
 
+/**
+ * Everyday household-purchase categories shown in the ordinary Expense form
+ * (UX refinement): recurring electricity/water/internet obligations belong
+ * exclusively to Utility Bills, so utility-flavoured categories are excluded
+ * from expense creation even though legacy records (and the DB CHECK) may
+ * still carry them.
+ */
+export const HOUSEHOLD_PURCHASE_CATEGORIES = [
+  'groceries',
+  'household_supplies',
+  'cleaning',
+  'maintenance',
+  'other',
+] as const
+
+export type HouseholdPurchaseCategory = (typeof HOUSEHOLD_PURCHASE_CATEGORIES)[number]
+
+export function isHouseholdPurchaseCategory(value: string): value is HouseholdPurchaseCategory {
+  return (HOUSEHOLD_PURCHASE_CATEGORIES as readonly string[]).includes(value)
+}
+
 export function isExpenseCategory(value: string): value is ExpenseCategory {
   return (EXPENSE_CATEGORIES as readonly string[]).includes(value)
 }

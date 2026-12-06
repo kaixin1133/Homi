@@ -87,7 +87,10 @@ describe('AnalyticsView', () => {
     renderView()
     expect(screen.getAllByText('RM 400.00').length).toBeGreaterThan(0)
     expect(screen.getAllByText('RM 40.00').length).toBeGreaterThan(0)
-    expect(screen.getByText(/Completion rate 0%/)).toBeInTheDocument()
+    // Monetary 40% (RM 40 of RM 100); record completion 0% (0 of 1 settled) —
+    // both render in the Payments made card with separate labels.
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').includes('Record completion 0%')).length).toBeGreaterThan(0)
+    expect(screen.getByText('Monetary completion 10% · Record completion 0%')).toBeInTheDocument()
     expect(screen.getAllByText('RM 360.00').length).toBeGreaterThan(0)
   })
 
@@ -133,7 +136,7 @@ describe('AnalyticsView', () => {
 
   it('renders the budget performance table', () => {
     renderView()
-    expect(screen.getByText('How budgets held up')).toBeInTheDocument()
+    expect(screen.getByText('Budget performance')).toBeInTheDocument()
     expect(screen.getAllByText('RM 120.00').length).toBeGreaterThan(0)
     expect(screen.getAllByText('RM 80.00').length).toBeGreaterThan(0)
     expect(screen.getAllByText('RM 40.00').length).toBeGreaterThan(0)

@@ -1,9 +1,11 @@
 import { formatMYR } from '../../../utils/currency'
+import { monetaryCompletionRate, recordCompletionRate } from '../analytics'
+import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts'
+import { MujiProgress } from './mujiControls'
 import { Card } from '../../../components/ui/Card'
 import { StatusIndicator } from '../../../components/ui/StatusIndicator'
 import { Button } from '../../../components/ui/Button'
 import {
-  calculateHouseholdBalances,
   deriveStatusFromPayments,
   outstandingBalance,
   type ObligationSummary,
@@ -63,7 +65,7 @@ export interface PaymentOverviewProps {
 }
 
 /** Payment overview (Part 9 view A): totals, counts, household balances. */
-export function PaymentOverview({ obligations, payments, memberNames }: PaymentOverviewProps) {
+export function PaymentOverview({ obligations, payments }: PaymentOverviewProps) {
   const paidByObligation = (o: ObligationSummary) =>
     payments.filter((p) => p.obligationType === o.type && p.obligationId === o.id)
   const totalPaid = payments.reduce((acc, p) => acc + p.amountSen, 0)
@@ -77,66 +79,76 @@ export function PaymentOverview({ obligations, payments, memberNames }: PaymentO
     partial: obligations.filter((o) => statusOf(o) === 'partially_settled').length,
     settled: obligations.filter((o) => statusOf(o) === 'settled').length,
   }
-  const balances = calculateHouseholdBalances(obligations, payments)
-  const nameOf = (userId: string) => memberNames[userId] ?? userId
-  const recent = [...payments].sort((a, b) => b.paymentDate.localeCompare(a.paymentDate)).slice(0, 3)
+  const monetaryRate = monetaryCompletionRate(
+    obligations.reduce((acc, o) => acc + o.totalSen, 0),
+    payments.reduce((acc, p) => acc + p.amountSen, 0),
+  )
+  const totalObligationsSen = obligations.reduce((acc, o) => acc + o.totalSen, 0)
+  const recordRate = recordCompletionRate(counts.settled, counts.settled + counts.pending + counts.partial)
 
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3">
-        <Card title="Still to settle">
+        <Card title="Payment progress — still to settle">
           <p className="text-lg font-bold">{formatMYR(totalOutstanding)}</p>
           <p className="mt-1 text-xs text-forest/60">
             {counts.pending} unpaid · {counts.partial} partial · {counts.settled} settled
           </p>
         </Card>
-        <Card title="Paid so far">
+        <Card title="Payment progress — paid so far">
           <p className="text-lg font-bold">{formatMYR(totalPaid)}</p>
           <p className="mt-1 text-xs text-forest/60">{payments.length} payments recorded</p>
         </Card>
       </div>
-      <Card title="Household balances">
-        {balances.length === 0 || balances.every((b) => b.netSen === 0) ? (
-          <p className="text-sm text-forest/60">You're all caught up!</p>
+      {/* Monetary completion donut: money settled vs outstanding (same
+          calculations as the summary cards — no separate maths). */}
+      <Card title="Payment progress — paid versus outstanding">
+        {totalObligationsSen === 0 ? (
+          <p className="text-sm text-forest/60">No obligations recorded yet.</p>
         ) : (
-          <ul className="space-y-2">
-            {balances
-              .filter((b) => b.netSen !== 0)
-              .map((b) => (
-                <li key={b.userId} className="flex justify-between gap-3 text-sm">
-                  <span className="truncate">
-                    {b.netSen < 0
-                      ? `${nameOf(b.userId)} owes`
-                      : `${nameOf(b.userId)} should receive`}
-                  </span>
-                  <span className={`shrink-0 font-semibold ${b.netSen < 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                    {formatMYR(Math.abs(b.netSen))}
-                  </span>
-                </li>
-              ))}
-          </ul>
+          <>
+            <div className="h-48 w-full" role="img" aria-label={`Payment completion donut: paid ${formatMYR(totalPaid)}, outstanding ${formatMYR(totalOutstanding)}`}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={[
+                      { name: 'Paid', value: totalPaid },
+                      { name: 'Outstanding', value: totalOutstanding },
+                    ].filter((slice) => slice.value > 0)}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius="50%"
+                    outerRadius="80%"
+                  >
+                    {[
+                      { name: 'Paid', value: totalPaid },
+                      { name: 'Outstanding', value: totalOutstanding },
+                    ]
+                      .filter((slice) => slice.value > 0)
+                      .map((slice) => (
+                        <Cell key={slice.name} fill={slice.name === 'Paid' ? '#7C8A6E' : '#8A7358'} />
+                      ))}
+                  </Pie>
+                  <Tooltip formatter={(value) => formatMYR(Number(value))} />
+                  <Legend />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <MujiProgress
+              label="Monetary payment completion rate"
+              percent={monetaryRate}
+              tone={monetaryRate >= 80 ? 'ok' : monetaryRate >= 40 ? 'warn' : 'over'}
+              detail={`${formatMYR(totalPaid)} paid of ${formatMYR(totalObligationsSen)}`}
+            />
+            <p className="mt-2 text-xs text-forest/60">
+              Monetary completion {monetaryRate}% ({formatMYR(totalPaid)} of {formatMYR(totalObligationsSen)}) ·
+              Record completion {recordRate}% ({counts.settled} of {counts.settled + counts.pending + counts.partial} obligations fully settled)
+            </p>
+          </>
         )}
       </Card>
-      {recent.length > 0 && (
-        <Card title="Recent activity">
-          <ul className="space-y-1.5">
-            {recent.map((p) => (
-              <li key={p.id} className="flex justify-between gap-3 text-sm">
-                <span className="truncate">
-                  {nameOf(p.payerUserId)} paid {obligationShortLabel(p)}
-                </span>
-                <span className="shrink-0 text-forest/60">{formatMYR(p.amountSen)}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
     </div>
   )
-}
-
-function obligationShortLabel(p: Payment): string {
-  return `${OBLIGATION_LABELS[p.obligationType].toLowerCase()} (${formatMYR(p.amountSen)})`
 }
 
 export interface WhoOwesWhomProps {

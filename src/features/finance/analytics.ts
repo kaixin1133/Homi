@@ -491,3 +491,28 @@ export function generateInsights(args: {
   }
   return insights
 }
+
+/**
+ * Monetary payment completion rate: payments made ÷ total obligations × 100.
+ * Measures MONEY settled, not record counts.
+ */
+export function monetaryCompletionRate(totalObligationSen: number, totalPaymentSen: number): number {
+  if (!Number.isInteger(totalObligationSen) || totalObligationSen < 0 || !Number.isInteger(totalPaymentSen) || totalPaymentSen < 0) {
+    throw new TypeError('Completion inputs must be non-negative integer sen')
+  }
+  if (totalObligationSen === 0) return 0
+  return Math.min(100, Math.round((Math.min(totalPaymentSen, totalObligationSen) / totalObligationSen) * 100))
+}
+
+/**
+ * Record completion rate: fully settled obligation records ÷ total
+ * obligation records × 100. Measures COUNTS, never money — and must never
+ * be labelled as a monetary payment completion rate.
+ */
+export function recordCompletionRate(settledCount: number, totalCount: number): number {
+  if (!Number.isInteger(settledCount) || settledCount < 0 || !Number.isInteger(totalCount) || totalCount < 0) {
+    throw new TypeError('Completion counts must be non-negative integers')
+  }
+  if (totalCount === 0) return 0
+  return Math.round((settledCount / totalCount) * 100)
+}

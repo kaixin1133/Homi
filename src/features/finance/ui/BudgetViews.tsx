@@ -86,23 +86,27 @@ export function BudgetOverview({ comparisons }: BudgetOverviewProps) {
   const over = comparisons.filter((c) => c.status === 'over_budget')
   const remaining = totalPlanned - totalActual
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <Card title="Planned spending">
+
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <Card title="Planned budget">
         <p className="text-lg font-bold">{formatMYR(totalPlanned)}</p>
       </Card>
-      <Card title="Spending so far">
+
+      <Card title="Spent so far">
         <p className="text-lg font-bold">{formatMYR(totalActual)}</p>
       </Card>
-      <div className="col-span-2">
-        <Card title="Money left to spend">
-          <p className={`text-lg font-bold ${remaining < 0 ? 'text-red-700' : ''}`}>{formatMYR(remaining)}</p>
-          {over.length > 0 && (
-            <p className="mt-1 text-xs font-semibold text-red-700">
-              Over budget: {over.length} categor{over.length === 1 ? 'y' : 'ies'}
-            </p>
-          )}
-        </Card>
-      </div>
+
+      <Card title="Budget remaining">
+        <p className={`text-lg font-bold ${remaining < 0 ? 'text-red-700' : ''}`}>
+          {formatMYR(remaining)}
+        </p>
+        {over.length > 0 && (
+          <p className="mt-1 text-xs font-semibold text-red-700">
+            Over budget: {over.length} categor{over.length === 1 ? 'y' : 'ies'}
+          </p>
+        )}
+      </Card>
     </div>
+
   )
 }

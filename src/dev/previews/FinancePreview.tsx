@@ -5,14 +5,18 @@ import { Card } from '../../components/ui/Card'
 import { EmptyState } from '../../components/ui/Feedback'
 import { TextInput } from '../../components/ui/Input'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { ExpenseList } from '../../features/finance/ui/ExpenseList'
+import { ExpenseBrowser } from '../../features/finance/ui/ExpenseBrowser'
+import { paymentsByExpenseMap } from '../../features/finance/financeAdapters'
 import { ExpenseForm } from '../../features/finance/ui/ExpenseForm'
 import { ExpenseDetail, DeleteExpenseDialog } from '../../features/finance/ui/ExpenseDetail'
 import { validateCreateExpenseInput, validateUpdateExpenseInput } from '../../features/finance/expenses'
 import { parseMYRToSen } from '../../utils/currency'
 import { CATEGORY_LABELS, todayInMYT } from '../../features/finance/ui/display'
 import type { CreateExpenseInput, Expense } from '../../features/finance/expenses'
-import { UtilityBillList, UtilityFilterBar, UtilityOverview } from '../../features/finance/ui/UtilityBillViews'
+import { UtilityBillList, UtilityFilterBar } from '../../features/finance/ui/UtilityBillViews'
+import { BillSummary } from '../../features/finance/ui/BillSummary'
+import { paymentsByBillMap } from '../../features/finance/financeAdapters'
+import { formatDueLabel } from '../../features/finance/ui/display'
 import { UtilityBillForm } from '../../features/finance/ui/UtilityBillForm'
 import { UtilityBillDetail, DeleteUtilityBillDialog } from '../../features/finance/ui/UtilityBillDetail'
 import {
@@ -44,10 +48,9 @@ import {
   type BudgetCategory,
   type CreateBudgetInput,
 } from '../../features/finance/budgets'
-import type { ScenarioAdjustment } from '../../features/finance/whatIf'
 import { BudgetOverview, BudgetCategoryList } from '../../features/finance/ui/BudgetViews'
 import { BudgetEditor } from '../../features/finance/ui/BudgetEditor'
-import { WhatIfSimulator } from '../../features/finance/ui/WhatIfSimulator'
+import { WhatIfWorkspace } from '../../features/finance/ui/WhatIfWorkspace'
 import { MoveOutCalculator } from '../../features/finance/ui/MoveOutCalculator'
 import { AnalyticsView } from '../../features/finance/ui/AnalyticsView'
 import { PaymentForm } from '../../features/finance/ui/PaymentForm'
@@ -75,8 +78,8 @@ const DEMO_EXPENSES: Expense[] = [
   {
     id: 'demo-expense-1',
     householdId: DEMO_HOUSEHOLD_ID,
-    description: 'December electricity bill',
-    category: 'utilities',
+    description: 'Cleaning supplies — December restock',
+    category: 'household_supplies',
     totalSen: 18000,
     expenseDate: '2026-12-01',
     dueDate: '2026-12-15',
@@ -268,6 +271,14 @@ function budgetCategoryLabel(category: string): string {
 }
 
 type Section = 'expenses' | 'utilities' | 'payments' | 'budget' | 'moveout' | 'analytics'
+const SECTION_LABELS: Record<Section, string> = {
+  expenses: 'Expenses',
+  utilities: 'Utility bills',
+  payments: 'Payments',
+  budget: 'Budget',
+  moveout: 'Move-out',
+  analytics: 'Analytics',
+}
 type BudgetScreen =
   | { name: 'overview' }
   | { name: 'editor'; budget?: Budget }
@@ -288,6 +299,7 @@ export default function FinancePreview() {
   const [billScreen, setBillScreen] = useState<BillScreen>({ name: 'list' })
   const [deletingBill, setDeletingBill] = useState<UtilityBill | null>(null)
   const [typeFilter, setTypeFilter] = useState<UtilityType | 'all'>('all')
+  const [billSearch, setBillSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<UtilityBillStatus | 'all'>('all')
   const [notice, setNotice] = useState<string | null>(null)
   const [payments, setPayments] = useState<Payment[]>(DEMO_PAYMENTS)
@@ -299,7 +311,6 @@ export default function FinancePreview() {
   const [budgets, setBudgets] = useState<Budget[]>(DEMO_BUDGETS)
   const [budgetScreen, setBudgetScreen] = useState<BudgetScreen>({ name: 'overview' })
   const [editingBudget, setEditingBudget] = useState<Budget | null>(null)
-  const [scenarioAdjustments, setScenarioAdjustments] = useState<ScenarioAdjustment[] | null>(null)
 
   const nextExpenseId = useMemo(() => `demo-expense-${expenses.length + 1}`, [expenses.length])
   const nextBillId = useMemo(() => `demo-bill-${bills.length + 1}`, [bills.length])
@@ -545,7 +556,11 @@ export default function FinancePreview() {
   const filteredBills = bills.filter(
     (bill) =>
       (typeFilter === 'all' || bill.utilityType === typeFilter) &&
-      (statusFilter === 'all' || bill.status === statusFilter),
+      (statusFilter === 'all' || bill.status === statusFilter) &&
+      (billSearch.trim() === '' ||
+        `${bill.description} ${bill.utilityType} ${bill.periodStart} ${bill.periodEnd}`
+          .toLowerCase()
+          .includes(billSearch.trim().toLowerCase())),
   )
 
   return (
@@ -565,7 +580,7 @@ export default function FinancePreview() {
             onClick={() => setSection(value)}
             className={`min-h-touch rounded-full border px-5 text-sm transition-colors duration-200 ${section === value ? 'border-[#B87961] bg-[#B87961] text-[#F7F4ED]' : 'border-[#A99A88]/50 bg-[#E9E1D4] text-forest hover:bg-[#D5C6B2]'}`}
           >
-            {value === 'expenses' ? 'Expenses' : value === 'utilities' ? 'Utility bills' : value === 'payments' ? 'Payments' : value === 'budget' ? 'Budget' : value === 'moveout' ? 'Move-out' : 'Analytics'}
+            {SECTION_LABELS[value]}
           </button>
         ))}
       </div>
@@ -582,23 +597,19 @@ export default function FinancePreview() {
                 title="Expenses"
                 actions={<Button onClick={() => setExpenseScreen({ name: 'form' })}>Add expense</Button>}
               />
-              <Card title="A little note">
-                <p className="text-xs text-forest/70">
-                  This is a development preview with fictional demo data — nothing here is stored online yet.
-                </p>
-              </Card>
-              <ExpenseList
+              <ExpenseBrowser
                 expenses={expenses}
                 memberNames={DEMO_MEMBER_NAMES}
+                paidByExpense={paymentsByExpenseMap(
+                  payments.map((payment) => ({
+                    obligationType: payment.obligationType,
+                    obligationId: payment.obligationId,
+                    amountSen: payment.amountSen,
+                  })),
+                )}
                 onSelect={(expense) => setExpenseScreen({ name: 'detail', expense })}
+                onAdd={() => setExpenseScreen({ name: 'form' })}
               />
-              {expenses.length === 0 && (
-                <EmptyState
-                  title="No expenses yet"
-                  description="Add your first household expense to start tracking shared costs."
-                  action={<Button onClick={() => setExpenseScreen({ name: 'form' })}>Add expense</Button>}
-                />
-              )}
             </>
           )}
           {expenseScreen.name === 'form' && (
@@ -650,7 +661,34 @@ export default function FinancePreview() {
                 title="Utility bills"
                 actions={<Button onClick={() => setBillScreen({ name: 'form' })}>Add bill</Button>}
               />
-              <UtilityOverview bills={bills} />
+              <BillSummary
+                bills={bills.map((bill) => ({
+                  id: bill.id,
+                  description: bill.description,
+                  totalSen: bill.totalSen,
+                  status: bill.status,
+                  dueDate: bill.dueDate,
+                  paidSen: paymentsByBillMap(
+                    payments.map((payment) => ({
+                      obligationType: payment.obligationType,
+                      obligationId: payment.obligationId,
+                      amountSen: payment.amountSen,
+                    })),
+                  ).get(bill.id) ?? 0,
+                }))}
+                overdueChecker={(bill) => {
+                  const label = bill.dueDate ? formatDueLabel(bill.dueDate, new Date()) : null
+                  return label?.startsWith('Overdue') ?? false
+                }}
+              />
+              <input
+                type="search"
+                className="w-full min-h-touch rounded-control border border-[#A99A88]/55 bg-[#F7F4ED] px-3 text-sm"
+                placeholder="Search by provider, description or period…"
+                aria-label="Search utility bills"
+                value={billSearch}
+                onChange={(e) => setBillSearch(e.target.value)}
+              />
               <UtilityFilterBar
                 typeFilter={typeFilter}
                 statusFilter={statusFilter}
@@ -860,18 +898,13 @@ export default function FinancePreview() {
                   <BudgetCategoryList comparisons={comparisons} categoryLabel={budgetCategoryLabel} />
                 </>
               )}
-              <WhatIfSimulator
+              <WhatIfWorkspace
                 categories={budgetCategories}
                 categoryLabel={budgetCategoryLabel}
                 budgets={budgets.map((b) => ({ category: b.category, plannedSen: b.plannedSen }))}
                 actualByCategory={actualSpending}
-                onScenarioChange={(scenario) => setScenarioAdjustments(scenario?.adjustments ?? null)}
+                memberCount={DEMO_MEMBERS.length}
               />
-              {scenarioAdjustments && scenarioAdjustments.length > 0 && (
-                <p className="text-xs text-amber-800">
-                  A what-if scenario with {scenarioAdjustments.length} adjustment(s) is active — it is not saved anywhere.
-                </p>
-              )}
             </>
           )}
           {budgetScreen.name === 'editor' && (

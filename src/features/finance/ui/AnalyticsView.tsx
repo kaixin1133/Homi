@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart,
-  Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import { Button } from '../../../components/ui/Button'
 import { Card } from '../../../components/ui/Card'
@@ -24,6 +24,7 @@ import {
   type CategorySlice,
   type Insight,
   type MonthlyPoint,
+  recordCompletionRate,
 } from '../analytics'
 import { resolveRange, type QuickRangeKey } from './analyticsHelpers'
 import type { BudgetCategory } from '../budgets'
@@ -107,7 +108,14 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
     return { prepared, summary, trend, slices, payAnalytics, budgetComparisons, members, rate, insights }
   }, [obligations, payments, resolved.range, budgets, budgetActualByCategory])
 
-  const { summary, trend, slices, payAnalytics, budgetComparisons, members, rate, insights } = data
+  const { summary, trend, slices, payAnalytics, budgetComparisons, members, insights } = data
+  const monetaryRate =
+    summary.totalObligationSen === 0
+      ? 0
+      : Math.min(100, Math.round((summary.totalPaymentSen / summary.totalObligationSen) * 100))
+  // Record completion: share of obligation RECORDS fully settled — a count
+  // metric, deliberately separate from the monetary rate above.
+  const recordRate = recordCompletionRate(summary.settledCount, summary.obligationCount)
   const emptyPeriod = summary.obligationCount === 0 && summary.paymentCount === 0
 
   return (
@@ -159,31 +167,26 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <Card title="Household spending">
               <p className="text-lg font-bold">{formatMYR(summary.totalObligationSen)}</p>
               <p className="mt-1 text-xs text-forest/60">{summary.obligationCount} recorded (money owed, not yet paid)</p>
             </Card>
             <Card title="Payments made">
               <p className="text-lg font-bold">{formatMYR(summary.totalPaymentSen)}</p>
-              <p className="mt-1 text-xs text-forest/60">Completion rate {rate}% of obligations settled</p>
+              <p className="mt-1 text-xs text-forest/60">
+                {`Monetary completion ${monetaryRate}% · Record completion ${recordRate}%`}
+              </p>
             </Card>
             <Card title="Still to settle">
               <p className="text-lg font-bold">{formatMYR(summary.outstandingSen)}</p>
               <p className="mt-1 text-xs text-forest/60">{summary.unsettledCount} unsettled · {summary.settledCount} settled</p>
             </Card>
-            <Card title="Budget used">
-              <p className="text-lg font-bold">
-                {budgetComparisons.length === 0
-                  ? 'No budgets'
-                  : `${formatMYR(budgetComparisons.reduce((acc, b) => acc + b.actualSen, 0))} / ${formatMYR(budgetComparisons.reduce((acc, b) => acc + b.plannedSen, 0))}`}
-              </p>
-              <p className="mt-1 text-xs text-forest/60">Planned vs actual spending</p>
-            </Card>
+
           </div>
 
           {insights.length > 0 && (
-            <Card title="Things we noticed">
+            <Card title="Insights from your data">
               <ul className="list-disc space-y-1.5 pl-5 text-sm" aria-label="Rule-based insights">
                 {insights.map((insight: Insight, index) => (
                   <li key={index}>{insight.message}</li>
@@ -212,15 +215,17 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
           <Card title="Where money goes">
             <div className="h-56 w-full" role="img" aria-label={`Obligations by category. ${sliceSummary(slices)}`}>
               <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={slices} dataKey="totalSen" nameKey="label" innerRadius="45%" outerRadius="80%">
+                <BarChart data={slices} layout="vertical" margin={{ top: 4, right: 12, bottom: 4, left: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#D5C6B2" />
+                  <XAxis type="number" tickFormatter={(value: number) => `RM${(value / 100).toFixed(0)}`} tick={{ fontSize: 11 }} />
+                  <YAxis type="category" dataKey="label" tick={{ fontSize: 11 }} width={110} />
+                  <Tooltip formatter={(value) => formatMYR(Number(value))} />
+                  <Bar dataKey="totalSen" name="Obligations" fill="#B87961" radius={[0, 6, 6, 0]}>
                     {slices.map((slice, index) => (
                       <Cell key={slice.category} fill={CATEGORY_COLORS[index % CATEGORY_COLORS.length]} />
                     ))}
-                  </Pie>
-                  <Tooltip formatter={(value) => formatMYR(Number(value))} />
-                  <Legend />
-                </PieChart>
+                  </Bar>
+                </BarChart>
               </ResponsiveContainer>
             </div>
             <p className="mt-3 text-xs text-forest/70">{sliceSummary(slices)}</p>
@@ -249,7 +254,27 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
           </Card>
 
           {budgetComparisons.length > 0 && (
-            <Card title="How budgets held up">
+            <Card title="Budget performance">
+              <p className="mb-2 text-xs text-forest/60">
+                Planned versus actual spending in the categories that have a budget. Budget-scoped spending is smaller
+                than total household spending whenever some categories have no budget.
+              </p>
+              <div className="h-56 w-full" role="img" aria-label={`Planned versus actual spending per budgeted category: ${budgetComparisons.map((b) => `${categoryLabel(b.category)} planned ${formatMYR(b.plannedSen)}, actual ${formatMYR(b.actualSen)}`).join('; ')}`}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={budgetComparisons.map((b) => ({ ...b, label: categoryLabel(b.category) }))}
+                    margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#D5C6B2" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis tickFormatter={(value: number) => `RM${(value / 100).toFixed(0)}`} tick={{ fontSize: 11 }} width={56} />
+                    <Tooltip formatter={(value) => formatMYR(Number(value))} />
+                    <Legend />
+                    <Bar dataKey="plannedSen" name="Planned budget" fill="#A99A88" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="actualSen" name="Actual spending" fill="#B87961" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
               <table className="w-full text-sm">
                 <caption className="sr-only">Budget versus actual spending per category</caption>
                 <thead>

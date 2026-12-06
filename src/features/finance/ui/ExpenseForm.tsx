@@ -5,7 +5,8 @@ import { SelectInput, TextInput } from '../../../components/ui/Input'
 import { allocateExpense } from '../allocations'
 import type { AllocationResult } from '../types'
 import {
-  EXPENSE_CATEGORIES,
+  HOUSEHOLD_PURCHASE_CATEGORIES,
+  isHouseholdPurchaseCategory,
   validateCreateExpenseInput,
   validateUpdateExpenseInput,
   type CreateExpenseInput,
@@ -61,7 +62,7 @@ function defaultState(members: ExpenseFormMember[], expense?: Expense): FormStat
   const today = todayInMYT()
   return {
     description: expense?.description ?? '',
-    category: expense?.category ?? 'other',
+    category: expense && isHouseholdPurchaseCategory(expense.category) ? expense.category : 'groceries',
     amountText: expense ? (expense.totalSen / 100).toFixed(2) : '',
     expenseDate: expense?.expenseDate ?? today,
     dueDate: expense?.dueDate ?? '',
@@ -169,7 +170,7 @@ export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel 
             value={state.description}
             onChange={(e) => setState((prev) => ({ ...prev, description: e.target.value }))}
             error={issueFor('description')}
-            placeholder="e.g. December electricity bill"
+            placeholder="e.g. Groceries"
             maxLength={120}
             required
           />
@@ -180,7 +181,7 @@ export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel 
               onChange={(e) => setState((prev) => ({ ...prev, category: e.target.value as ExpenseCategory }))}
               error={issueFor('category')}
             >
-              {EXPENSE_CATEGORIES.map((category) => (
+              {HOUSEHOLD_PURCHASE_CATEGORIES.map((category) => (
                 <option key={category} value={category}>
                   {CATEGORY_LABELS[category]}
                 </option>
