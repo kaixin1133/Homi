@@ -1,5 +1,30 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Chores database Revision 2 — final clarification (Developer 03, 2026-12-06, docs only)
+
+Branch `docs/chores-database-revision-2-final`, created from `baa40a2`. The reviewed implementation (`feature/chores-lifestyle-mode` @ `baa40a2`) and PR #7 are unchanged. No migrations, SQL execution, deployment or persistence.
+
+- **Proposal:** `docs/CHORES_DATABASE_DESIGN_PROPOSAL.md` now records:
+  - final recommendations for **D1** (member departure: AFTER DELETE trigger, with its locking and deadlock analysis);
+  - **D2** (the `+30` reduced-load rationale, expected behaviour, and tests);
+  - **D3** (account deletion: no `profiles` FK on person columns, so history is kept);
+  - the corrected `chores_release_departed_member` SQL;
+  - mapping of implementation considerations to code and tests;
+  - the final repository contract;
+  - an outstanding decision register;
+  - findings → fixes → tests;
+  - the bundle-size investigation.
+- `docs/CHORES_SCHEMA_REQUIREMENTS.md` updated to match.
+- **Outstanding** (documented, not fixed, because the reviewed code is frozen):
+  - C1: former-member history is hidden in the client.
+  - C2: create/edit availability check.
+  - C3: a committed write followed by a failed refresh is reported as a failure.
+  - C4: exchange acceptance availability check.
+  - T1: `chores.css` blank line at the end of the file.
+  - T2/T3: lifestyle test gaps.
+  - T4: bundle size.
+- **Bundle finding:** 717 kB is the Supabase-configured build. The Core baseline is 608 kB configured; Chores adds about 100 kB, and Lifestyle and the review changes about 9 kB. Recommendation: route-level code splitting before release.
+
 ## Developer 01 schema review changes (Developer 03, 2026-12-06)
 
 Applied Developer 01's review of the Chores database proposal. No SQL migration files were created, and Supabase integration still waits for the hardened Core baseline. Chore Exchange stays session-local and is excluded from 00020–00029.
