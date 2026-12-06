@@ -158,7 +158,7 @@ begin
     raise exception 'CHORE_IDENTITY_IMMUTABLE' using errcode = '42501';
   end if;
   if old.archived_at is not null then
-    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
   end if;
   return new;
 end $$;
@@ -261,10 +261,30 @@ create policy "chore_availability_select_member" on public.chore_availability
   for select to authenticated
   using (public.is_household_member(household_id));
 
+-- The base availability table is deliberately NOT client-readable: its
+-- free-text reason may contain sensitive personal information. This
+-- security-barrier view is the only client read surface. It exposes dates,
+-- mode and status to household members, while revealing the reason only to
+-- its requester and household owners/admins. The explicit membership
+-- predicate is required because this owner-rights view bypasses base-table RLS.
+create view public.chore_availability_visible
+with (security_barrier = true) as
+select
+  id, household_id, member_id, start_date, end_date, mode,
+  case
+    when member_id = auth.uid() or public.is_household_admin(household_id)
+      then reason
+    else null
+  end as reason,
+  status, decided_by, decided_at, created_at, updated_at
+from public.chore_availability
+where public.is_household_member(household_id);
+
 revoke all on public.chores, public.chore_assignments, public.chore_availability
   from public, anon, authenticated;
-grant select on public.chores, public.chore_assignments, public.chore_availability
-  to authenticated;
+revoke all on public.chore_availability_visible from public, anon, authenticated;
+grant select on public.chores, public.chore_assignments to authenticated;
+grant select on public.chore_availability_visible to authenticated;
 
 -- Trigger functions are never client APIs.
 revoke all on function public.chores_guard() from public, anon, authenticated;

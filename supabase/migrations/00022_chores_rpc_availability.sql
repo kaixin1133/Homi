@@ -85,7 +85,7 @@ begin
     raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
   end if;
   if v_row.status <> 'pending' then
-    raise exception 'AVAILABILITY_NOT_PENDING' using errcode = 'P0004';
+    raise exception 'AVAILABILITY_NOT_PENDING' using errcode = '55000';
   end if;
 
   update public.chore_availability
@@ -125,7 +125,7 @@ begin
     return;
   end if;
   if v_row.status not in ('pending', 'approved') then
-    raise exception 'AVAILABILITY_NOT_ACTIVE' using errcode = 'P0004';
+    raise exception 'AVAILABILITY_NOT_ACTIVE' using errcode = '55000';
   end if;
 
   update public.chore_availability set status = 'withdrawn' where id = v_row.id;
@@ -160,7 +160,7 @@ begin
     return;
   end if;
   if v_row.status <> 'approved' then
-    raise exception 'AVAILABILITY_NOT_APPROVED' using errcode = 'P0004';
+    raise exception 'AVAILABILITY_NOT_APPROVED' using errcode = '55000';
   end if;
 
   update public.chore_availability

@@ -10,7 +10,7 @@
 --   22023 invalid input / assignee unavailable / not an occurrence
 --   23503 assignee not a household member
 --   P0001 stale write                P0002 not found
---   P0003 already completed          P0004 archived / retired / wrong state
+--   P0003 already completed          55000 archived / retired / wrong state
 
 -- ---------------------------------------------------------------------------
 -- Internal helpers (no client EXECUTE)
@@ -209,7 +209,7 @@ begin
   select * into v_chore from public.chores where id = p_chore_id for update;
 
   if v_chore.archived_at is not null then
-    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
   end if;
   if v_chore.updated_at <> p_expected_updated_at then
     raise exception 'STALE_CHORE' using errcode = 'P0001';
@@ -237,7 +237,6 @@ begin
       raise exception 'NOT_AUTHORISED_REALLOCATION' using errcode = '42501';
     end if;
     if p_assignee_id is not null
-       and (v_row.assignee_id is distinct from p_assignee_id or v_due <> v_row.due_date)
        and public.chores_member_excluded_on(v_household, p_assignee_id, v_due) then
       raise exception 'ASSIGNEE_UNAVAILABLE' using errcode = '22023';
     end if;
@@ -263,9 +262,9 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- One permanent record per occurrence: updates the existing open record in
 -- place, or creates it on first assignment. Completed/retired occurrences are
--- refused. p_check_expected = true compares the caller's last-seen assignee
--- (p_expected_assignee_id, null = "I saw it unassigned") with the locked row
--- (stale-write protection). Reallocating ANOTHER member's open occurrence
+-- refused. The caller MUST provide the last-seen assignee; NULL explicitly
+-- means "I saw it unassigned". The value is compared with the locked row on
+-- every call (stale-write protection). Reallocating ANOTHER member's open occurrence
 -- requires owner/admin. A date that is not an occurrence of the current
 -- recurrence is accepted only when its record already exists (an earlier,
 -- validated commitment kept after a recurrence edit, as in the client).
@@ -273,9 +272,8 @@ create function public.assign_chore_occurrence(
   p_chore_id uuid,
   p_due_date date,
   p_assignee_id uuid,
-  p_source text default 'manual',
-  p_check_expected boolean default false,
-  p_expected_assignee_id uuid default null)
+  p_expected_assignee_id uuid,
+  p_source text default 'manual')
 returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   v_household uuid;
@@ -289,8 +287,7 @@ begin
     raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
   end if;
   if p_due_date is null or p_assignee_id is null
-     or p_source is null or p_source not in ('manual', 'automatic')
-     or p_check_expected is null then
+     or p_source is null or p_source not in ('manual', 'automatic') then
     raise exception 'INVALID_ASSIGNMENT' using errcode = '22023';
   end if;
 
@@ -301,7 +298,7 @@ begin
   perform public.chores_lock_household(v_household);
   select * into v_chore from public.chores where id = p_chore_id for update;
   if v_chore.archived_at is not null then
-    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
   end if;
 
   select * into v_row from public.chore_assignments
@@ -314,14 +311,14 @@ begin
       raise exception 'ALREADY_COMPLETED' using errcode = 'P0003';
     end if;
     if v_row.retired_date is not null then
-      raise exception 'OCCURRENCE_RETIRED' using errcode = 'P0004';
+      raise exception 'OCCURRENCE_RETIRED' using errcode = '55000';
     end if;
     v_current := v_row.assignee_id;
   else
     v_current := null;
   end if;
 
-  if p_check_expected and v_current is distinct from p_expected_assignee_id then
+  if v_current is distinct from p_expected_assignee_id then
     raise exception 'STALE_ASSIGNMENT' using errcode = 'P0001';
   end if;
   if not v_exists
@@ -392,7 +389,7 @@ begin
     raise exception 'ALREADY_COMPLETED' using errcode = 'P0003';
   end if;
   if v_row.retired_date is not null or v_archived is not null then
-    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
   end if;
   if v_row.assignee_id is distinct from auth.uid() then
     raise exception 'NOT_AUTHORISED' using errcode = '42501';
@@ -458,14 +455,14 @@ revoke all on function public.chores_assert_chore_fields(text, text, integer, da
 
 revoke all on function public.create_chore(uuid, text, text, integer, date, text, uuid) from public, anon, authenticated;
 revoke all on function public.update_chore(uuid, text, text, integer, date, text, uuid, timestamptz) from public, anon, authenticated;
-revoke all on function public.assign_chore_occurrence(uuid, date, uuid, text, boolean, uuid) from public, anon, authenticated;
+revoke all on function public.assign_chore_occurrence(uuid, date, uuid, uuid, text) from public, anon, authenticated;
 revoke all on function public.complete_chore_assignment(uuid) from public, anon, authenticated;
 revoke all on function public.get_chore_contribution_totals(uuid) from public, anon, authenticated;
 
 grant execute on function
   public.create_chore(uuid, text, text, integer, date, text, uuid),
   public.update_chore(uuid, text, text, integer, date, text, uuid, timestamptz),
-  public.assign_chore_occurrence(uuid, date, uuid, text, boolean, uuid),
+  public.assign_chore_occurrence(uuid, date, uuid, uuid, text),
   public.complete_chore_assignment(uuid),
   public.get_chore_contribution_totals(uuid)
 to authenticated;
