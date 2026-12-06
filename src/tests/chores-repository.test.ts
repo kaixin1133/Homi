@@ -191,7 +191,7 @@ describe('operations — recurrence and occurrence identity', () => {
     expect(new Set(outcome.occurrences).size).toBe(outcome.occurrences.length)
   })
 
-  it('applyAllocation replaces the open assignment for a chore+due date (no duplicates)', () => {
+  it('applyAllocation updates the open assignment in place for a chore+due date (no duplicates)', () => {
     // Existing open assignment for chore-x on 2026-12-05 assigned to Alice.
     const state: ops.ChoresState = {
       ...makeState(),
@@ -211,9 +211,10 @@ describe('operations — recurrence and occurrence identity', () => {
     const forOccurrence = outcome.next.assignments.filter(
       (a) => a.choreId === 'chore-x' && a.dueDate === '2026-12-05' && a.completedDate === null,
     )
-    expect(forOccurrence.length).toBe(1) // replaced, not duplicated
+    expect(forOccurrence.length).toBe(1) // updated, not duplicated
     expect(forOccurrence[0]!.assigneeId).toBe(BOB)
-    expect(forOccurrence[0]!.id).toBe('new-asgn')
+    // One permanent record per occurrence: the existing record keeps its id.
+    expect(forOccurrence[0]!.id).toBe('old')
   })
 
   it('applyAllocation never touches completed history for the same occurrence', () => {
@@ -316,8 +317,10 @@ describe('Phase 1 — archive and unassigned chores', () => {
     if (!outcome.ok) return
     // Archived flag set with the observing date.
     expect(outcome.next.chores[0]!.archivedAt).toBe('2026-12-03')
-    // Open assignment retired; completed history kept.
-    expect(outcome.next.assignments.find((a) => a.id === 'open1')).toBeUndefined()
+    // Open assignment kept as a retired record; completed history kept.
+    expect(outcome.next.assignments.find((a) => a.id === 'open1')?.retiredDate).toBe('2026-12-03')
+    expect(ops.contributions(outcome.next).find((s) => s.memberId === ALICE)?.outstandingPoints).toBe(0)
+    expect(outcome.next.assignments.find((a) => a.id === 'done1')?.retiredDate).toBeUndefined()
     expect(outcome.next.assignments.find((a) => a.id === 'done1')?.completedDate).toBe('2026-12-01')
     // Contribution totals unchanged (completed points preserved).
     expect(ops.contributions(outcome.next).find((s) => s.memberId === BOB)?.completedPoints).toBe(10)
@@ -579,27 +582,46 @@ describe('Phase 4 — availability workflow', () => {
     expect(again.message).toMatch(/already decided/i)
   })
 
-  it('only the owning member can revoke; revoked no longer excludes', () => {
+  it('only the owning member can withdraw; withdrawn no longer excludes', () => {
     const submitted = ops.submitAvailability(makeState(), ALICE, avDraft, 'av-1')
     if (!submitted.ok) throw new Error('expected success')
-    // Bob cannot revoke Alice's request.
-    const foreign = ops.revokeAvailability(submitted.next, 'av-1', BOB)
+    // Bob cannot withdraw Alice's request.
+    const foreign = ops.withdrawAvailability(submitted.next, 'av-1', BOB)
     expect(foreign.ok).toBe(false)
-    // Alice revokes her own approved request.
+    // Alice withdraws her own approved request.
     const approved = ops.decideAvailability(submitted.next, 'av-1', true)
     if (!approved.ok) throw new Error('expected success')
-    const revoked = ops.revokeAvailability(approved.next, 'av-1', ALICE)
-    expect(revoked.ok).toBe(true)
-    if (!revoked.ok) return
-    expect(revoked.next.availability[0]!.approved).toBe(false)
-    expect(revoked.next.availability[0]!.status).toBe('revoked')
-    // Revoked: Alice is eligible again on the previously covered date.
-    const withChore: ops.ChoresState = { ...revoked.next, chores: [chore('chore-x')] }
+    const withdrawn = ops.withdrawAvailability(approved.next, 'av-1', ALICE)
+    expect(withdrawn.ok).toBe(true)
+    if (!withdrawn.ok) return
+    expect(withdrawn.next.availability[0]!.approved).toBe(false)
+    expect(withdrawn.next.availability[0]!.status).toBe('withdrawn')
+    // Withdrawn: Alice is eligible again on the previously covered date.
+    const withChore: ops.ChoresState = { ...withdrawn.next, chores: [chore('chore-x')] }
     const suggest = ops.suggestAllocation(withChore, 'chore-x', '2026-12-12')
     expect(suggest.outcome).toBe('assigned')
-    // Idempotent re-revoke.
-    const reRevoke = ops.revokeAvailability(revoked.next, 'av-1', ALICE)
-    expect(reRevoke.ok).toBe(true)
+    // Idempotent re-withdraw.
+    expect(ops.withdrawAvailability(withdrawn.next, 'av-1', ALICE).ok).toBe(true)
+  })
+
+  it('only an owner/admin can revoke, and only an approved request', () => {
+    const submitted = ops.submitAvailability(makeState(), ALICE, avDraft, 'av-1')
+    if (!submitted.ok) throw new Error('expected success')
+    // Pending cannot be revoked (even by an admin).
+    expect(ops.revokeAvailability({ ...submitted.next, canManageChores: true }, 'av-1').ok).toBe(false)
+    const approved = ops.decideAvailability(submitted.next, 'av-1', true)
+    if (!approved.ok) throw new Error('expected success')
+    // Plain member (authority omitted = fail-closed) cannot revoke.
+    const byMember = ops.revokeAvailability(approved.next, 'av-1')
+    expect(byMember.ok).toBe(false)
+    if (byMember.ok) return
+    expect(byMember.message).toMatch(/owner or admin/i)
+    const byAdmin = ops.revokeAvailability({ ...approved.next, canManageChores: true }, 'av-1')
+    expect(byAdmin.ok).toBe(true)
+    if (!byAdmin.ok) return
+    expect(byAdmin.next.availability[0]).toMatchObject({ status: 'revoked', approved: false })
+    // A revoked request can no longer be withdrawn.
+    expect(ops.withdrawAvailability(byAdmin.next, 'av-1', ALICE).ok).toBe(false)
   })
 
   it('availabilityRequests scopes the display list (own + admin pending)', () => {
@@ -969,5 +991,67 @@ describe('Phase 5 — chore exchange', () => {
     expect(bobView.map((e) => e.id)).toEqual(['e1', 'e2'])
     const aliceView = ops.visibleExchanges({ ...state, currentUserId: ALICE })
     expect(aliceView.map((e) => e.id)).toEqual(['e1', 'e2', 'e3'])
+  })
+})
+
+describe('Developer 01 review — reallocation, permanent occurrences, stale writes', () => {
+  // Alice observes. Bob holds an open assignment on chore-x for 2026-12-05.
+  function reviewState(overrides: Partial<ops.ChoresState> = {}): ops.ChoresState {
+    return {
+      ...makeState(),
+      chores: [chore('chore-x', { workloadPoints: 10 })],
+      assignments: [assignment('bob-open', { choreId: 'chore-x', assigneeId: BOB, dueDate: '2026-12-05' })],
+      ...overrides,
+    }
+  }
+
+  it("a plain member cannot reassign another member's open assignment", () => {
+    const outcome = ops.applyAssignmentToState(reviewState(), 'chore-x', ALICE, '2026-12-05', 'x')
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.message).toMatch(/owner or admin can reassign another member/i)
+  })
+
+  it("an owner/admin can reassign it, and the same record is updated", () => {
+    const outcome = ops.applyAssignmentToState({ ...reviewState(), canManageChores: true }, 'chore-x', ALICE, '2026-12-05', 'x')
+    if (!outcome.ok) throw new Error(outcome.message)
+    expect(outcome.next.assignments).toHaveLength(1)
+    expect(outcome.next.assignments[0]).toMatchObject({ id: 'bob-open', assigneeId: ALICE })
+  })
+
+  it('any member may assign an unassigned occurrence or their own assignment', () => {
+    const unassigned = ops.applyAssignmentToState(reviewState({ assignments: [] }), 'chore-x', BOB, '2026-12-05', 'new')
+    expect(unassigned.ok).toBe(true)
+    const own = ops.applyAssignmentToState({ ...reviewState(), currentUserId: BOB }, 'chore-x', ALICE, '2026-12-05', 'x')
+    expect(own.ok).toBe(true)
+  })
+
+  it('editing a chore cannot move another member\'s open assignments without authority', () => {
+    const draft = { title: 'Chore', description: '', assigneeId: ALICE, dueDate: '2026-12-01', workloadPoints: 10, recurrencePattern: 'daily' as const }
+    expect(ops.updateChore(reviewState(), 'chore-x', draft).ok).toBe(false)
+    expect(ops.updateChore({ ...reviewState(), canManageChores: true }, 'chore-x', draft).ok).toBe(true)
+    // Keeping the same assignee while editing other fields is allowed.
+    expect(ops.updateChore(reviewState(), 'chore-x', { ...draft, assigneeId: BOB, title: 'Renamed' }).ok).toBe(true)
+  })
+
+  it('a stale request (assignee changed since it was seen) is refused', () => {
+    const admin = { ...reviewState(), canManageChores: true }
+    // Caller saw the occurrence unassigned, but Bob now holds it.
+    const stale = ops.applyAssignmentToState(admin, 'chore-x', ALICE, '2026-12-05', 'x', null)
+    expect(stale.ok).toBe(false)
+    if (stale.ok) return
+    expect(stale.message).toMatch(/changed by someone else/i)
+    const result = { choreId: 'chore-x', assignedMemberId: ALICE, outcome: 'assigned' as const, explanation: null, reason: null }
+    expect(ops.applyAllocationToState(admin, result, '2026-12-05', 'x', ALICE).ok).toBe(false)
+    // Matching expectation is accepted.
+    expect(ops.applyAllocationToState(admin, result, '2026-12-05', 'x', BOB).ok).toBe(true)
+  })
+
+  it('completed and retired occurrences are never recreated or reassigned', () => {
+    const admin = { ...reviewState(), canManageChores: true }
+    const done = { ...admin, assignments: [assignment('done', { choreId: 'chore-x', assigneeId: BOB, dueDate: '2026-12-05', completedDate: '2026-12-05' })] }
+    expect(ops.applyAssignmentToState(done, 'chore-x', ALICE, '2026-12-05', 'x').ok).toBe(false)
+    const retired = { ...admin, assignments: [assignment('ret', { choreId: 'chore-x', assigneeId: BOB, dueDate: '2026-12-05', retiredDate: '2026-12-04' })] }
+    expect(ops.applyAssignmentToState(retired, 'chore-x', ALICE, '2026-12-05', 'x').ok).toBe(false)
   })
 })

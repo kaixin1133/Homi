@@ -1,408 +1,508 @@
-# Chores database design proposal (00020–00029)
+# Chores database design proposal (00020–00029) — revision 2
 
-**Status: DESIGN PROPOSAL ONLY.** Nothing here is created, deployed or executed. This document
-is prepared for Developer 01's review and approval. No migration files exist for the chores
-schema; the reserved range is 00020–00029.
+**Status: DESIGN PROPOSAL ONLY.** Nothing here is created, deployed or executed. No SQL
+migration files exist for Chores. This revision applies Developer 01's schema review
+decisions (2026-12-06) and is resubmitted for approval.
 
-Inputs reviewed: `docs/CHORES_SCHEMA_REQUIREMENTS.md` (Stage 3), the implemented
-`src/chores/repository-types.ts`, `src/chores/operations.ts`,
-`src/chores/sessionLocalChoresRepository.ts`, the Chores engine
-(`src/utils/chores/`), and the deployed Core migrations
-(`supabase/migrations/00001–00007`) whose security function signatures, RLS patterns,
-grant/revoke conventions and error-code conventions this proposal reuses verbatim — no
-function signature in this proposal is invented; every referenced Core object is listed in
-`supabase/README.md` / the migrations themselves.
+Inputs: Developer 01's review; the deployed Core migrations `supabase/migrations/00001–00007`.
+Their helper signatures, lock pattern, grant pattern and error codes are reused here
+unchanged. Client inputs are the implemented contract `src/chores/repository-types.ts`, the
+pure operations `src/chores/operations.ts` and the engine `src/utils/chores/`.
+
+Section map, against Developer 01's requested deliverables:
+
+| Deliverable | Section |
+|---|---|
+| 1. Updated design proposal | §1–§3 |
+| 2. Updated schema requirements | §3 (and `docs/CHORES_SCHEMA_REQUIREMENTS.md`) |
+| 3. Updated repository contract | §9 (implemented in code) |
+| 4. RPC signatures and permission matrix | §5, §6 |
+| 5. Migration dependency diagram | §8 |
+| 6. Occurrence lifecycle and concurrency | §4, §7 |
+| 7. Branch and commit | supplied with the reply message |
 
 ---
 
-## 1. Requirements validation (implementation cross-check)
+## 1. Decisions applied from the review
 
-Every proposed element below was checked against the actual code; no existing business rule
-is silently changed.
-
-| Requirement (Stage 3 doc) | Implementation evidence | Verdict |
+| # | Decision | Where it lands |
 |---|---|---|
-| Assignees are auth user ids, never membership ids | `ChoresMemberView.userId`; `ops.createChore` validates `state.members` (ids = userIds); test rejects a membership id as assignee | Confirmed — column must reference `profiles(id)` |
-| Occurrence identity = (chore_id, due_date) | `WeekViewData` matches recorded assignments by `(choreId, dueDate)`; `applyAllocationToState` replaces the open assignment for that pair | Confirmed — partial unique index required |
-| Completed history preserved | `applyAllocationToState` keeps completed rows; `history()` derives from them | Confirmed — no delete/update of completed rows |
-| Points awarded exactly once at completion | `completeChoreInState` → `getAssignmentPoints` (recorded fact); duplicate completion rejected | Confirmed — NULL→date single transition |
-| Only approved availability excludes | allocation `isUnavailable` requires `approved` and date range | Confirmed — `approved boolean` column + RPC approval gate |
-| Points are integers | `getPointValueError` (integer, non-negative) | Confirmed — `integer check (>= 0)` |
-| MYT date-only due dates | `ChoreDateOnly` "YYYY-MM-DD"; calendar math in `utils/chores/dates.ts` | Confirmed — SQL `date` columns; display stays client-side |
-| Recurrence patterns | engine supports `one-time/daily/weekly/monthly`, rejects `custom` | Confirmed — enum check constraint (custom excluded) |
-| Contribution summary derived | `buildContributionSummaries` from assignments | Confirmed — no summary table (see §2.4) |
-| Client never trusts client-supplied scope | `ChoresRepository.matchesScope` semantics | Confirmed — RPCs re-check `auth.uid()` membership server-side |
+| D1 | All members create and edit chore definitions. Owners/admins archive chores and reallocate **another member's** assignment. | §6 matrix; `getReallocationError` in `operations.ts` |
+| D2 | Soft archive only. Archiving retires the chore's open assignments. | `chores.archived_at`, `chore_assignments.retired_date`, §5 `archive_chore` |
+| D3 | One assignee per occurrence. | `chore_assignments.assignee_id` (single column) |
+| D4 | Availability states: `pending / approved / rejected / withdrawn / revoked`. | `chore_availability.status`, §5 availability RPCs |
+| D5 | Chore Exchange is excluded from 00020–00029. It stays session-local, and a separate proposal follows. | §2 out of scope; contract marks it SESSION-LOCAL ONLY |
+| D6 | Completed assignments are immutable, and points are never awarded twice. | Guard trigger plus idempotent completion, §4 |
+| D7 | `description` is nullable, max 500. | `chores.description` |
+| D8 | The database generates the completion date in Asia/Kuala_Lumpur. | `complete_chore_assignment` takes no date parameter |
+| D9 | `approval_status` is dropped. | Removed from schema and client type |
+| D10 | No new Core unique constraint. Availability uses `(household_id, member_id) → household_members (household_id, user_id) ON DELETE CASCADE`. | §3.3 |
+| D11 | Membership removal must never block self-leave or admin removal. Completed history is kept. Outstanding assignments are handled explicitly. | §3.4 |
 
-**Repository-contract gaps found (client side, listed for Developer 01):**
+Required design corrections:
 
-1. **`deleteChore` is absent** from `ChoresRepository` and the UI. The engine has no
-   delete rule at all. Delete semantics (soft-archived vs hard-delete vs open-assignments-only
-   removal with history retention) is a product decision — see §7.
-2. `ChoresChoreDraft.description` exists in the interface but `operations.ts` drops it
-   (the `Chore` type has no description field; the form collects one and discards it).
-   Decision needed: persist a description column or remove it from the form.
-3. No availability mutation operations (`submit/approve/revoke`) exist in the repository —
-   the engine only consumes availability. If the approval workflow is approved, the contract
-   needs `submitAvailability` / `decideAvailability`.
-4. `load()` has no member argument; the repository gets member views only via mutation
-   calls. A Supabase repository will read members itself (RLS-gated), so this is a client
-   refactor detail, not a schema issue.
-5. No pagination/windowing in `load()` — a Supabase implementation should accept an
-   optional date window (e.g. current ± N weeks) to bound assignment reads for long-lived
-   households. Not schema-blocking.
+| Correction | Where |
+|---|---|
+| Unconditional `UNIQUE (chore_id, due_date)` | §3.2 |
+| One permanent record per occurrence | §4 |
+| Reassignment updates the existing open record | §4; `upsertOccurrenceAssignment` |
+| Explicit retired state | §3.2 `retired_date` |
+| Household-first locking | §7.1 |
+| Server-side recurrence and availability checks | §5.1 helpers |
+| Stale-overwrite protection | §7.3 |
+| Former-member handling and attribution | §3.4 |
+| RLS and privileges created atomically with the tables | §8, 00020 |
+| Windowed loading without incomplete totals | §7.4 |
+
+## 2. Scope
+
+In scope: chore definitions, occurrence assignments, completion, availability (Lifestyle
+Mode), archive, and contribution totals.
+
+**Out of scope:**
+- **Chore Exchange (Module 09).** It has no table, RPC, or reserved number in this range, and
+  remains session-local in the client.
+- **A server-side allocation engine.** The suggestion stays a pure client computation. The
+  server re-validates whatever assignment is applied (§5.1).
+- **Hard delete** of any Chores row.
 
 ---
 
-## 2. Recommended schema
+## 3. Schema
 
-### 2.1 `public.chores` — chore definitions
+All tables follow Core conventions:
+- uuid primary keys and timestamptz audit columns;
+- the `public.set_updated_at()` trigger from 00002;
+- `household_id` indexed;
+- no `on delete cascade` from `households`. This matches Core: `household_members` also has
+  no cascade.
+
+### 3.1 `public.chores`
 
 ```sql
 create table public.chores (
   id                 uuid primary key default gen_random_uuid(),
   household_id       uuid not null references public.households (id),
   title              text not null check (char_length(btrim(title)) between 1 and 80),
+  description        text check (description is null
+                                 or char_length(btrim(description)) between 1 and 500),
   workload_points    integer not null check (workload_points >= 0),
   start_date         date not null,
   recurrence_pattern text not null
     check (recurrence_pattern in ('one-time','daily','weekly','monthly')),
+  archived_at        timestamptz,
+  archived_by        uuid references public.profiles (id),
   created_by         uuid not null references public.profiles (id),
   created_at         timestamptz not null default now(),
-  updated_at         timestamptz not null default now()
+  updated_at         timestamptz not null default now(),
+  constraint chores_id_household_uq unique (id, household_id),
+  constraint chores_archive_pair_ck check ((archived_at is null) = (archived_by is null))
 );
-create index chores_household_idx on public.chores (household_id);
+create index chores_household_idx on public.chores (household_id) where archived_at is null;
 ```
 
-- Follows the Core conventions exactly (00001): uuid PK, `household_id` FK **without**
-  `on delete cascade` (history preservation), timestamptz, indexed household scope.
-- `recurrence_pattern` excludes `'custom'` — matching the engine's rejection; adding it
-  later is additive.
-- Title trim/length mirrors `validateChoreForm` (1–80 chars after trim).
-- `description` is **omitted pending the product decision** (§1 gap 2 / §7). Adding a
-  nullable column later is non-breaking.
-- Composite FK note: a two-column `(household_id)` reference plus assignee checks is
-  sufficient for `chores`; see 2.2 for the assignment table where the composite matters.
+- `description`: stored trimmed; an empty value is stored as NULL. Max 500, matching
+  `validateChoreForm`.
+- `chores_id_household_uq` is on the **Chores** table, not Core. It is the target of the
+  assignment composite FK.
+- `custom` recurrence stays excluded, because the engine rejects it.
+- Archive is one-way. No unarchive is proposed.
 
-### 2.2 `public.chore_assignments` — occurrences and their assignees
+### 3.2 `public.chore_assignments` — one permanent record per occurrence
 
 ```sql
 create table public.chore_assignments (
-  id              uuid primary key default gen_random_uuid(),
-  household_id    uuid not null,
-  chore_id        uuid not null,
-  assignee_id     uuid not null references public.profiles (id),
-  due_date        date not null,
-  workload_points integer not null check (workload_points >= 0),
-  completed_date  date,
-  source          text not null default 'manual'
-    check (source in ('manual','automatic')),
-  approval_status text
-    check (approval_status in ('pending','approved','rejected')),
-  created_by      uuid not null references public.profiles (id),
-  created_at      timestamptz not null default now(),
-  updated_at      timestamptz not null default now(),
-  constraint chore_assignments_chore_fk
-    foreign key (chore_id, household_id)
-    references public.chores (id, household_id) on update cascade
+  id                 uuid primary key default gen_random_uuid(),
+  household_id       uuid not null,
+  chore_id           uuid not null,
+  due_date           date not null,
+  assignee_id        uuid references public.profiles (id),          -- null = unassigned (open only)
+  workload_points    integer not null check (workload_points >= 0), -- snapshot, mutable while open
+  source             text not null default 'manual' check (source in ('manual','automatic')),
+  completed_date     date,                                          -- MYT, server-generated
+  completed_at       timestamptz,
+  credited_member_id uuid references public.profiles (id),          -- = assignee at completion
+  retired_date       date,                                          -- MYT, set by archive
+  created_by         uuid not null references public.profiles (id),
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  constraint chore_assignments_occurrence_uq unique (chore_id, due_date),
+  constraint chore_assignments_chore_fk foreign key (chore_id, household_id)
+    references public.chores (id, household_id),
+  constraint chore_assignments_terminal_ck
+    check (completed_date is null or retired_date is null),
+  constraint chore_assignments_completion_ck
+    check ((completed_date is null) = (completed_at is null)
+       and (completed_date is null) = (credited_member_id is null)),
+  constraint chore_assignments_completed_has_assignee_ck
+    check (completed_date is null or assignee_id is not null)
 );
-create unique index chore_assignments_open_occurrence_uq
-  on public.chore_assignments (chore_id, due_date)
-  where completed_date is null;
-create index chore_assignments_household_idx
-  on public.chore_assignments (household_id, due_date);
-create index chore_assignments_assignee_idx
-  on public.chore_assignments (assignee_id, due_date);
-create index chore_assignments_completed_idx
-  on public.chore_assignments (household_id, completed_date)
+create index chore_assignments_household_due_idx on public.chore_assignments (household_id, due_date);
+create index chore_assignments_open_assignee_idx on public.chore_assignments (assignee_id, due_date)
+  where completed_date is null and retired_date is null;
+create index chore_assignments_completed_idx on public.chore_assignments (household_id, credited_member_id)
   where completed_date is not null;
 ```
 
-**Why each decision:**
+- **Unconditional `UNIQUE (chore_id, due_date)`**: an occurrence has exactly one record for
+  its whole life (§4). The earlier partial-unique design is withdrawn.
+- **The state is derived** from the two terminal columns. These match `isAssignmentOpen()` in
+  `src/types/chores.ts`:
+  - open: `completed_date is null and retired_date is null`;
+  - completed: `completed_date is not null`;
+  - retired: `retired_date is not null`.
+- **A composite FK** stops an assignment from pointing at another household's chore. There is
+  no cascade, because chores are never hard-deleted.
+- **`assignee_id` is nullable only while open.** NULL represents an occurrence that was
+  assigned and later released, for example because the member left (§3.4). A completed row
+  always has an assignee.
+- **The `credited_member_id`** is fixed at completion. It equals `creditedMemberId` in the
+  client and is the attribution used for contribution totals.
 
-- **Partial unique index, not a plain unique constraint** (explicit evaluation per the
-  brief): a plain `unique (chore_id, due_date)` would allow only ONE row per occurrence
-  forever — once that occurrence is completed, no future re-opened occurrence on the same
-  date could exist, and the client rule ("replace the OPEN assignment, keep completed
-  history") would be unenforceable. The partial index
-  `where completed_date is null` enforces exactly the client's invariant: **at most one
-  open assignment per (chore, occurrence date)** while allowing unlimited completed
-  history for the same pair. `applyAllocationToState` and the week view's
-  `(choreId, dueDate)` matching both rely on this semantics.
-- **Composite foreign key `(chore_id, household_id)` → `chores (id, household_id)`**:
-  guarantees an assignment can never reference a chore from a different household
-  (household filtering alone is insufficient — AGENTS.md rule). This **requires a
-  referenced unique constraint on `chores`**: add
-  `constraint chores_id_household_uq unique (id, household_id)`.
-  A plain FK on `chore_id` alone cannot enforce household consistency.
-- **`assignee_id references profiles(id)`** (auth user id), NOT `household_members(id)` —
-  matching the client identity rule. Valid-assignee-membership is enforced by the RPCs
-  (insert-time check against `household_members`), because a plain FK to
-  `household_members(id)` would not prevent assignment to a *former* member after they
-  leave, and would bind the data to membership ids the client never uses.
-- **`completed_date date`** (MYT calendar date, matching the client's date-only model);
-  NULL = open. The single NULL→value transition is enforced by the completion RPC under
-  row lock. Direct `update` grants on this column are NOT given to clients (§4).
-- **`workload_points` copied at assignment time** (snapshot semantics, matching
-  `ChoreAssignment.workloadPoints` and the engine's "points from the recorded fact").
-- **`source`/`approval_status`** mirror `ChoreAssignment`'s optional fields; reserved,
-  default null.
-- `created_by`/`updated_at` follow Core conventions; the `set_updated_at()` trigger
-  (00002) is attached.
-- **No `on delete cascade`** from `chores` — deleting a chore with history is a product
-  decision (§7); with no cascade, an attempted delete fails loudly with FK violations
-  unless an explicit archive design is approved.
+**Guard trigger `chore_assignments_guard` (BEFORE UPDATE OR DELETE).** This is a second line
+of defence, because clients have no write privileges anyway. It enforces:
+- DELETE is always rejected (`42501`);
+- `id`, `household_id`, `chore_id` and `created_by` are immutable;
+- a row whose OLD state is completed or retired is fully immutable (`P0001`). This is D6:
+  points can never be re-awarded or moved;
+- `due_date` may change only while open, and only for a `one-time` chore. This mirrors the
+  one-time reschedule rule in `updateChore`.
 
-### 2.3 `public.chore_availability` — member availability periods
+### 3.3 `public.chore_availability`
 
 ```sql
 create table public.chore_availability (
-  id            uuid primary key default gen_random_uuid(),
-  household_id  uuid not null references public.households (id),
-  member_id     uuid not null references public.profiles (id),
-  start_date    date not null,
-  end_date      date not null,
-  approved      boolean not null default false,
-  mode          text
-    check (mode in ('exam','assignment','semester-break','away','other')),
-  reason        text check (char_length(btrim(coalesce(reason,''))) <= 120),
-  decided_by    uuid references public.profiles (id),
-  created_at    timestamptz not null default now(),
-  updated_at    timestamptz not null default now(),
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null,
+  member_id    uuid not null,                       -- AUTH user id
+  start_date   date not null,
+  end_date     date not null,
+  mode         text check (mode in ('exam','assignment','semester-break','away','other')),
+  reason       text check (reason is null or char_length(btrim(reason)) between 1 and 120),
+  status       text not null default 'pending'
+    check (status in ('pending','approved','rejected','withdrawn','revoked')),
+  decided_by   uuid references public.profiles (id),
+  decided_at   timestamptz,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  constraint chore_availability_member_fk foreign key (household_id, member_id)
+    references public.household_members (household_id, user_id) on delete cascade,
   constraint chore_availability_dates_ck check (end_date >= start_date),
-  constraint chore_availability_member_fk
-    foreign key (member_id, household_id)
-    references public.household_members (user_id, household_id)
+  constraint chore_availability_other_reason_ck check (mode is distinct from 'other' or reason is not null)
 );
-create index chore_availability_household_idx
-  on public.chore_availability (household_id);
-create index chore_availability_member_idx
-  on public.chore_availability (member_id, start_date, end_date);
+create index chore_availability_household_idx on public.chore_availability (household_id, status);
+create index chore_availability_member_idx on public.chore_availability (member_id, start_date, end_date)
+  where status = 'approved';
 ```
 
-- `member_id` is the **auth user id**; the composite FK `(member_id, household_id)` →
-  `household_members (user_id, household_id)` guarantees the availability row's member
-  actually belongs to that household. **This requires adding a referenced unique
-  constraint `household_members (user_id, household_id)`** — note the existing unique is
-  `(household_id, user_id)`; adding a second unique index on the reversed column order is
-  additive and non-breaking, and is needed because the composite FK column order must
-  match the referenced unique's leading column order.
-- `approved` default false (pending) matches the engine's "pending never affects
-  allocation"; `decided_by` records the admin decision (auditable).
-- End ≥ start mirrors the engine's availability validation.
-- **`mode` (Module 10 — Student Lifestyle Mode, added 2026-12-06):** nullable; NULL = legacy
-  time-away period (excluded). `exam`/`assignment` = reduced load (member stays eligible; the
-  client-side engine adds a flat integer penalty, default 30, to their load score);
-  `semester-break`/`away`/`other` = excluded. "Normal" is the absence of a period. `other`
-  covers situations outside the named modes and **requires a non-blank `reason`** (enforce in
-  `submit_availability`; for the named modes `reason` is an optional note). The effect mapping
-  lives client-side in `src/utils/chores/lifestyle.ts`; the server only needs to store and
-  validate the value. **Server-side impact:** `apply_chore_allocation`'s availability check
-  must block only excluded-effect periods (NULL, `semester-break`, `away`, `other`), not
-  `exam`/`assignment`.
+- **The FK is exactly as Developer 01 specified.** It references the **existing**
+  `unique (household_id, user_id)` on `household_members` (00001), so no Core constraint is
+  added. `ON DELETE CASCADE` means leaving removes the member's availability rows, and those
+  rows never block removal.
+- **`status` replaces the previous `approved boolean`.** Only `approved` rows affect
+  assignment. The allowed transitions are listed in §5.3.
+- **`mode` is new for review (Module 10, Student Lifestyle Mode).**
+  - NULL is a legacy "time away" period and counts as excluded.
+  - `exam` and `assignment` mean **reduced load**. The member stays eligible, and the client
+    engine adds a flat +30 to their load score.
+  - `semester-break`, `away` and `other` mean **excluded**.
+  - `other` requires a reason. For the named modes the reason is an optional note.
+- **Approval does not reassign existing open assignments.** It affects new assignment from
+  then on. This is the current client behaviour.
 
-### 2.4 Contribution history — DERIVED, no table
+### 3.4 Former members: leaving, removal and attribution
 
-`buildContributionSummaries`/`history()` derive everything from completed assignments.
-A materialised summary is **not justified** at this scale: household-scoped aggregation
-over (at most) thousands of rows with a partial index on completed rows is trivial for
-Postgres; a summary table would introduce a second source of truth and a new
-synchronisation bug class (atomicity requirements in §4.3 of the requirements doc exist
-precisely to avoid that). Revisit only with measured performance evidence.
+Self-leave and admin removal both run `public.manage_household_member(p_membership_id,
+p_role, p_remove)`. That RPC deletes the `household_members` row while holding the household
+lock. Chores must never make that delete fail. It must also leave no orphaned open work.
 
-### 2.5 Additional tables — none needed
-
-Chore Exchange (Module 09) is explicitly out of scope and reserved. `chore_exchanges`
-would belong to its own proposal. No other table is justified by the current
-implementation.
-
-**Client contract update (2026-12-06), input for that future proposal:** the client now
-supports two exchange kinds. A *hand-over* (offered assignment only) and a *swap* (offered
-assignment + `target_assignment_id`, one of the target's open assignments). Statuses:
-`pending | accepted | rejected | cancelled | expired`. `expired` is recorded when the target
-accepts but either assignment no longer matches the facts captured at request time (assignee,
-due date, points; open; active chore). Acceptance must swap both owners in one transaction.
-An assignment may be part of at most one pending exchange on either side (partial unique
-indexes on `requester_assignment_id` and `target_assignment_id` where `status = 'pending'`).
-Passing (`rejected`) is always allowed while pending.
-
----
-
-## 3. RPC design (SECURITY DEFINER, following 00005/00007 patterns exactly)
-
-All RPCs: `language plpgsql security definer set search_path = ''`, fully-qualified names,
-`auth.uid()` identity (never client-supplied), errcodes matching the existing contract
-(`28000` AUTHENTICATION_REQUIRED, `22023` invalid input, `42501` NOT_AUTHORISED,
-`23505` duplicates, `P0002` not found), then
-`revoke all … from public, anon, authenticated; grant execute … to authenticated;`.
-
-| RPC | Signature | Purpose / transaction boundary |
+| Data | Behaviour on member removal | Mechanism |
 |---|---|---|
-| `create_chore` | `(p_household_id uuid, p_title text, p_workload_points int, p_start_date date, p_recurrence_pattern text, p_assignee_id uuid, p_description text default null)` → uuid | Validates member caller + assignee membership + all fields (same rules as form/ops); inserts chore + first assignment atomically; returns chore id |
-| `update_chore` | `(p_chore_id uuid, p_title, p_workload_points, p_start_date, p_recurrence_pattern, p_assignee_id uuid, p_description)` → void | Locks the chore row (`for update`); updates the chore and its **open** assignments only; completed assignments immutable; re-validates assignee membership |
-| `apply_chore_allocation` | `(p_chore_id uuid, p_due_date date, p_assignee_id uuid)` → uuid | The allocation **apply** step (the suggestion math stays client-side — it is pure and derived from data the client already has). Locks the occurrence: deletes/replaces the open assignment for `(chore_id, p_due_date)` inside the same transaction, relying on the partial unique index for concurrency; validates assignee membership + approved-availability state |
-| `complete_chore_assignment` | `(p_assignment_id uuid, p_completion_date date)` → int | **Idempotent exactly-once completion.** `select … for update` on the assignment; if `completed_date is not null` → return the already-awarded points with no change; else set completion and return the awarded points. Points are always the row's `workload_points` — there is no separate points table to update, so "atomic contribution-point update" reduces to this single-row transaction (the derived summary recomputes consistently by construction) |
-| `delete_chore` | *(proposed, pending decision)* `(p_chore_id uuid, p_mode text)` → void | See §7 — semantics undecided; included here so the migration range can reserve room |
-| `submit_availability` | `(p_household_id uuid, p_start_date, p_end_date, p_reason text, p_mode text default null)` → uuid | Member submits their own request (`member_id = auth.uid()` enforced); stored `approved = false` |
-| `decide_availability` | `(p_availability_id uuid, p_approved boolean)` → void | Admin/owner only (`is_household_admin`); sets `approved` + `decided_by` |
+| Availability rows | Deleted | FK `ON DELETE CASCADE` (D10) |
+| Open assignments of the departing member | **Released**: `assignee_id := null`. The occurrence record stays, now open and unassigned, and appears in "Who's next / missed" for re-assignment. | `AFTER DELETE` trigger `household_members_release_chores` (below) |
+| Completed assignments | Unchanged. `credited_member_id` keeps the attribution. | Guard trigger (completed rows are immutable) |
+| Retired assignments | Unchanged | Guard trigger |
+| Chores they created or archived | Unchanged. `created_by` and `archived_by` reference `profiles`, not memberships. | None needed |
 
-**Allocation concurrency:** the engine itself stays client-side (deterministic, derived
-from current snapshot). Two clients may compute different suggestions concurrently; the
-server-side `apply_chore_allocation` is the serialisation point — the second apply
-replaces the first's open assignment (exactly the UI's existing "replace open occurrence"
-semantics), so the last validated write wins, which matches the product behaviour
-(any admin can re-run allocation). No server-side engine duplication.
-
-**Direct-write bypass prevention:** clients receive **no** table-level
-`insert/update/delete` grants on `chore_assignments` (select only). All writes go through
-the RPCs, so completion/allocation/contribution rules cannot be bypassed. On
-`chores`: select only. On `chore_availability`: select only. This mirrors 00007's
-"privileges are the boundary" hardening (household tables are select-only to
-`authenticated`; mutations are RPC-only).
-
----
-
-## 4. RLS design (reusing Core patterns verbatim)
-
-Policies follow 00003's shape — `to authenticated`, helper-function-based:
+**Trigger `household_members_release_chores`**: `AFTER DELETE ON public.household_members FOR
+EACH ROW`, `security definer`, `set search_path = ''`. It runs:
 
 ```sql
-create policy "chores_select_member" on public.chores for select to authenticated
-  using (public.is_household_member(household_id));
-
-create policy "chore_assignments_select_member" on public.chore_assignments for select
-  to authenticated using (public.is_household_member(household_id));
-
-create policy "chore_availability_select_member" on public.chore_availability for select
-  to authenticated using (public.is_household_member(household_id));
+update public.chore_assignments
+   set assignee_id = null
+ where household_id = old.household_id and assignee_id = old.user_id
+   and completed_date is null and retired_date is null;
 ```
 
-- No insert/update/delete policies at all: with no grants, those statements fail at the
-  privilege level even before RLS — defence in depth, matching the hardened household
-  tables. All mutation authority lives in the SECURITY DEFINER RPCs, which perform their
-  own `auth.uid()` + membership checks.
-- Verified Core function signatures used: `public.is_household_member(uuid)`,
-  `public.is_household_admin(uuid)` — exactly as created in 00003 (unchanged since);
-  grants per 00007 lines 146.
-- Owner/admin vs member distinction exists only inside the RPCs that need it
-  (`decide_availability`, and edit/delete if the product decision gates them).
+- **Locking:** it runs inside `manage_household_member`'s transaction, which already holds the
+  household row lock. The lock order therefore stays household → assignments (§7.1).
+- **It only updates rows**, so it cannot raise an FK error and cannot block the removal.
+- **For review:** this attaches a trigger to a Core table but changes none of its constraints.
+  It is the one Core-adjacent object in this proposal, and is flagged for explicit approval.
+  The alternative is to add an explicit Chores call inside `manage_household_member`, which
+  edits a Core RPC.
+
+**Attribution display:** Core RLS (`profiles_select_own_or_housemate`, 00003) hides a former
+member's profile from the remaining members. With the Supabase repository, the client will
+label any `credited_member_id` that is not among current members as **"Former member"**.
+The session-local fallback label today is "homi. member". The user id
+is kept, and no name is copied into Chores tables.
+
+### 3.5 Contribution totals: derived, no summary table
+
+Totals are aggregates over completed rows, grouped by `credited_member_id`. There is no
+second source of truth. §7.4 explains why windowed loading still produces complete totals.
 
 ---
 
-## 5. Migration plan (00020–00029, sequential, reviewable)
+## 4. Occurrence lifecycle
 
-Nothing below is created. Each migration is self-contained, ordered by dependency, and
-includes verification steps. The split follows Core's granularity (tables → triggers →
-RLS → RPC hardening) so any step can be reviewed/rejected independently.
+```
+                 (no record)
+                      │ create_chore with an assignee │ assign_chore_occurrence
+                      ▼
+              ┌──────────────┐  assign_chore_occurrence (same row, UPDATE)
+              │     OPEN     │◄─────────────────────────────────────┐
+              │ assignee or  │──────────────────────────────────────┘
+              │ null         │  member leaves → assignee_id := null (same row)
+              └──────┬───────┘
+     complete_chore_ │            │ archive_chore
+     assignment      ▼            ▼
+              ┌──────────┐  ┌──────────┐
+              │COMPLETED │  │ RETIRED  │   both terminal and immutable
+              └──────────┘  └──────────┘
+```
 
-### 00020_chores_tables.sql
-- **Purpose:** `chores`, `chore_assignments`, `chore_availability` tables + columns +
-  checks + plain indexes + partial unique index + composite FKs.
-- **Dependencies:** 00001 (households, profiles, household_members), 00002
-  (set_updated_at).
-- **Includes:** `alter table public.chores add constraint chores_id_household_uq unique
-  (id, household_id)` (required by the composite FK); `alter table
-  public.household_members add constraint household_members_user_household_uq unique
-  (user_id, household_id)` (required by availability's composite FK — additive; the
-  existing `(household_id, user_id)` unique stays).
-- **Verify:** `\d` output shows constraints; inserting two open assignments for the same
-  `(chore_id, due_date)` fails; a completed + open pair for the same pair succeeds;
-  cross-household composite FK insert fails.
-
-### 00021_chores_rls.sql
-- **Purpose:** enable RLS on all three tables; the three select policies (§4);
-  grant/revoke per the 00007 pattern (select only to authenticated).
-- **Dependencies:** 00020, 00003 (helper functions).
-- **Verify:** as a member of household A, `select` returns only household A's rows; as
-  anon nothing; `insert/update/delete` fail with privilege errors (not RLS errors — the
-  boundary is privileges).
-
-### 00022_chores_rpc_core.sql
-- **Purpose:** `create_chore`, `update_chore`, `apply_chore_allocation`,
-  `complete_chore_assignment` + grants.
-- **Dependencies:** 00020, 00021; reuses 00003 helpers.
-- **Verify:** unauthenticated call → AUTHENTICATION_REQUIRED; non-member caller →
-  NOT_AUTHORISED; duplicate completion returns the same points without a second award
-  (assert `workload_points` unchanged and `updated_at` untouched on second call);
-  concurrent `apply_chore_allocation` on one occurrence leaves exactly one open row
-  (run two transactions in parallel); completed rows unchanged by `update_chore`.
-
-### 00023_chores_rpc_availability.sql
-- **Purpose:** `submit_availability`, `decide_availability` + grants.
-- **Dependencies:** 00020–00022.
-- **Verify:** member can submit only for themselves; another member's id in the arg is
-  rejected; `decide_availability` as plain member → NOT_AUTHORISED; approved period then
-  excludes the member in a client-side allocation suggestion (integration check).
-
-### 00024_chores_rpc_delete.sql *(gated on the §7 decision)*
-- **Purpose:** `delete_chore` with the approved semantics (e.g. soft-archived
-  `archived_at timestamptz` column + filtering, or delete-open-keep-completed, or
-  admin-only hard delete). Skipped/delayed if no decision.
-- **Dependencies:** 00020–00022.
-
-### 00025–00029 — reserved buffer
-- For corrections, index tuning based on real query plans, the `description` column if
-  approved, and any Chore Exchange (Module 09) prerequisites that must share the range.
-  Deliberately kept free so fixes never need out-of-range numbers.
-
-**Deployment note (per AGENTS.md):** migrations are authored, reviewed, then deployed
-manually by Developer 01 with dashboard verification; `supabase/README.md` must be updated
-with each applied migration. This proposal claims nothing about deployment.
+- **Records are created lazily.** A record appears on the first assignment of an occurrence.
+  Occurrences with no record are computed by the recurrence engine as "unassigned".
+- **"Create" is an upsert on the unique key.**
+  `insert … on conflict (chore_id, due_date) do nothing`, then `select … for update` of that
+  row. Two concurrent first-assignments therefore converge on one row.
+- **Reassignment updates `assignee_id`, `workload_points` and `source`** on the existing open
+  row. The id never changes. This is the client rule in `upsertOccurrenceAssignment`.
+- **A terminal record is never reopened, reassigned or recreated.** If assigning would target
+  a completed occurrence, the result is `P0003` ("already completed"). A retired occurrence
+  gives `P0004` ("retired when its chore was archived").
+- **Editing a chore** updates the chore row and its open rows' `workload_points`. The assignee
+  changes only through the D1 permission rule. A one-time chore's open row also moves to the
+  new date.
 
 ---
 
-## 6. Concurrency & stale-response design (client contract recap)
+## 5. RPC signatures
 
-Already implemented client-side and preserved: scope-keyed state, synchronous reset on
-household/user switch, generation + localRevision guards, optimistic mutation rejected
-when the repository scope changed. The server contract this proposal adds: stable error
-codes on every failure path, idempotent completion, occurrence uniqueness, and
-last-validated-write-wins on allocation apply — so the client's retry/refetch behaviour
-(Stage 3 §4 of the requirements doc) has well-defined server semantics.
+Every RPC uses the Core pattern:
+- `language plpgsql security definer set search_path = ''`;
+- fully-qualified names;
+- identity comes only from `auth.uid()`;
+- `revoke all on function … from public, anon, authenticated;
+  grant execute on function … to authenticated;`.
+
+### 5.0 Error codes (same set Core already uses)
+
+| Code | Meaning in Chores |
+|---|---|
+| `28000` | Not authenticated |
+| `42501` | Not authorised: not a member, not admin for an admin action, not the owner of the request, or reassigning another member's chore without admin |
+| `22023` | Invalid input: title, points, dates, recurrence mismatch, `other` without reason, assignee unavailable |
+| `23503` | Assignee or member is not in this household |
+| `P0001` | Stale write: the expected assignee doesn't match the current one |
+| `P0002` | Not found: a chore, assignment or request, or one outside the caller's households |
+| `P0003` | Already completed |
+| `P0004` | Archived or retired, or the request is no longer in a state that allows the action |
+
+### 5.1 Internal helpers (00021, not granted to clients)
+
+| Function | Purpose |
+|---|---|
+| `chores_occurs_on(p_start date, p_pattern text, p_date date) returns boolean immutable` | Server-side recurrence check. The rules mirror `utils/chores/recurrence.ts`. `one-time`: `p_date = p_start`. `daily`: `p_date >= p_start`. `weekly`: the difference in days is a non-negative multiple of 7. `monthly`: same day of month, clamped to the month's length. |
+| `chores_member_excluded_on(p_household uuid, p_member uuid, p_date date) returns boolean stable` | True when an **approved** availability row covers `p_date` and its mode is NULL, `semester-break`, `away` or `other`. Reduced-load modes return false. |
+| `chores_lock_household(p_household uuid)` | `perform 1 from public.households where id = p_household for update;`. This is the Core statement, unchanged. Afterwards it re-checks `public.is_household_member(p_household)` (`42501` if false), so a member removed while the caller waited is refused. |
+
+### 5.2 Core Chores RPCs (00021)
+
+| RPC | Returns | Behaviour |
+|---|---|---|
+| `create_chore(p_household_id uuid, p_title text, p_description text, p_workload_points integer, p_start_date date, p_recurrence_pattern text, p_assignee_id uuid default null)` | `uuid` (chore id) | Locks the household and validates the fields. If an assignee is given, it checks that they are a member (`23503`) and not excluded on `p_start_date` (`22023`). It inserts the chore and, when there is an assignee, the first occurrence row, in one transaction. |
+| `update_chore(p_chore_id uuid, p_title text, p_description text, p_workload_points integer, p_start_date date, p_recurrence_pattern text, p_assignee_id uuid, p_expected_updated_at timestamptz)` | `void` | Resolves the household, locks it, then locks the chore. It refuses archived chores (`P0004`) and rejects `updated_at <> p_expected_updated_at` (`P0001`). For each open row whose assignee would change, it applies the D1 rule (`42501`). It updates the chore and the open rows (points and assignee; date only for one-time chores). Completed and retired rows are untouched. |
+| `assign_chore_occurrence(p_chore_id uuid, p_due_date date, p_assignee_id uuid, p_source text, p_check_expected boolean, p_expected_assignee_id uuid)` | `uuid` (occurrence id) | **Serves both `assignOccurrence` and `applyAllocation`** (`p_source` is `'manual'` or `'automatic'`). It locks the household, then the chore, then the occurrence row (upsert, §4). Checks: the chore is active (`P0004`); `chores_occurs_on` (`22023`); the assignee is a member (`23503`) and not excluded (`22023`); the row is not terminal (`P0003`/`P0004`); then the stale check (§7.3) and the D1 rule. It updates the row in place. |
+| `complete_chore_assignment(p_assignment_id uuid)` | `integer` (awarded points) | Locks the household, then the row. Only the assignee may complete (`42501`), and the chore must be active (`P0004`). **If the row is already completed it returns `P0003`, and no second award is possible.** Otherwise it sets `completed_date = (now() at time zone 'Asia/Kuala_Lumpur')::date`, `completed_at = now()` and `credited_member_id = assignee_id`, and returns `workload_points`. |
+| `get_chore_contribution_totals(p_household_id uuid)` | `table (member_id uuid, completed_count integer, completed_points integer, outstanding_points integer)` | `stable`, member-only. Computes all-time totals regardless of any load window (§7.4). |
+
+### 5.3 Availability RPCs (00022)
+
+| RPC | Allowed transition | Who | Behaviour |
+|---|---|---|---|
+| `submit_availability(p_household_id uuid, p_start_date date, p_end_date date, p_mode text, p_reason text)` returns `uuid` | → `pending` | The member, for themselves only (`member_id := auth.uid()`) | Validates the dates, the mode, and that `other` has a reason (`22023`). |
+| `decide_availability(p_availability_id uuid, p_approve boolean)` | `pending` → `approved` / `rejected` | Owner/admin (`is_household_admin`) | Any other state gives `P0004`. Sets `decided_by` and `decided_at`. |
+| `withdraw_availability(p_availability_id uuid)` | `pending` / `approved` → `withdrawn` | The requesting member only | Idempotent when already `withdrawn`. `rejected` or `revoked` gives `P0004`. |
+| `revoke_availability(p_availability_id uuid)` | `approved` → `revoked` | Owner/admin | Idempotent when already `revoked`. Any other state gives `P0004`. Sets `decided_by` and `decided_at`. |
+
+### 5.4 Archive (00023)
+
+| RPC | Returns | Behaviour |
+|---|---|---|
+| `archive_chore(p_chore_id uuid)` | `integer` (open rows retired) | Owner/admin only. Locks the household, then the chore. Idempotent: an already archived chore returns 0. Sets `archived_at` and `archived_by`, and sets `retired_date = MYT today` on every open row of the chore, in one transaction. Completed rows are untouched. |
+
+**Not in this range:** any exchange RPC (D5) and any delete RPC (D2).
+
+## 6. Permission matrix
+
+| Action | Member | Owner/admin | Notes |
+|---|---|---|---|
+| Read chores, occurrences, availability, totals | ✔ | ✔ | RLS `is_household_member(household_id)` |
+| Create a chore | ✔ | ✔ | D1 |
+| Edit a chore definition | ✔ | ✔ | Archived chores refused |
+| Assign an unassigned occurrence (to anyone eligible) | ✔ | ✔ | |
+| Reassign **their own** open assignment | ✔ | ✔ | |
+| Reassign **another member's** open assignment (edit, assign or allocation) | ✘ | ✔ | D1 |
+| Complete an assignment | Assignee only | Assignee only | No completing on someone else's behalf |
+| Archive a chore (retires open rows) | ✘ | ✔ | D2 |
+| Submit their own availability | ✔ | ✔ | |
+| Approve or reject a pending request | ✘ | ✔ | |
+| Withdraw their own pending or approved request | ✔ | ✔ | |
+| Revoke an approved request | ✘ | ✔ | |
+| Insert, update or delete any Chores table directly | ✘ | ✘ | No grants (§8, 00020) |
+| Delete any Chores row | ✘ | ✘ | Not offered at all |
 
 ---
 
-## 7. Open decisions for Developer 01
+## 7. Concurrency
 
-1. **Who can create/edit chores?** Proposal assumes any household member may create and
-   edit (current UI affordance). Alternative: admin/owner only. Affects 00022's role
-   checks only.
-2. **Who can delete chores, and what does delete mean?** (a) soft archive
-   (`archived_at`), (b) delete open assignments + keep completed history, (c) admin-only
-   hard delete with FK blocking when history exists, (d) no delete at all. The client
-   contract needs `deleteChore` added whichever way (§1 gap 1).
-3. **Single or multiple assignees per occurrence?** Proposal enforces single
-   (partial unique on `(chore_id, due_date)` where open). Shared chores would need a
-   different key and a new engine rule — not proposed.
-4. **Availability approval workflow:** member-submits + admin-approves is proposed
-   (matches the engine's approved-only exclusion and the UI's pending example). Confirm,
-   including whether members may revoke their own approved periods.
-5. **Chore Exchange scope (Module 09):** excluded; confirm it stays out of 00020–00029.
-6. **Completed-assignment immutability:** assumed immutable (only `completed_date`
-   transitions once via RPC). Confirm no "un-complete" operation is ever needed.
-7. **`description` field:** the form collects it but the domain drops it. Either add a
-   nullable `description text` column to `chores` (+ RPC params) or remove the form field
-   to stop collecting data we discard.
-8. **Date windowing on `load()`:** should the repository contract gain an optional
-   occurrence window (bounding reads for long-lived households)? Client refactor, not
-   schema, but best settled alongside.
-9. **`approval_status` on assignments:** currently a dormant client-side field
-   ("future use"). Ship the column as proposed (nullable, unused) or drop it until the
-   approval workflow is specified?
+### 7.1 Household-first lock order
 
-## 8. Risks, assumptions, unresolved questions
+Every mutating RPC (and the leave trigger, through `manage_household_member`) takes its locks
+in this order:
 
-- **Assumption:** the allocation *suggestion* stays client-side (pure, derived). If
-  Developer 01 wants server-side allocation (e.g. to prevent stale-snapshot suggestions),
-  a `suggest_allocation` RPC duplicating the engine in SQL is a significant addition —
-  flagged, not proposed.
-- **Risk:** the reversed unique index on `household_members (user_id, household_id)`
-  adds a second unique constraint to a Core table. It is additive and non-breaking, but
-  it does touch a Core table's constraint set — called out explicitly for approval.
-- **Risk:** `complete_chore_assignment` takes `p_completion_date` from the client
-  (matching the client's MYT "today"). A malicious client could back/forward-date
-  completions within their own household. Impact is limited (points come from
-  `workload_points`, not the date; only the "overdue vs on-time" display changes). If
-  unacceptable, the RPC can pin `current_date` at UTC+8 server-side — decision needed.
-- **Assumption:** no household is ever large enough to need assignment pagination
-  server-side; revisit with evidence.
-- **Unresolved:** none blocking beyond §7.
+1. `public.households` row, `for update`. This is the Core statement used by the membership
+   RPCs.
+2. The membership re-check, after the lock.
+3. `public.chores` row, `for update`.
+4. `public.chore_assignments` row(s) for that chore, `for update`, ordered by `due_date`.
+5. `public.chore_availability` row, `for update` (availability RPCs take only steps 1, 2
+   and 5).
+
+The `household_id` used in step 1 is read from the target row without a lock. That is safe
+because `household_id` is immutable (guard trigger). Because every path locks the household
+first:
+- membership changes and Chores writes in the same household are serialised;
+- deadlock between them is impossible;
+- a removal can never race an assignment to the departing member.
+
+Households are small, so per-household serialisation costs nothing measurable.
+
+### 7.2 Concurrent writes, case by case
+
+| Race | Outcome |
+|---|---|
+| Two first-assignments of the same occurrence | The unique key plus `on conflict do nothing` leaves one row. The second caller then hits the stale check, because it expected no assignee but sees one, and gets `P0001`. |
+| Two completions or a retried completion | The row lock means the first wins and the second gets `P0003`. Points are awarded once. |
+| Completion vs archive | They are serialised by the household lock. Whichever commits first decides: completed or retired. The terminal check constraint makes both impossible together. |
+| Assignment vs the assignee leaving | Serialised by the household lock. Either the assignment commits and the leave trigger then releases it, or the leave commits and the assignment fails the membership check (`23503`). |
+| Assignment vs approval of the assignee's exclusion | Serialised by the household lock. Assignment re-checks `chores_member_excluded_on` after locking. |
+
+### 7.3 Stale-overwrite protection
+
+- **Occurrences** use the **expected assignee**. The client sends the assignee it saw when the
+  dialog opened (`expectedAssigneeId`; `null` means it saw the occurrence unassigned).
+  `assign_chore_occurrence` compares this with the locked row and rejects a mismatch with
+  `P0001`. The client then refetches. This is implemented now in the session-local repository
+  and the UI (assign dialog, allocation suggestion).
+- **Chore definitions** use `p_expected_updated_at`, the `updated_at` the client loaded.
+  `ChoresSnapshot` already carries chore rows. The Supabase repository will pass this value
+  when it is built, after the Core baseline, without changing the UI flow.
+- **Completion and availability transitions** are guarded by their state machines (§5.3,
+  §4): an action against a moved state fails with `P0003` or `P0004`.
+
+### 7.4 Windowed loading without incomplete totals
+
+- The session-local repository loads everything, so its totals are complete.
+- The Supabase repository will load occurrences only within a date window, for example
+  current week ±N weeks.
+- Fairness inputs and the contribution screen will then read
+  **`get_chore_contribution_totals`**, which aggregates all-time and ignores the window.
+- They will never sum the windowed rows.
+- History lists page separately.
+
+The client change is confined to the repository: `ChoresSnapshot` gains the totals.
+
+---
+
+## 8. Migration plan and dependency diagram
+
+Each file is self-contained. RLS and privileges are created **in the same file and
+transaction** as their tables, so no table ever exists without RLS.
+
+| File | Contents |
+|---|---|
+| **00020_chores_schema.sql** | <ul><li>The three tables, their constraints and indexes, and `set_updated_at` triggers.</li><li>The `chore_assignments_guard` trigger.</li><li>The `household_members_release_chores` trigger.</li><li>`alter table … enable row level security` and the three member-select policies.</li><li>`revoke all on … from public, anon, authenticated; grant select on … to authenticated;`.</li></ul> |
+| **00021_chores_rpc_core.sql** | <ul><li>Helpers §5.1.</li><li>`create_chore`, `update_chore`, `assign_chore_occurrence`, `complete_chore_assignment` and `get_chore_contribution_totals`, with grants.</li></ul> |
+| **00022_chores_rpc_availability.sql** | `submit_availability`, `decide_availability`, `withdraw_availability` and `revoke_availability`, with grants. |
+| **00023_chores_archive.sql** | `archive_chore`, with grants. |
+| **00024–00029** | Reserved for corrections. **No exchange migration.** |
+
+```
+ Core (deployed, unchanged)
+ ┌──────────────────────────────────────────────────────────────┐
+ │ 00001 profiles, households, household_members                │
+ │       (unique (household_id, user_id))                       │
+ │ 00002 set_updated_at()                                       │
+ │ 00003 is_household_member(uuid), is_household_admin(uuid)    │
+ │ 00005/00007 manage_household_member(), grant/revoke pattern  │
+ └───────────────┬──────────────────────────────────────────────┘
+                 ▼
+        00020_chores_schema  (tables + RLS + privileges + triggers)
+                 │
+                 ▼
+        00021_chores_rpc_core  (helpers + core RPCs)
+           │              │
+           ▼              ▼
+ 00022_availability   00023_archive
+ (uses 00021 lock      (uses 00021 lock
+  helper)               helper)
+                 ┆
+        00024–00029 reserved (no exchange)
+```
+
+Verification per file, to be written with the SQL:
+- **00020:** a cross-household FK insert fails; a second `(chore_id, due_date)` row fails;
+  UPDATE or DELETE of a completed row fails; deleting a membership succeeds, releases that
+  member's open rows, and cascades their availability; direct client INSERT fails on
+  privileges.
+- **00021:**
+  - Not authenticated gives `28000`; not a member gives `42501`.
+  - A second completion gives `P0003` and the points are unchanged.
+  - Two parallel assigns leave one row, and the loser gets `P0001`.
+  - A member reassigning another member's row gets `42501`.
+  - A recurrence mismatch gives `22023`.
+  - An excluded assignee gives `22023`.
+- **00022:** every allowed transition, plus a rejected example of each disallowed one.
+- **00023:** archive retires open rows, leaves completed rows unchanged, and is idempotent.
+
+Deployment stays with Developer 01 (manual, with dashboard verification), and
+`supabase/README.md` is updated per applied file.
+
+## 9. Repository contract (implemented in code)
+
+`src/chores/repository-types.ts` now states these rules, and the session-local repository
+enforces them (covered by `src/tests/chores-repository.test.ts`):
+- one permanent record per occurrence, and reassignment updates it in place;
+- `completeChore(scope, assignmentId)` takes no date;
+- `assignOccurrence` and `applyAllocation` accept `expectedAssigneeId`;
+- `archiveChore` retires open assignments (`retiredDate`);
+- `withdrawAvailability` (owner) and `revokeAvailability` (admin) replace the old single
+  "revoke";
+- `ChoresScope.canManage` is UI guidance only, and the server derives authority itself;
+- exchange methods are marked **SESSION-LOCAL ONLY**.
+
+Supabase repository integration waits for the hardened Core baseline.
+
+## 10. Open points for approval
+
+1. **`household_members_release_chores` trigger** on a Core table (§3.4). Approve it, or
+   choose the RPC-edit alternative.
+2. **`mode` column and its effect mapping** (Module 10, new since the first review, §3.3).
+3. **Account deletion:** `profiles` references `auth.users on delete cascade`, and Chores
+   references `profiles` without an action, so deleting an account with Chores history would
+   fail. Core has no account-deletion flow today. If one is added, decide between
+   `on delete set null` (shown as "Former member") and restricting the deletion.

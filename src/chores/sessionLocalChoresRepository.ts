@@ -19,6 +19,7 @@ import {
   rejectExchange as rejectExchangeInState,
   requestExchange as requestExchangeInState,
   revokeAvailability as revokeAvailabilityInState,
+  withdrawAvailability as withdrawAvailabilityInState,
   submitAvailability as submitAvailabilityInState,
   updateChore,
   type AvailabilityDraft,
@@ -59,8 +60,8 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
     return null
   }
 
-  /** The mutation context: internal state WITH the household member views. */
-  function stateWithMembers(): ChoresState {
+  /** The mutation context: internal state WITH the household member views and caller authority. */
+  function stateWithMembers(scope?: ChoresScope): ChoresState {
     const base =
       state ?? {
         members: [],
@@ -71,7 +72,12 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
         currentDate: loadedScope?.currentDate ?? '',
         currentUserId: loadedScope?.currentUserId ?? '',
       }
-    return { ...base, enforceCompletionOwnership: true, members: memberViews.map((m) => ({ id: m.userId, name: m.fullName })) }
+    return {
+      ...base,
+      enforceCompletionOwnership: true,
+      canManageChores: scope?.canManage === true,
+      members: memberViews.map((m) => ({ id: m.userId, name: m.fullName })),
+    }
   }
 
   return {
@@ -141,36 +147,36 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       memberViews = members
-      const outcome = updateChore(stateWithMembers(), choreId, draft)
+      const outcome = updateChore(stateWithMembers(scope), choreId, draft)
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }
     },
 
-    async archiveChore(scope, choreId, canManage = false): Promise<ChoresMutationResult> {
+    async archiveChore(scope, choreId, canManage): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
-      const outcome = archiveChoreInState({ ...stateWithMembers(), canManageChores: canManage }, choreId)
+      const outcome = archiveChoreInState({ ...stateWithMembers(scope), canManageChores: canManage ?? scope.canManage === true }, choreId)
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }
     },
 
-    async assignOccurrence(scope, choreId, assigneeId, dueDate, members, assignmentId): Promise<ChoresMutationResult> {
-      const error = requireScope(scope)
-      if (error !== null) return { ok: false, message: error }
-      memberViews = members
-      const outcome = applyAssignmentToState(stateWithMembers(), choreId, assigneeId, dueDate, assignmentId ?? nextDemoId('asgn'))
-      if (!outcome.ok) return outcome
-      state = outcome.next
-      return { ok: true }
-    },
-
-    async applyAllocation(scope, result, dueDate, members, assignmentId): Promise<ChoresMutationResult> {
+    async assignOccurrence(scope, choreId, assigneeId, dueDate, members, assignmentId, expectedAssigneeId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       memberViews = members
-      const outcome = applyAllocationToState(stateWithMembers(), result, dueDate, assignmentId ?? nextDemoId('asgn'))
+      const outcome = applyAssignmentToState(stateWithMembers(scope), choreId, assigneeId, dueDate, assignmentId ?? nextDemoId('asgn'), expectedAssigneeId)
+      if (!outcome.ok) return outcome
+      state = outcome.next
+      return { ok: true }
+    },
+
+    async applyAllocation(scope, result, dueDate, members, assignmentId, expectedAssigneeId): Promise<ChoresMutationResult> {
+      const error = requireScope(scope)
+      if (error !== null) return { ok: false, message: error }
+      memberViews = members
+      const outcome = applyAllocationToState(stateWithMembers(scope), result, dueDate, assignmentId ?? nextDemoId('asgn'), expectedAssigneeId)
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }
@@ -208,10 +214,19 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       return { ok: true }
     },
 
-    async revokeAvailability(scope, availabilityId, actingMemberId): Promise<ChoresMutationResult> {
+    async withdrawAvailability(scope, availabilityId, actingMemberId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
-      const outcome = revokeAvailabilityInState(stateWithMembers(), availabilityId, actingMemberId)
+      const outcome = withdrawAvailabilityInState(stateWithMembers(scope), availabilityId, actingMemberId)
+      if (!outcome.ok) return outcome
+      state = outcome.next
+      return { ok: true }
+    },
+
+    async revokeAvailability(scope, availabilityId): Promise<ChoresMutationResult> {
+      const error = requireScope(scope)
+      if (error !== null) return { ok: false, message: error }
+      const outcome = revokeAvailabilityInState(stateWithMembers(scope), availabilityId)
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }

@@ -1,5 +1,27 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Developer 01 schema review changes (Developer 03, 2026-12-06)
+
+Applied Developer 01's review of the Chores database proposal. No SQL migration files were created, and Supabase integration still waits for the hardened Core baseline. Chore Exchange stays session-local and is excluded from 00020–00029.
+
+- **Code changes:**
+  - **One permanent record per occurrence:** reassignment updates the existing open record (same id). Completed and retired records cannot be reassigned.
+  - **Archive** retires open assignments (`retiredDate`) instead of deleting them.
+  - **Permissions:** members cannot reallocate another member's assignment (edit, assign or allocation); that needs owner/admin.
+  - **Stale writes:** `expectedAssigneeId` rejects them.
+  - **Availability:**
+    - States are pending/approved/rejected/withdrawn/revoked.
+    - The member can withdraw their own request.
+    - Admin can revoke an approved request.
+  - `approvalStatus` is dropped. `ChoresScope.canManage` comes from the household role.
+- **Docs:**
+  - `docs/CHORES_DATABASE_DESIGN_PROPOSAL.md` (revision 2): schema, lifecycle, RPC signatures, permission matrix, locking, and migration dependency diagram.
+  - `docs/CHORES_SCHEMA_REQUIREMENTS.md` rewritten to match.
+- **Open for approval:**
+  - the member-leave trigger on `household_members`;
+  - the Lifestyle Mode `mode` column;
+  - account-deletion behaviour.
+
 ## Module 09 — Chore Exchange redesign (Developer 03, 2026-12-06)
 
 Same branch as Module 10 (`feature/chores-lifestyle-mode`). Session-local only.
@@ -26,7 +48,7 @@ Branch `feature/chores-lifestyle-mode`, based on PR #7 (`fix/chores-core-9277baf
 - **Verification:** lint PASS; typecheck PASS; tests PASS (548/548); build PASS (existing large-chunk warning); `git diff --check` PASS. No manual browser verification performed yet.
 - **Not done:** per-mode penalty values, mode-based reduction of already-assigned chores, and persistence (awaits the approved schema).
 
-_Last updated: 2026-12-06 (Module 10 — Student Lifestyle Mode)_
+_Last updated: 2026-12-06 (Developer 01 schema review changes)_
 
 ## Chores audit remediation review (2026-12-06)
 

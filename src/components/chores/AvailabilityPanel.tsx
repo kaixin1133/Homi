@@ -23,6 +23,9 @@ export interface AvailabilityPanelProps {
   canDecideNote: string
   onSubmit: (draft: AvailabilityDraft) => MaybePromise<MutationResult>
   onDecide: (availabilityId: string, approved: boolean) => MaybePromise<MutationResult>
+  /** The current user withdraws their own request. */
+  onWithdraw: (availabilityId: string) => MaybePromise<MutationResult>
+  /** Owner/admin revokes another member's approved request. */
   onRevoke: (availabilityId: string) => MaybePromise<MutationResult>
 }
 
@@ -30,15 +33,16 @@ const STATUS_PILL: Record<string, { label: string; variant: 'pending' | 'complet
   pending: { label: 'Waiting for approval', variant: 'pending' },
   approved: { label: 'Approved', variant: 'completed' },
   rejected: { label: 'Rejected', variant: 'overdue' },
-  revoked: { label: 'Revoked', variant: 'attention' },
+  withdrawn: { label: 'Withdrawn', variant: 'attention' },
+  revoked: { label: 'Revoked by admin', variant: 'attention' },
 }
 
 /**
  * Availability management (Phase 4) with student lifestyle modes (Module 10):
  * members request a mode for a date range (Exam/Assignment = lighter load,
- * Semester break/Internship-Away = no new chores), admins approve or reject,
- * members revoke their own. Only APPROVED periods affect the fair-allocation
- * engine.
+ * Semester break/Internship-Away/Other = no new chores), admins approve or
+ * reject, members withdraw their own, admins revoke approved ones. Only
+ * APPROVED periods affect the fair-allocation engine.
  */
 export function AvailabilityPanel({
   requests,
@@ -51,6 +55,7 @@ export function AvailabilityPanel({
   canDecideNote,
   onSubmit,
   onDecide,
+  onWithdraw,
   onRevoke,
 }: AvailabilityPanelProps) {
   const [startDate, setStartDate] = useState('')
@@ -89,13 +94,21 @@ export function AvailabilityPanel({
     return outcome
   }
 
+  const handleWithdraw = async (availabilityId: string): Promise<MutationResult> => {
+    const outcome = await onWithdraw(availabilityId)
+    setError(outcome.ok ? null : outcome.message)
+    return outcome
+  }
+
   const handleRevoke = async (availabilityId: string): Promise<MutationResult> => {
     const outcome = await onRevoke(availabilityId)
     setError(outcome.ok ? null : outcome.message)
     return outcome
   }
 
-  const pendingFromOthers = requests.filter((r) => r.memberId !== currentUserId && (r.status ?? (r.approved ? 'approved' : 'pending')) === 'pending')
+  const statusOf = (r: DemoAvailability): string => r.status ?? (r.approved ? 'approved' : 'pending')
+  const pendingFromOthers = requests.filter((r) => r.memberId !== currentUserId && statusOf(r) === 'pending')
+  const approvedFromOthers = requests.filter((r) => r.memberId !== currentUserId && statusOf(r) === 'approved')
 
   return (
     <div className="space-y-4">
@@ -158,7 +171,7 @@ export function AvailabilityPanel({
                 name="You"
                 isOwn
                 onDecide={handleDecide}
-                onRevoke={handleRevoke}
+                onWithdraw={handleWithdraw}
                 showDecide={false}
               />
             ))}
@@ -169,7 +182,7 @@ export function AvailabilityPanel({
       {canDecide ? (
         <ChorePanel label="Requests to review">
           <p className="mb-2 text-xs text-[var(--chores-text-faint)]">{canDecideNote}</p>
-          {pendingFromOthers.length === 0 ? (
+          {pendingFromOthers.length === 0 && approvedFromOthers.length === 0 ? (
             <ChoreEmpty
               title="Nothing waiting on you"
               description="Members' lifestyle mode requests land here for a yes or no."
@@ -184,8 +197,18 @@ export function AvailabilityPanel({
                   name={memberName(r.memberId)}
                   isOwn={false}
                   onDecide={handleDecide}
+                  showDecide
+                />
+              ))}
+              {approvedFromOthers.map((r) => (
+                <AvailabilityRow
+                  key={r.id}
+                  request={r}
+                  name={memberName(r.memberId)}
+                  isOwn={false}
+                  onDecide={handleDecide}
                   onRevoke={handleRevoke}
-                  showDecide={r.status === 'pending'}
+                  showDecide={false}
                 />
               ))}
             </ul>
@@ -202,7 +225,6 @@ export function AvailabilityPanel({
                   name={memberName(r.memberId)}
                   isOwn={false}
                   onDecide={handleDecide}
-                  onRevoke={handleRevoke}
                   showDecide={false}
                 />
               ))}
@@ -225,6 +247,7 @@ function AvailabilityRow({
   isOwn,
   showDecide,
   onDecide,
+  onWithdraw,
   onRevoke,
 }: {
   request: DemoAvailability
@@ -232,8 +255,12 @@ function AvailabilityRow({
   isOwn: boolean
   showDecide: boolean
   onDecide: (availabilityId: string, approved: boolean) => MaybePromise<MutationResult>
-  onRevoke: (availabilityId: string) => MaybePromise<MutationResult>
+  /** Own rows only: withdraw a pending or approved request. */
+  onWithdraw?: (availabilityId: string) => MaybePromise<MutationResult>
+  /** Admin rows only: revoke another member's approved request. */
+  onRevoke?: (availabilityId: string) => MaybePromise<MutationResult>
 }): ReactElement {
+  const state = request.status ?? (request.approved ? 'approved' : 'pending')
   const status = STATUS_PILL[request.status ?? (request.approved ? 'approved' : 'pending')] ?? STATUS_PILL.pending!
   const modeLabel = getAvailabilityModeLabel(request) ?? 'Time away'
   return (
@@ -272,10 +299,19 @@ function AvailabilityRow({
             </ChoreButton>
           </>
         )}
-        {isOwn && request.status !== 'revoked' && request.status !== 'rejected' && (
+        {isOwn && onWithdraw !== undefined && (state === 'pending' || state === 'approved') && (
           <ChoreButton
             variant="ghost"
-            aria-label="Revoke your request"
+            aria-label="Withdraw your request"
+            onClick={() => void onWithdraw(request.id)}
+          >
+            Withdraw
+          </ChoreButton>
+        )}
+        {!isOwn && onRevoke !== undefined && state === 'approved' && (
+          <ChoreButton
+            variant="ghost"
+            aria-label={`Revoke ${name}'s approved request`}
             onClick={() => void onRevoke(request.id)}
           >
             Revoke

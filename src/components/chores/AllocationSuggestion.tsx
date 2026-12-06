@@ -15,7 +15,9 @@ export interface AllocationSuggestionProps {
   memberName: (memberId: string) => string
   currentDate: string
   onSuggest: (choreId: string, dueDate: string) => AllocationResult
-  onApply: (result: AllocationResult, dueDate: string) => MaybePromise<MutationResult>
+  /** Open assignee of the occurrence right now (null = none), captured at suggestion time. */
+  getOpenAssigneeId?: (choreId: string, dueDate: string) => string | null
+  onApply: (result: AllocationResult, dueDate: string, expectedAssigneeId?: string | null) => MaybePromise<MutationResult>
 }
 
 /**
@@ -31,6 +33,7 @@ export function AllocationSuggestion({
   memberName,
   currentDate,
   onSuggest,
+  getOpenAssigneeId,
   onApply,
 }: AllocationSuggestionProps) {
   const [choreId, setChoreId] = useState('')
@@ -38,6 +41,8 @@ export function AllocationSuggestion({
   const [result, setResult] = useState<AllocationResult | null>(null)
   const [applied, setApplied] = useState<string | null>(null)
   const [applyError, setApplyError] = useState<string | null>(null)
+  // Who held the occurrence when the suggestion was made (stale-write guard).
+  const [seenAssigneeId, setSeenAssigneeId] = useState<string | null | undefined>(undefined)
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
@@ -45,11 +50,12 @@ export function AllocationSuggestion({
     setApplyError(null)
     if (choreId === '') return
     setResult(onSuggest(choreId, dueDate))
+    setSeenAssigneeId(getOpenAssigneeId?.(choreId, dueDate))
   }
 
   const handleApply = async (): Promise<void> => {
     if (result === null) return
-    const outcome = await onApply(result, dueDate)
+    const outcome = await onApply(result, dueDate, seenAssigneeId)
     if (outcome.ok) {
       setApplied(result.assignedMemberId!)
       setApplyError(null)

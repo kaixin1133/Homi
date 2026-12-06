@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useChoresDemoState, type ChoreDraft, type MutationResult, type UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
-import { ChoresPageContext, type ChoresPageContextValue, type Overlay } from './chores-page-context'
+import { ChoresPageContext, openAssigneeId, type ChoresPageContextValue, type Overlay } from './chores-page-context'
 
 /**
  * Holds the household chore state and the overlay (create/edit/detail) state
@@ -55,7 +55,13 @@ export function ChoresPageProvider({
       openDetail: (assignmentId: string) => setOverlay({ kind: 'detail', assignmentId }),
       openArchiveConfirm: (choreId: string) => setOverlay({ kind: 'archive-confirm', choreId }),
       openAssign: (choreId: string, dueDate: string, missed: boolean) =>
-        setOverlay({ kind: 'assign', choreId, dueDate, missed }),
+        setOverlay({
+          kind: 'assign',
+          choreId,
+          dueDate,
+          missed,
+          expectedAssigneeId: openAssigneeId(chores.state.assignments, choreId, dueDate),
+        }),
       closeOverlay: () => setOverlay({ kind: 'none' }),
       submitDraft,
       completeChore,
@@ -69,7 +75,7 @@ export function ChoresPageProvider({
       },
       assignTo: async (memberId: string): Promise<MutationResult> => {
         if (overlay.kind !== 'assign') return { ok: false, message: 'Nothing to assign.' }
-        const result = await chores.assignOccurrence(overlay.choreId, memberId, overlay.dueDate)
+        const result = await chores.assignOccurrence(overlay.choreId, memberId, overlay.dueDate, overlay.expectedAssigneeId)
         setMutationError(result.ok ? null : result.message)
         return result
       },

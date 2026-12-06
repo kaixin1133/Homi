@@ -705,14 +705,18 @@ describe('Availability management (Phase 4)', () => {
     if (approveButton !== undefined) {
       await user.click(approveButton)
     }
-    // Ben can revoke his own request (his demo approved period also offers
-    // revoke — target the newest, the just-submitted one).
-    const revokeButtons = screen.getAllByRole('button', { name: /revoke your request/i })
-    await user.click(revokeButtons[revokeButtons.length - 1]!)
-    // The own row flips to Revoked (exact pill text; the form notice also
-    // says "waiting for approval", so match the pill in the own row list).
+    // Ben can withdraw his own request (his demo approved period also offers
+    // withdraw — target the newest, the just-submitted one).
+    const withdrawButtons = screen.getAllByRole('button', { name: /withdraw your request/i })
+    await user.click(withdrawButtons[withdrawButtons.length - 1]!)
     await waitFor(() => {
-      expect(screen.getByText('Revoked')).toBeInTheDocument()
+      expect(screen.getByText('Withdrawn')).toBeInTheDocument()
+    })
+    // Admin (demo: everyone) can revoke another member's APPROVED request:
+    // Dev's request was approved above.
+    await user.click(screen.getByRole('button', { name: /revoke dev's approved request/i }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /revoke dev's approved request/i })).not.toBeInTheDocument()
     })
   })
 })

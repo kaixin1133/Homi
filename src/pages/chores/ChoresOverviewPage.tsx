@@ -16,7 +16,7 @@ import {
 } from '../../components/chores'
 import { ChoreButton, ChoreSheet, ChoreAvatar } from '../../components/chores/ui'
 import '../../components/chores/ui/chores.css'
-import { useChoresPage, filterChoreCards, collapseRecurringOpenCards } from './chores-page-context'
+import { useChoresPage, filterChoreCards, collapseRecurringOpenCards, openAssigneeId } from './chores-page-context'
 import { ChoresPageProvider } from './ChoresPageProvider'
 import { WeekView } from './WeekView'
 import type { ChoreFormValues } from '../../types/chores-ui'
@@ -464,6 +464,7 @@ function NextSection() {
         memberName={chores.memberName}
         currentDate={chores.state.currentDate}
         onSuggest={chores.suggestAllocation}
+        getOpenAssigneeId={(choreId, dueDate) => openAssigneeId(chores.state.assignments, choreId, dueDate)}
         onApply={applyAllocation}
       />
     </div>
@@ -510,6 +511,7 @@ function TeamSection() {
         }
         onSubmit={(draft) => chores.submitAvailability(draft)}
         onDecide={(id, approved) => chores.decideAvailability(id, approved)}
+        onWithdraw={(id) => chores.withdrawAvailability(id)}
         onRevoke={(id) => chores.revokeAvailability(id)}
       />
     </div>

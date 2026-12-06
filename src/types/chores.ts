@@ -84,10 +84,20 @@ export interface ChoreAssignment {
   completedDate: ChoreDateOnly | null
   /** Immutable contribution beneficiary captured when completion is recorded. */
   creditedMemberId?: string | null
-  /** Future use: how the assignment was made. */
+  /** How the assignment was made (manual assign vs allocation engine). */
   source?: ChoreAssignmentSource
-  /** Future use: approval state for manual overrides. */
-  approvalStatus?: 'pending' | 'approved' | 'rejected'
+  /**
+   * MYT date the OPEN assignment was retired because its chore was archived;
+   * null/absent while active. A retired record is kept (one permanent record
+   * per occurrence) but carries no outstanding workload and cannot be
+   * reassigned, completed or exchanged. Completed records are never retired.
+   */
+  retiredDate?: ChoreDateOnly | null
+}
+
+/** True while the assignment is neither completed nor retired. */
+export function isAssignmentOpen(assignment: Pick<ChoreAssignment, 'completedDate' | 'retiredDate'>): boolean {
+  return assignment.completedDate === null && assignment.retiredDate == null
 }
 
 /**
@@ -113,11 +123,12 @@ export interface ChoreAvailability {
   /** Free text: an optional note, or the required reason when mode is 'other'. */
   reason?: string
   /**
-   * Workflow state (Phase 4): pending until an admin/owner decides; revoked
-   * by the owning member. `approved` mirrors the decision for the engine and
-   * stays authoritative for allocation.
+   * Workflow state: pending until an admin/owner decides (approved/rejected);
+   * `withdrawn` = the owning member withdrew it (pending or approved);
+   * `revoked` = an admin/owner revoked an approved period. `approved` mirrors
+   * the state for the engine: true only while status is 'approved'.
    */
-  status?: 'pending' | 'approved' | 'rejected' | 'revoked'
+  status?: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'revoked'
 }
 
 /**
