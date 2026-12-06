@@ -1,5 +1,23 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Chores database proposal — review corrections (2026-12-06, documentation only)
+
+Revision 2.1 corrects three issues found during the final design review:
+
+- **D1 locking:** clarified that an AFTER DELETE trigger runs after the membership row is
+  locked. The caller must acquire the household lock before DELETE. Future multi-household
+  account deletion must lock household ids in deterministic ascending UUID order first.
+- **D3 account deletion:** scoped the no-profile-FK decision to Chores. Existing Core references
+  from `households.created_by` and `household_invitations.created_by` can still block profile
+  deletion and need a separate Core account-deletion policy.
+- **Completion integrity:** added the proposed database CHECK requiring completed rows to have
+  a non-null `assignee_id` equal to `credited_member_id`, plus migration verification cases.
+
+The matching schema requirements were updated. This is a documentation-only correction on
+`docs/chores-database-revision-2-final`. The frozen Chores implementation, PR #7, existing
+Core migrations, Supabase state and all other branches remain unchanged. No SQL was executed,
+no migration was created, and no deployment or persistence integration was authorised.
+
 ## Chores database Revision 2 — final clarification (Developer 03, 2026-12-06, docs only)
 
 Branch `docs/chores-database-revision-2-final`, created from `baa40a2`. The reviewed implementation (`feature/chores-lifestyle-mode` @ `baa40a2`) and PR #7 are unchanged. No migrations, SQL execution, deployment or persistence.
