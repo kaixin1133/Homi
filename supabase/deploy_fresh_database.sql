@@ -1287,4 +1287,999 @@ begin
   return hid;
 end $$;
 
+
+-- MIGRATION 00020_chores_schema.sql
+-- Homi migration 00020: Chores schema (Developer 03).
+--
+-- Approved design: docs/CHORES_DATABASE_DESIGN_PROPOSAL.md, Revision 2 final
+-- clarification (branch docs/chores-database-revision-2-final @ b19d219),
+-- approved by Developer 01 with decisions D1 (departure trigger), D2 (Lifestyle
+-- Mode) and D3 (history without profile foreign keys).
+--
+-- This migration creates the tables, constraints, indexes, triggers, RLS and
+-- privileges TOGETHER, so no Chores table ever exists without RLS.
+-- Chore Exchange is deliberately NOT part of 00020-00029.
+--
+-- Uniform lock order for every Chores write path and the D1 trigger
+-- (same household-first protocol as the Core membership RPCs in 00007):
+--   1. public.households row (for update)
+--   2. membership re-check after the lock
+--   3. public.chores row
+--   4. public.chore_assignments rows (ordered by due_date)
+--   5. public.chore_availability row
+-- No Chores path locks a later step before an earlier one, so Chores writes
+-- and Core membership changes in one household cannot deadlock each other.
+--
+-- Person columns (created_by, archived_by, assignee_id, credited_member_id,
+-- decided_by) hold AUTH user ids WITHOUT a foreign key to profiles (D3):
+-- completed history must survive membership removal and future account
+-- deletion. Write-time integrity is enforced by the RPCs (00021-00023), which
+-- require a CURRENT household member; clients have no write privileges.
+
+-- ---------------------------------------------------------------------------
+-- Tables
+-- ---------------------------------------------------------------------------
+
+create table public.chores (
+  id                 uuid primary key default gen_random_uuid(),
+  household_id       uuid not null references public.households (id),
+  title              text not null check (char_length(btrim(title)) between 1 and 80),
+  description        text check (description is null
+                                 or char_length(btrim(description)) between 1 and 500),
+  workload_points    integer not null check (workload_points >= 0),
+  start_date         date not null,
+  recurrence_pattern text not null
+    check (recurrence_pattern in ('one-time', 'daily', 'weekly', 'monthly')),
+  archived_at        timestamptz,
+  archived_by        uuid,
+  created_by         uuid not null,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  constraint chores_id_household_uq unique (id, household_id),
+  constraint chores_archive_pair_ck check ((archived_at is null) = (archived_by is null))
+);
+create index chores_household_idx on public.chores (household_id) where archived_at is null;
+
+comment on table public.chores is
+  'Chore definitions. Soft archive only (archived_at). Person columns hold auth user ids without profile FKs (D3).';
+
+-- One PERMANENT record per occurrence (chore_id, due_date). Records are
+-- created lazily on first assignment; reassignment updates the open record.
+-- States: open (both terminal columns null), completed, retired.
+create table public.chore_assignments (
+  id                 uuid primary key default gen_random_uuid(),
+  household_id       uuid not null,
+  chore_id           uuid not null,
+  due_date           date not null,
+  assignee_id        uuid,
+  workload_points    integer not null check (workload_points >= 0),
+  source             text not null default 'manual' check (source in ('manual', 'automatic')),
+  completed_date     date,
+  completed_at       timestamptz,
+  credited_member_id uuid,
+  retired_date       date,
+  created_by         uuid not null,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  constraint chore_assignments_occurrence_uq unique (chore_id, due_date),
+  constraint chore_assignments_chore_fk foreign key (chore_id, household_id)
+    references public.chores (id, household_id),
+  constraint chore_assignments_terminal_ck
+    check (completed_date is null or retired_date is null),
+  constraint chore_assignments_completion_ck
+    check ((completed_date is null) = (completed_at is null)
+       and (completed_date is null) = (credited_member_id is null))
+);
+create index chore_assignments_household_due_idx
+  on public.chore_assignments (household_id, due_date);
+create index chore_assignments_open_assignee_idx
+  on public.chore_assignments (household_id, assignee_id)
+  where completed_date is null and retired_date is null;
+create index chore_assignments_credit_idx
+  on public.chore_assignments (household_id, credited_member_id)
+  where completed_date is not null;
+
+comment on table public.chore_assignments is
+  'One permanent record per chore occurrence. Completed and retired rows are immutable; credited_member_id is the permanent contribution attribution.';
+
+-- Availability / Student Lifestyle Mode (D2). Only status = approved affects
+-- assignment. exam/assignment = reduced load (client-side +30 allocation
+-- penalty, never stored); semester-break/away/other/NULL = excluded.
+create table public.chore_availability (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null,
+  member_id    uuid not null,
+  start_date   date not null,
+  end_date     date not null,
+  mode         text check (mode in ('exam', 'assignment', 'semester-break', 'away', 'other')),
+  reason       text check (reason is null or char_length(btrim(reason)) between 1 and 120),
+  status       text not null default 'pending'
+    check (status in ('pending', 'approved', 'rejected', 'withdrawn', 'revoked')),
+  decided_by   uuid,
+  decided_at   timestamptz,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  -- References the EXISTING Core unique (household_id, user_id) from 00001;
+  -- no Core constraint is added. Removal of the membership removes the rows.
+  constraint chore_availability_member_fk foreign key (household_id, member_id)
+    references public.household_members (household_id, user_id) on delete cascade,
+  constraint chore_availability_dates_ck check (end_date >= start_date),
+  constraint chore_availability_other_reason_ck
+    check (mode is distinct from 'other' or reason is not null),
+  constraint chore_availability_decision_pair_ck
+    check ((decided_by is null) = (decided_at is null))
+);
+create index chore_availability_household_idx
+  on public.chore_availability (household_id, status);
+create index chore_availability_member_idx
+  on public.chore_availability (household_id, member_id, start_date, end_date)
+  where status = 'approved';
+
+comment on table public.chore_availability is
+  'Availability requests with Student Lifestyle Mode. Only approved rows affect assignment.';
+
+-- ---------------------------------------------------------------------------
+-- updated_at maintenance (Core 00002 function)
+-- ---------------------------------------------------------------------------
+
+create trigger chores_set_updated_at
+  before update on public.chores
+  for each row execute function public.set_updated_at();
+create trigger chore_assignments_set_updated_at
+  before update on public.chore_assignments
+  for each row execute function public.set_updated_at();
+create trigger chore_availability_set_updated_at
+  before update on public.chore_availability
+  for each row execute function public.set_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- Guard triggers (defence in depth; clients have no write privileges)
+-- Guard trigger names sort before *_set_updated_at, so guards fire first.
+-- ---------------------------------------------------------------------------
+
+-- Chores: never deleted; identity immutable; archived chores immutable.
+create function public.chores_guard()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'CHORE_DELETE_FORBIDDEN' using errcode = '42501';
+  end if;
+  if new.id <> old.id or new.household_id <> old.household_id
+     or new.created_by <> old.created_by or new.created_at <> old.created_at then
+    raise exception 'CHORE_IDENTITY_IMMUTABLE' using errcode = '42501';
+  end if;
+  if old.archived_at is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+  end if;
+  return new;
+end $$;
+create trigger chores_guard_row
+  before update or delete on public.chores
+  for each row execute function public.chores_guard();
+
+-- Occurrences: never deleted; identity immutable; completed and retired rows
+-- fully immutable (points can never be re-awarded or moved); due_date may
+-- change only while open and only for a one-time chore.
+create function public.chore_assignments_guard()
+returns trigger language plpgsql set search_path = '' as $$
+declare v_pattern text;
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'CHORE_OCCURRENCE_DELETE_FORBIDDEN' using errcode = '42501';
+  end if;
+  if new.id <> old.id or new.household_id <> old.household_id or new.chore_id <> old.chore_id
+     or new.created_by <> old.created_by or new.created_at <> old.created_at then
+    raise exception 'CHORE_OCCURRENCE_IDENTITY_IMMUTABLE' using errcode = '42501';
+  end if;
+  if old.completed_date is not null or old.retired_date is not null then
+    raise exception 'CHORE_OCCURRENCE_IMMUTABLE' using errcode = 'P0001';
+  end if;
+  if new.due_date <> old.due_date then
+    select c.recurrence_pattern into v_pattern from public.chores c where c.id = old.chore_id;
+    if v_pattern is distinct from 'one-time' then
+      raise exception 'CHORE_OCCURRENCE_DATE_IMMUTABLE' using errcode = 'P0001';
+    end if;
+  end if;
+  return new;
+end $$;
+create trigger chore_assignments_guard_row
+  before update or delete on public.chore_assignments
+  for each row execute function public.chore_assignments_guard();
+
+-- Availability: identity immutable. DELETE is NOT guarded, because the
+-- membership foreign key cascade must always be able to remove these rows
+-- (removal must never be blocked); clients have no DELETE privilege.
+create function public.chore_availability_guard()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.id <> old.id or new.household_id <> old.household_id or new.member_id <> old.member_id
+     or new.created_at <> old.created_at then
+    raise exception 'CHORE_AVAILABILITY_IDENTITY_IMMUTABLE' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+create trigger chore_availability_guard_row
+  before update on public.chore_availability
+  for each row execute function public.chore_availability_guard();
+
+-- ---------------------------------------------------------------------------
+-- D1: release a departing member's OPEN assignments
+-- ---------------------------------------------------------------------------
+-- The only client deletion path for household_members is the Core RPC
+-- manage_household_member (00007: direct DELETE privileges revoked). That RPC
+-- locks the household row (00007 line 114) before the membership row, then
+-- deletes it, so this trigger runs with the household lock ALREADY HELD: the
+-- re-acquisition below is a no-op on that path and preserves the
+-- household-first order. The trigger only UPDATEs open Chores rows (no FK
+-- from chore_assignments to memberships or profiles), raises nothing of its
+-- own, and therefore cannot prevent the removal. Completed and retired rows
+-- are untouched; availability rows are removed by the FK cascade.
+create function public.chores_release_departed_member()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.households where id = old.household_id for update;
+
+  update public.chore_assignments
+     set assignee_id = null
+   where household_id   = old.household_id
+     and assignee_id    = old.user_id
+     and completed_date is null
+     and retired_date   is null;
+  return null;
+end $$;
+create trigger household_members_release_chores
+  after delete on public.household_members
+  for each row execute function public.chores_release_departed_member();
+
+-- ---------------------------------------------------------------------------
+-- RLS (members read their household's rows, including former members'
+-- history) and privileges (SELECT only; all writes through RPCs)
+-- ---------------------------------------------------------------------------
+
+alter table public.chores enable row level security;
+alter table public.chore_assignments enable row level security;
+alter table public.chore_availability enable row level security;
+
+create policy "chores_select_member" on public.chores
+  for select to authenticated
+  using (public.is_household_member(household_id));
+
+create policy "chore_assignments_select_member" on public.chore_assignments
+  for select to authenticated
+  using (public.is_household_member(household_id));
+
+create policy "chore_availability_select_member" on public.chore_availability
+  for select to authenticated
+  using (public.is_household_member(household_id));
+
+revoke all on public.chores, public.chore_assignments, public.chore_availability
+  from public, anon, authenticated;
+grant select on public.chores, public.chore_assignments, public.chore_availability
+  to authenticated;
+
+-- Trigger functions are never client APIs.
+revoke all on function public.chores_guard() from public, anon, authenticated;
+revoke all on function public.chore_assignments_guard() from public, anon, authenticated;
+revoke all on function public.chore_availability_guard() from public, anon, authenticated;
+revoke all on function public.chores_release_departed_member() from public, anon, authenticated;
+
+
+-- MIGRATION 00021_chores_rpc_core.sql
+-- Homi migration 00021: Chores helpers and core RPCs (Developer 03).
+--
+-- Depends on 00020 (tables) and Core 00003 helpers is_household_member(uuid)
+-- / is_household_admin(uuid). Every RPC: security definer, empty search path,
+-- identity from auth.uid() only, household-first lock + membership re-check
+-- (chores_lock_household), then the lock order documented in 00020.
+--
+-- Error codes (same families as Core):
+--   28000 not authenticated          42501 not authorised
+--   22023 invalid input / assignee unavailable / not an occurrence
+--   23503 assignee not a household member
+--   P0001 stale write                P0002 not found
+--   P0003 already completed          P0004 archived / retired / wrong state
+
+-- ---------------------------------------------------------------------------
+-- Internal helpers (no client EXECUTE)
+-- ---------------------------------------------------------------------------
+
+-- Household-first lock (same statement as Core 00007) and membership
+-- re-check AFTER the lock. Under READ COMMITTED each statement takes a new
+-- snapshot, so a removal that committed while this call waited for the lock
+-- is visible here and the caller is refused.
+create function public.chores_lock_household(p_household uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.households where id = p_household for update;
+  if not found then
+    raise exception 'HOUSEHOLD_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if not public.is_household_member(p_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+end $$;
+
+-- Server-side recurrence check mirroring src/utils/chores/recurrence.ts:
+-- every occurrence is anchored to the start date; weekly = multiples of 7
+-- days; monthly = same day-of-month clamped to the month length (PostgreSQL
+-- date + interval 'n months' clamps the same way).
+create function public.chores_occurs_on(p_start date, p_pattern text, p_date date)
+returns boolean language sql immutable set search_path = '' as $$
+  select case
+    when p_start is null or p_date is null or p_date < p_start then false
+    when p_pattern = 'one-time' then p_date = p_start
+    when p_pattern = 'daily' then true
+    when p_pattern = 'weekly' then (p_date - p_start) % 7 = 0
+    when p_pattern = 'monthly' then
+      (p_start + make_interval(months =>
+         (extract(year from p_date)::integer * 12 + extract(month from p_date)::integer)
+       - (extract(year from p_start)::integer * 12 + extract(month from p_start)::integer)
+      ))::date = p_date
+    else false
+  end
+$$;
+
+-- True when an APPROVED excluded-effect period covers the date (D2):
+-- NULL (legacy), semester-break, away, other. exam/assignment are reduced
+-- load only and never block assignment.
+create function public.chores_member_excluded_on(p_household uuid, p_member uuid, p_date date)
+returns boolean language sql stable set search_path = '' as $$
+  select exists (
+    select 1 from public.chore_availability a
+     where a.household_id = p_household
+       and a.member_id = p_member
+       and a.status = 'approved'
+       and p_date between a.start_date and a.end_date
+       and (a.mode is null or a.mode in ('semester-break', 'away', 'other'))
+  )
+$$;
+
+-- Today's calendar date in Asia/Kuala_Lumpur, independent of the session
+-- TimeZone setting. now() is fixed for the transaction.
+create function public.chores_today_myt()
+returns date language sql stable set search_path = '' as $$
+  select (now() at time zone 'Asia/Kuala_Lumpur')::date
+$$;
+
+-- Trims leading/trailing whitespace (including tabs/newlines) and maps empty
+-- text to null.
+create function public.chores_clean_text(p_value text)
+returns text language sql immutable set search_path = '' as $$
+  select nullif(regexp_replace(p_value, '^\s+|\s+$', '', 'g'), '')
+$$;
+
+-- Field rules shared by create_chore and update_chore (mirrors
+-- src/utils/chores/form.ts and operations.ts getChoreDraftError).
+create function public.chores_assert_chore_fields(
+  p_title text, p_description text, p_workload_points integer,
+  p_start_date date, p_recurrence_pattern text)
+returns void language plpgsql immutable set search_path = '' as $$
+begin
+  if p_title is null or char_length(p_title) > 80 then
+    raise exception 'INVALID_CHORE_TITLE' using errcode = '22023';
+  end if;
+  if p_description is not null and char_length(p_description) > 500 then
+    raise exception 'INVALID_CHORE_DESCRIPTION' using errcode = '22023';
+  end if;
+  if p_workload_points is null or p_workload_points < 0 then
+    raise exception 'INVALID_WORKLOAD_POINTS' using errcode = '22023';
+  end if;
+  if p_start_date is null then
+    raise exception 'INVALID_CHORE_DATE' using errcode = '22023';
+  end if;
+  if p_recurrence_pattern is null
+     or p_recurrence_pattern not in ('one-time', 'daily', 'weekly', 'monthly') then
+    raise exception 'INVALID_RECURRENCE' using errcode = '22023';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- create_chore
+-- ---------------------------------------------------------------------------
+-- Any member. Inserts the chore and, when an assignee is given, its first
+-- occurrence (due on the start date) in one transaction. The assignee must be
+-- a current member and not excluded on the start date.
+create function public.create_chore(
+  p_household_id uuid,
+  p_title text,
+  p_description text,
+  p_workload_points integer,
+  p_start_date date,
+  p_recurrence_pattern text,
+  p_assignee_id uuid default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_title text := public.chores_clean_text(p_title);
+  v_description text := public.chores_clean_text(p_description);
+  v_chore_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_household_id is null then
+    raise exception 'INVALID_HOUSEHOLD' using errcode = '22023';
+  end if;
+  perform public.chores_assert_chore_fields(
+    v_title, v_description, p_workload_points, p_start_date, p_recurrence_pattern);
+
+  perform public.chores_lock_household(p_household_id);
+
+  if p_assignee_id is not null then
+    if not exists (select 1 from public.household_members
+                    where household_id = p_household_id and user_id = p_assignee_id) then
+      raise exception 'ASSIGNEE_NOT_A_MEMBER' using errcode = '23503';
+    end if;
+    if public.chores_member_excluded_on(p_household_id, p_assignee_id, p_start_date) then
+      raise exception 'ASSIGNEE_UNAVAILABLE' using errcode = '22023';
+    end if;
+  end if;
+
+  insert into public.chores
+    (household_id, title, description, workload_points, start_date, recurrence_pattern, created_by)
+  values
+    (p_household_id, v_title, v_description, p_workload_points, p_start_date, p_recurrence_pattern, auth.uid())
+  returning id into v_chore_id;
+
+  if p_assignee_id is not null then
+    insert into public.chore_assignments
+      (household_id, chore_id, due_date, assignee_id, workload_points, source, created_by)
+    values
+      (p_household_id, v_chore_id, p_start_date, p_assignee_id, p_workload_points, 'manual', auth.uid());
+  end if;
+
+  return v_chore_id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- update_chore
+-- ---------------------------------------------------------------------------
+-- Any member edits the definition. Stale edits are refused (expected
+-- updated_at). Open occurrences take the new points and assignee; moving
+-- ANOTHER member's open occurrence requires owner/admin; the new assignee
+-- must be a current member and not excluded on each affected due date. A
+-- one-time chore's open occurrence moves to the new date. Completed and
+-- retired occurrences are never touched.
+create function public.update_chore(
+  p_chore_id uuid,
+  p_title text,
+  p_description text,
+  p_workload_points integer,
+  p_start_date date,
+  p_recurrence_pattern text,
+  p_assignee_id uuid,
+  p_expected_updated_at timestamptz)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_title text := public.chores_clean_text(p_title);
+  v_description text := public.chores_clean_text(p_description);
+  v_household uuid;
+  v_chore public.chores;
+  v_reschedule boolean;
+  v_is_admin boolean;
+  v_row public.chore_assignments;
+  v_due date;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_expected_updated_at is null then
+    raise exception 'EXPECTED_VERSION_REQUIRED' using errcode = '22023';
+  end if;
+  perform public.chores_assert_chore_fields(
+    v_title, v_description, p_workload_points, p_start_date, p_recurrence_pattern);
+
+  select household_id into v_household from public.chores where id = p_chore_id;
+  if v_household is null then
+    raise exception 'CHORE_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select * into v_chore from public.chores where id = p_chore_id for update;
+
+  if v_chore.archived_at is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+  end if;
+  if v_chore.updated_at <> p_expected_updated_at then
+    raise exception 'STALE_CHORE' using errcode = 'P0001';
+  end if;
+  if p_assignee_id is not null and not exists (
+       select 1 from public.household_members
+        where household_id = v_household and user_id = p_assignee_id) then
+    raise exception 'ASSIGNEE_NOT_A_MEMBER' using errcode = '23503';
+  end if;
+
+  v_reschedule := v_chore.recurrence_pattern = 'one-time' and p_recurrence_pattern = 'one-time';
+  v_is_admin := public.is_household_admin(v_household);
+
+  for v_row in
+    select * from public.chore_assignments
+     where chore_id = v_chore.id and completed_date is null and retired_date is null
+     order by due_date
+     for update
+  loop
+    v_due := case when v_reschedule then p_start_date else v_row.due_date end;
+    if v_row.assignee_id is distinct from p_assignee_id
+       and v_row.assignee_id is not null
+       and v_row.assignee_id <> auth.uid()
+       and not v_is_admin then
+      raise exception 'NOT_AUTHORISED_REALLOCATION' using errcode = '42501';
+    end if;
+    if p_assignee_id is not null
+       and (v_row.assignee_id is distinct from p_assignee_id or v_due <> v_row.due_date)
+       and public.chores_member_excluded_on(v_household, p_assignee_id, v_due) then
+      raise exception 'ASSIGNEE_UNAVAILABLE' using errcode = '22023';
+    end if;
+  end loop;
+
+  update public.chores
+     set title = v_title,
+         description = v_description,
+         workload_points = p_workload_points,
+         start_date = p_start_date,
+         recurrence_pattern = p_recurrence_pattern
+   where id = v_chore.id;
+
+  update public.chore_assignments
+     set assignee_id = p_assignee_id,
+         workload_points = p_workload_points,
+         due_date = case when v_reschedule then p_start_date else due_date end
+   where chore_id = v_chore.id and completed_date is null and retired_date is null;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- assign_chore_occurrence (serves assignOccurrence and applyAllocation)
+-- ---------------------------------------------------------------------------
+-- One permanent record per occurrence: updates the existing open record in
+-- place, or creates it on first assignment. Completed/retired occurrences are
+-- refused. p_check_expected = true compares the caller's last-seen assignee
+-- (p_expected_assignee_id, null = "I saw it unassigned") with the locked row
+-- (stale-write protection). Reallocating ANOTHER member's open occurrence
+-- requires owner/admin. A date that is not an occurrence of the current
+-- recurrence is accepted only when its record already exists (an earlier,
+-- validated commitment kept after a recurrence edit, as in the client).
+create function public.assign_chore_occurrence(
+  p_chore_id uuid,
+  p_due_date date,
+  p_assignee_id uuid,
+  p_source text default 'manual',
+  p_check_expected boolean default false,
+  p_expected_assignee_id uuid default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_chore public.chores;
+  v_row public.chore_assignments;
+  v_exists boolean;
+  v_current uuid;
+  v_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_due_date is null or p_assignee_id is null
+     or p_source is null or p_source not in ('manual', 'automatic')
+     or p_check_expected is null then
+    raise exception 'INVALID_ASSIGNMENT' using errcode = '22023';
+  end if;
+
+  select household_id into v_household from public.chores where id = p_chore_id;
+  if v_household is null then
+    raise exception 'CHORE_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select * into v_chore from public.chores where id = p_chore_id for update;
+  if v_chore.archived_at is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+  end if;
+
+  select * into v_row from public.chore_assignments
+   where chore_id = v_chore.id and due_date = p_due_date
+   for update;
+  v_exists := found;
+
+  if v_exists then
+    if v_row.completed_date is not null then
+      raise exception 'ALREADY_COMPLETED' using errcode = 'P0003';
+    end if;
+    if v_row.retired_date is not null then
+      raise exception 'OCCURRENCE_RETIRED' using errcode = 'P0004';
+    end if;
+    v_current := v_row.assignee_id;
+  else
+    v_current := null;
+  end if;
+
+  if p_check_expected and v_current is distinct from p_expected_assignee_id then
+    raise exception 'STALE_ASSIGNMENT' using errcode = 'P0001';
+  end if;
+  if not v_exists
+     and not public.chores_occurs_on(v_chore.start_date, v_chore.recurrence_pattern, p_due_date) then
+    raise exception 'NOT_AN_OCCURRENCE' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.household_members
+                  where household_id = v_household and user_id = p_assignee_id) then
+    raise exception 'ASSIGNEE_NOT_A_MEMBER' using errcode = '23503';
+  end if;
+  if public.chores_member_excluded_on(v_household, p_assignee_id, p_due_date) then
+    raise exception 'ASSIGNEE_UNAVAILABLE' using errcode = '22023';
+  end if;
+  if v_current is not null and v_current <> p_assignee_id and v_current <> auth.uid()
+     and not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED_REALLOCATION' using errcode = '42501';
+  end if;
+
+  if v_exists then
+    update public.chore_assignments
+       set assignee_id = p_assignee_id,
+           workload_points = v_chore.workload_points,
+           source = p_source
+     where id = v_row.id;
+    return v_row.id;
+  end if;
+
+  insert into public.chore_assignments
+    (household_id, chore_id, due_date, assignee_id, workload_points, source, created_by)
+  values
+    (v_household, v_chore.id, p_due_date, p_assignee_id, v_chore.workload_points, p_source, auth.uid())
+  on conflict (chore_id, due_date) do nothing
+  returning id into v_id;
+  if v_id is null then
+    -- Unreachable while the household lock is held; defensive only.
+    raise exception 'STALE_ASSIGNMENT' using errcode = 'P0001';
+  end if;
+  return v_id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- complete_chore_assignment
+-- ---------------------------------------------------------------------------
+-- Assignee only. Exactly-once: a second completion raises P0003 and changes
+-- nothing. The completion date is generated server-side in Asia/Kuala_Lumpur;
+-- the client sends no date. credited_member_id fixes the attribution.
+create function public.complete_chore_assignment(p_assignment_id uuid)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_chore_id uuid;
+  v_archived timestamptz;
+  v_row public.chore_assignments;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id, chore_id into v_household, v_chore_id
+    from public.chore_assignments where id = p_assignment_id;
+  if v_household is null then
+    raise exception 'ASSIGNMENT_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select archived_at into v_archived from public.chores where id = v_chore_id for share;
+  select * into v_row from public.chore_assignments where id = p_assignment_id for update;
+
+  if v_row.completed_date is not null then
+    raise exception 'ALREADY_COMPLETED' using errcode = 'P0003';
+  end if;
+  if v_row.retired_date is not null or v_archived is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = 'P0004';
+  end if;
+  if v_row.assignee_id is distinct from auth.uid() then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+
+  update public.chore_assignments
+     set completed_date = public.chores_today_myt(),
+         completed_at = now(),
+         credited_member_id = v_row.assignee_id
+   where id = v_row.id;
+  return v_row.workload_points;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- get_chore_contribution_totals
+-- ---------------------------------------------------------------------------
+-- All-time totals for the household, independent of any client load window.
+-- Completed points are grouped by credited_member_id, so FORMER members'
+-- history stays included; outstanding points cover open, assigned rows.
+create function public.get_chore_contribution_totals(p_household_id uuid)
+returns table (member_id uuid, completed_count integer, completed_points integer, outstanding_points integer)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_household_id is null or not public.is_household_member(p_household_id) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  return query
+  with done as (
+    select a.credited_member_id as uid,
+           count(*)::integer as cnt,
+           coalesce(sum(a.workload_points), 0)::integer as pts
+      from public.chore_assignments a
+     where a.household_id = p_household_id and a.completed_date is not null
+     group by a.credited_member_id
+  ), open_work as (
+    select a.assignee_id as uid,
+           coalesce(sum(a.workload_points), 0)::integer as pts
+      from public.chore_assignments a
+     where a.household_id = p_household_id
+       and a.completed_date is null and a.retired_date is null
+       and a.assignee_id is not null
+     group by a.assignee_id
+  )
+  select coalesce(d.uid, o.uid), coalesce(d.cnt, 0), coalesce(d.pts, 0), coalesce(o.pts, 0)
+    from done d
+    full join open_work o on o.uid = d.uid
+   order by 1;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Privileges: helpers are internal; RPCs are callable by authenticated only.
+-- ---------------------------------------------------------------------------
+
+revoke all on function public.chores_lock_household(uuid) from public, anon, authenticated;
+revoke all on function public.chores_occurs_on(date, text, date) from public, anon, authenticated;
+revoke all on function public.chores_member_excluded_on(uuid, uuid, date) from public, anon, authenticated;
+revoke all on function public.chores_today_myt() from public, anon, authenticated;
+revoke all on function public.chores_clean_text(text) from public, anon, authenticated;
+revoke all on function public.chores_assert_chore_fields(text, text, integer, date, text) from public, anon, authenticated;
+
+revoke all on function public.create_chore(uuid, text, text, integer, date, text, uuid) from public, anon, authenticated;
+revoke all on function public.update_chore(uuid, text, text, integer, date, text, uuid, timestamptz) from public, anon, authenticated;
+revoke all on function public.assign_chore_occurrence(uuid, date, uuid, text, boolean, uuid) from public, anon, authenticated;
+revoke all on function public.complete_chore_assignment(uuid) from public, anon, authenticated;
+revoke all on function public.get_chore_contribution_totals(uuid) from public, anon, authenticated;
+
+grant execute on function
+  public.create_chore(uuid, text, text, integer, date, text, uuid),
+  public.update_chore(uuid, text, text, integer, date, text, uuid, timestamptz),
+  public.assign_chore_occurrence(uuid, date, uuid, text, boolean, uuid),
+  public.complete_chore_assignment(uuid),
+  public.get_chore_contribution_totals(uuid)
+to authenticated;
+
+
+-- MIGRATION 00022_chores_rpc_availability.sql
+-- Homi migration 00022: Chores availability / Student Lifestyle Mode RPCs
+-- (Developer 03). Depends on 00020 (chore_availability) and 00021
+-- (chores_lock_household, chores_clean_text).
+--
+-- State machine:
+--   submit:   -> pending                         (the member, for themselves)
+--   decide:   pending -> approved | rejected     (owner/admin)
+--   withdraw: pending | approved -> withdrawn    (the requesting member)
+--   revoke:   approved -> revoked                (owner/admin)
+-- Lock order: household (+ membership re-check) -> availability row.
+-- Approval never reassigns existing open occurrences; it affects later
+-- assignments (server-side exclusion check in 00021).
+
+-- ---------------------------------------------------------------------------
+-- submit_availability
+-- ---------------------------------------------------------------------------
+-- Mode NULL = legacy time away (excluded). 'other' requires a reason; for the
+-- named modes the reason is an optional note (max 120 characters).
+create function public.submit_availability(
+  p_household_id uuid,
+  p_start_date date,
+  p_end_date date,
+  p_mode text,
+  p_reason text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_reason text := public.chores_clean_text(p_reason);
+  v_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_household_id is null then
+    raise exception 'INVALID_HOUSEHOLD' using errcode = '22023';
+  end if;
+  if p_start_date is null or p_end_date is null or p_end_date < p_start_date then
+    raise exception 'INVALID_AVAILABILITY_DATES' using errcode = '22023';
+  end if;
+  if p_mode is not null
+     and p_mode not in ('exam', 'assignment', 'semester-break', 'away', 'other') then
+    raise exception 'INVALID_LIFESTYLE_MODE' using errcode = '22023';
+  end if;
+  if v_reason is not null and char_length(v_reason) > 120 then
+    raise exception 'INVALID_AVAILABILITY_REASON' using errcode = '22023';
+  end if;
+  if p_mode = 'other' and v_reason is null then
+    raise exception 'AVAILABILITY_REASON_REQUIRED' using errcode = '22023';
+  end if;
+
+  perform public.chores_lock_household(p_household_id);
+
+  insert into public.chore_availability
+    (household_id, member_id, start_date, end_date, mode, reason)
+  values
+    (p_household_id, auth.uid(), p_start_date, p_end_date, p_mode, v_reason)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- decide_availability (owner/admin; pending only)
+-- ---------------------------------------------------------------------------
+create function public.decide_availability(p_availability_id uuid, p_approve boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_row public.chore_availability;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_approve is null then
+    raise exception 'INVALID_DECISION' using errcode = '22023';
+  end if;
+  select household_id into v_household from public.chore_availability where id = p_availability_id;
+  if v_household is null then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  if not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  select * into v_row from public.chore_availability where id = p_availability_id for update;
+  if not found then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if v_row.status <> 'pending' then
+    raise exception 'AVAILABILITY_NOT_PENDING' using errcode = 'P0004';
+  end if;
+
+  update public.chore_availability
+     set status = case when p_approve then 'approved' else 'rejected' end,
+         decided_by = auth.uid(),
+         decided_at = now()
+   where id = v_row.id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- withdraw_availability (the requesting member; pending or approved)
+-- ---------------------------------------------------------------------------
+-- Idempotent when already withdrawn. decided_by/decided_at keep the original
+-- admin decision (if any).
+create function public.withdraw_availability(p_availability_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_row public.chore_availability;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id into v_household from public.chore_availability where id = p_availability_id;
+  if v_household is null then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select * into v_row from public.chore_availability where id = p_availability_id for update;
+  if not found then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if v_row.member_id <> auth.uid() then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  if v_row.status = 'withdrawn' then
+    return;
+  end if;
+  if v_row.status not in ('pending', 'approved') then
+    raise exception 'AVAILABILITY_NOT_ACTIVE' using errcode = 'P0004';
+  end if;
+
+  update public.chore_availability set status = 'withdrawn' where id = v_row.id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- revoke_availability (owner/admin; approved only)
+-- ---------------------------------------------------------------------------
+-- Idempotent when already revoked.
+create function public.revoke_availability(p_availability_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_row public.chore_availability;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id into v_household from public.chore_availability where id = p_availability_id;
+  if v_household is null then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  if not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  select * into v_row from public.chore_availability where id = p_availability_id for update;
+  if not found then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if v_row.status = 'revoked' then
+    return;
+  end if;
+  if v_row.status <> 'approved' then
+    raise exception 'AVAILABILITY_NOT_APPROVED' using errcode = 'P0004';
+  end if;
+
+  update public.chore_availability
+     set status = 'revoked', decided_by = auth.uid(), decided_at = now()
+   where id = v_row.id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Privileges
+-- ---------------------------------------------------------------------------
+
+revoke all on function public.submit_availability(uuid, date, date, text, text) from public, anon, authenticated;
+revoke all on function public.decide_availability(uuid, boolean) from public, anon, authenticated;
+revoke all on function public.withdraw_availability(uuid) from public, anon, authenticated;
+revoke all on function public.revoke_availability(uuid) from public, anon, authenticated;
+
+grant execute on function
+  public.submit_availability(uuid, date, date, text, text),
+  public.decide_availability(uuid, boolean),
+  public.withdraw_availability(uuid),
+  public.revoke_availability(uuid)
+to authenticated;
+
+
+-- MIGRATION 00023_chores_archive.sql
+-- Homi migration 00023: Chores soft archive (Developer 03).
+-- Depends on 00020 (tables, chores_guard) and 00021 (chores_lock_household,
+-- chores_today_myt). Soft archive only; there is no delete RPC.
+
+-- ---------------------------------------------------------------------------
+-- archive_chore (owner/admin)
+-- ---------------------------------------------------------------------------
+-- One-way and idempotent: an already archived chore returns 0. Retires every
+-- OPEN occurrence (retired_date = today in MYT) and then archives the chore,
+-- in one transaction. Completed history is untouched. Lock order: household
+-- (+ membership re-check) -> chore -> open occurrences ordered by due_date.
+-- Returns the number of occurrences retired.
+create function public.archive_chore(p_chore_id uuid)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_chore public.chores;
+  v_retired integer;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id into v_household from public.chores where id = p_chore_id;
+  if v_household is null then
+    raise exception 'CHORE_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  if not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  select * into v_chore from public.chores where id = p_chore_id for update;
+  if v_chore.archived_at is not null then
+    return 0;
+  end if;
+
+  perform 1 from public.chore_assignments
+   where chore_id = v_chore.id and completed_date is null and retired_date is null
+   order by due_date
+   for update;
+
+  -- Retire first: chores_guard makes an archived chore immutable afterwards.
+  update public.chore_assignments
+     set retired_date = public.chores_today_myt()
+   where chore_id = v_chore.id and completed_date is null and retired_date is null;
+  get diagnostics v_retired = row_count;
+
+  update public.chores
+     set archived_at = now(), archived_by = auth.uid()
+   where id = v_chore.id;
+  return v_retired;
+end $$;
+
+revoke all on function public.archive_chore(uuid) from public, anon, authenticated;
+grant execute on function public.archive_chore(uuid) to authenticated;
+
 COMMIT;

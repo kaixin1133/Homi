@@ -1,5 +1,29 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Chores database migrations 00020–00023 (Developer 03, 2026-12-07)
+
+Branch `feature/chores-database-migrations` from `origin/main` `9277baf`, authorised by Developer 01 after the Revision 2 design approval (D1–D3).
+- **Migrations authored, not executed on Supabase, not deployed:**
+  - `00020_chores_schema.sql`: tables, guards, D1 trigger, RLS and privileges.
+  - `00021_chores_rpc_core.sql`: helpers and core RPCs.
+  - `00022_chores_rpc_availability.sql`
+  - `00023_chores_archive.sql`
+- **Bundle and manifest:**
+  - Bundle regenerated: 11 migrations.
+  - Manifest: the 7 Core hashes are unchanged; 4 Chores hashes added, listed under `notDeployed`; bundle hash updated.
+- **Tests and docs:**
+  - `src/tests/migrations.test.ts` updated, with Chores static checks.
+  - New `supabase/tests/chores_behavioral_tests.sql`.
+  - `supabase/README.md` documents the migrations.
+- **Local disposable validation** (PGlite / PostgreSQL 19 in WASM, scratch only):
+  - All migrations compile.
+  - Core behavioural tests still pass.
+  - Chores behavioural tests pass.
+  - Bundle and individual-migration catalogues are identical.
+  - Three deliberate rule-breaks were each caught.
+  - Multi-session concurrency and hosted Supabase are not tested.
+- **Unchanged:** the frontend (still session-local), PRs #4, #5 and #7, and the Chores branches. No Supabase persistence.
+
 Last updated: 6 December 2026 — Prompt 06 final test correction (intermittent deferred-promise race in a loading-state test).
 
 ## Prompt 06 final test correction (2026-12-06)

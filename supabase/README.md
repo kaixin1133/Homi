@@ -2,6 +2,31 @@
 
 Seven initial migrations were manually deployed and subsequently exercised by genuine A/B/C sequential Supabase sessions. **Never replay the initial migrations or generated fresh-install bundle on the intended project.** Applied SQL is immutable; current source hashes are in [the manifest](../docs/DATABASE_MIGRATION_MANIFEST.json). This document describes the final cumulative result through 00007, not intermediate historical grants in 00003/00005.
 
+## Chores migrations 00020–00023 — authored for review, NOT deployed
+
+Developer 03 authored these from the approved Chores design (Revision 2 final, decisions D1–D3 approved by Developer 01). **They have not been executed on Supabase and are not authorised for deployment.** Chore Exchange is excluded, and 00024–00029 stay reserved. Everything above this section describes the deployed Core (00001–00007) and is unchanged.
+
+| File | Contents |
+|---|---|
+| 00020_chores_schema.sql | Tables `chores`, `chore_assignments`, `chore_availability`, plus constraints, indexes, `set_updated_at` triggers and guard triggers (no deletes; completed and retired occurrences immutable). Also the D1 trigger `household_members_release_chores`, RLS (member SELECT policies) and privileges (SELECT only), all in one migration. |
+| 00021_chores_rpc_core.sql | Internal helpers (`chores_lock_household`, `chores_occurs_on`, `chores_member_excluded_on`, `chores_today_myt`, `chores_clean_text`, `chores_assert_chore_fields`), plus RPCs `create_chore`, `update_chore`, `assign_chore_occurrence`, `complete_chore_assignment` and `get_chore_contribution_totals` |
+| 00022_chores_rpc_availability.sql | `submit_availability`, `decide_availability`, `withdraw_availability`, `revoke_availability` |
+| 00023_chores_archive.sql | `archive_chore` (soft archive; retires open occurrences) |
+
+Key rules:
+- **One permanent record per occurrence:** `UNIQUE (chore_id, due_date)`. Reassignment updates the open record in place.
+- **Completion is exactly once,** and the date is generated server-side in Asia/Kuala_Lumpur.
+- **Household-first locking with membership re-check** in every write. This is the same lock statement as the Core membership RPCs.
+- **Stale-write protection:** expected assignee, or expected `updated_at` for chore edits.
+- **Server-side recurrence and exclusion checks** on create, edit and assignment.
+- **Owner/admin** for reallocating another member's occurrence, approving, rejecting, revoking and archiving.
+- **Person columns** store auth user ids without `profiles` FKs (D3), so completed history survives departure and future account deletion.
+- **The availability FK** references the existing Core `unique (household_id, user_id)` with `ON DELETE CASCADE`. No Core constraint or Core migration is modified.
+
+**For a future authorised deployment on the existing project,** apply only 00020–00023, in order, never the fresh-install bundle. The bundle (`deploy_fresh_database.sql`) was regenerated to include them, for fresh-install and local testing only.
+
+**Local evidence:** `supabase/tests/chores_behavioral_tests.sql` runs after `tests/local_bootstrap.sql` and all migrations on a disposable database, and rolls back. It is single-session; true multi-session concurrency is not exercised.
+
 ## Schema and identities
 
 | Resource | Purpose and integrity |

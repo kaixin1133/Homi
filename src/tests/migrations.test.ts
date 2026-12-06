@@ -26,7 +26,7 @@ const read = (path: string) =>
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
 
-  it('contains the seven expected sequential migrations', () => {
+  it('contains the seven Core migrations and the four Chores migrations (00020-00023)', () => {
     expect(files).toEqual([
       '00001_core_tables.sql',
       '00002_updated_at_triggers.sql',
@@ -35,6 +35,10 @@ describe('SQL migration files', () => {
       '00005_security_corrections.sql',
       '00006_hardened_profile_trigger.sql',
       '00007_database_recovery.sql',
+      '00020_chores_schema.sql',
+      '00021_chores_rpc_core.sql',
+      '00022_chores_rpc_availability.sql',
+      '00023_chores_archive.sql',
     ])
   })
 
@@ -159,6 +163,9 @@ describe('full seven-migration sequence simulation (fresh install)', () => {
         'households.households_update_admin',
         'profiles.profiles_select_own_or_housemate',
         'profiles.profiles_update_own',
+        'chores.chores_select_member',
+        'chore_assignments.chore_assignments_select_member',
+        'chore_availability.chore_availability_select_member',
       ].sort(),
     )
   })
@@ -416,7 +423,7 @@ describe('deployment bundle (deploy_fresh_database.sql, 02D)', () => {
     expect(bundle).toContain('source of truth')
   })
 
-  it('contains all seven migrations verbatim, in dependency order', () => {
+  it('contains all migrations verbatim, in dependency order', () => {
     const order = [
       '00001_core_tables.sql',
       '00002_updated_at_triggers.sql',
@@ -425,6 +432,10 @@ describe('deployment bundle (deploy_fresh_database.sql, 02D)', () => {
       '00005_security_corrections.sql',
       '00006_hardened_profile_trigger.sql',
       '00007_database_recovery.sql',
+      '00020_chores_schema.sql',
+      '00021_chores_rpc_core.sql',
+      '00022_chores_rpc_availability.sql',
+      '00023_chores_archive.sql',
     ]
     let cursor = -1
     for (const f of order) {
@@ -512,7 +523,7 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
   }
   const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 
-  it('lists all seven immutable migrations plus the bundle in the manifest', () => {
+  it('lists the seven immutable Core migrations, the four Chores migrations and the bundle in the manifest', () => {
     const migrationEntries = manifest.files.filter((f) => f.path.startsWith('supabase/migrations/'))
     expect(migrationEntries.map((f) => f.path)).toEqual([
       'supabase/migrations/00001_core_tables.sql',
@@ -522,6 +533,10 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00005_security_corrections.sql',
       'supabase/migrations/00006_hardened_profile_trigger.sql',
       'supabase/migrations/00007_database_recovery.sql',
+      'supabase/migrations/00020_chores_schema.sql',
+      'supabase/migrations/00021_chores_rpc_core.sql',
+      'supabase/migrations/00022_chores_rpc_availability.sql',
+      'supabase/migrations/00023_chores_archive.sql',
     ])
     expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
   })
@@ -539,6 +554,105 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       const worktree = readFileSync(join(process.cwd(), path), 'utf8')
       expect(worktree.replace(/\r\n/g, '\n')).toBe(blob.replace(/\r\n/g, '\n'))
     }
+  })
+})
+
+/**
+ * Chores migrations 00020-00023 (Developer 03): STATIC checks of the approved
+ * design. Behaviour is exercised separately by
+ * supabase/tests/chores_behavioral_tests.sql on a disposable database.
+ */
+describe('Chores migrations 00020-00023 (static)', () => {
+  const schema = read('00020_chores_schema.sql')
+  const all = ['00020_chores_schema.sql', '00021_chores_rpc_core.sql', '00022_chores_rpc_availability.sql', '00023_chores_archive.sql']
+    .map((f) => read(f))
+    .join('\n')
+  const functionBlocks = all.split(/(?=create function )/).filter((b) => b.startsWith('create function '))
+
+  it('creates the three tables with RLS, select-only privileges and member policies in the same migration', () => {
+    for (const table of ['chores', 'chore_assignments', 'chore_availability']) {
+      expect(schema).toContain(`create table public.${table} (`)
+      expect(schema).toContain(`alter table public.${table} enable row level security`)
+      expect(schema).toMatch(new RegExp(`create policy "${table}_select_member" on public\\.${table}\\s+for select to authenticated\\s+using \\(public\\.is_household_member\\(household_id\\)\\)`))
+    }
+    expect(schema).toContain('revoke all on public.chores, public.chore_assignments, public.chore_availability\n  from public, anon, authenticated;')
+    expect(schema).toContain('grant select on public.chores, public.chore_assignments, public.chore_availability\n  to authenticated;')
+    expect(all).not.toMatch(/grant (insert|update|delete)[^;]*on public\.chore/)
+  })
+
+  it('enforces one permanent record per occurrence and the composite household FK', () => {
+    expect(schema).toContain('constraint chore_assignments_occurrence_uq unique (chore_id, due_date)')
+    expect(schema).not.toMatch(/unique index[^;]*chore_assignments[^;]*where/)
+    expect(schema).toContain('foreign key (chore_id, household_id)\n    references public.chores (id, household_id)')
+    expect(schema).toContain('check (completed_date is null or retired_date is null)')
+  })
+
+  it('uses the approved availability FK onto the EXISTING Core unique key and adds no Core constraint', () => {
+    expect(schema).toContain('foreign key (household_id, member_id)\n    references public.household_members (household_id, user_id) on delete cascade')
+    expect(all).not.toMatch(/alter table public\.(household_members|households|profiles)/)
+    // Only the availability FK cascades; history never cascades away.
+    expect((all.match(/on delete cascade/g) ?? []).length).toBe(1)
+  })
+
+  it('stores person columns without profile foreign keys (D3)', () => {
+    expect(all).not.toMatch(/references public\.profiles/)
+  })
+
+  it('releases a departing member\'s open occurrences with an AFTER DELETE trigger that locks the household first (D1)', () => {
+    const fn = schema.slice(schema.indexOf('create function public.chores_release_departed_member()'))
+    expect(fn).toContain('security definer set search_path = \'\'')
+    expect(fn.indexOf('from public.households where id = old.household_id for update'))
+      .toBeLessThan(fn.indexOf('update public.chore_assignments'))
+    expect(fn).toContain('and completed_date is null\n     and retired_date   is null')
+    expect(schema).toContain('create trigger household_members_release_chores\n  after delete on public.household_members\n  for each row execute function public.chores_release_departed_member();')
+  })
+
+  it('makes completed and retired occurrences immutable and never deletable', () => {
+    const guard = schema.slice(schema.indexOf('create function public.chore_assignments_guard()'))
+    expect(guard).toContain("if tg_op = 'DELETE' then")
+    expect(guard).toContain('if old.completed_date is not null or old.retired_date is not null then')
+  })
+
+  it('declares every function security definer or plain with an empty search path', () => {
+    expect(functionBlocks.length).toBe(20)
+    for (const block of functionBlocks) {
+      expect(block).toMatch(/set search_path = ''/)
+    }
+  })
+
+  it('locks the household first and re-checks membership in every client RPC', () => {
+    const rpcs = ['create_chore', 'update_chore', 'assign_chore_occurrence', 'complete_chore_assignment',
+      'submit_availability', 'decide_availability', 'withdraw_availability', 'revoke_availability', 'archive_chore']
+    for (const name of rpcs) {
+      const block = functionBlocks.find((b) => b.startsWith(`create function public.${name}(`))!
+      expect(block).toContain('security definer')
+      expect(block).toContain("if auth.uid() is null then\n    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';")
+      expect(block).toContain('perform public.chores_lock_household(')
+      expect(all).toMatch(new RegExp(`revoke all on function public\\.${name}\\([^)]*\\) from public, anon, authenticated;`))
+    }
+    const lock = functionBlocks.find((b) => b.startsWith('create function public.chores_lock_household('))!
+    expect(lock.indexOf('for update')).toBeLessThan(lock.indexOf('public.is_household_member(p_household)'))
+  })
+
+  it('generates the completion date server-side in Asia/Kuala_Lumpur and takes no date argument', () => {
+    expect(all).toContain("select (now() at time zone 'Asia/Kuala_Lumpur')::date")
+    expect(all).toContain('create function public.complete_chore_assignment(p_assignment_id uuid)')
+    expect(all).toContain("raise exception 'ALREADY_COMPLETED' using errcode = 'P0003'")
+  })
+
+  it('grants client EXECUTE only on the ten approved RPCs, never on helpers or trigger functions', () => {
+    const granted = [...all.matchAll(/grant execute on function([\s\S]*?)to authenticated;/g)]
+      .flatMap((m) => [...m[1].matchAll(/public\.(\w+)\(/g)].map((x) => x[1]))
+      .sort()
+    expect(granted).toEqual([
+      'archive_chore', 'assign_chore_occurrence', 'complete_chore_assignment', 'create_chore',
+      'decide_availability', 'get_chore_contribution_totals', 'revoke_availability',
+      'submit_availability', 'update_chore', 'withdraw_availability',
+    ])
+  })
+
+  it('keeps Chore Exchange out of 00020-00029', () => {
+    expect(all).not.toMatch(/create (table|function) public\.\w*exchange/i)
   })
 })
 
