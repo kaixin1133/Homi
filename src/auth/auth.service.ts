@@ -1,6 +1,7 @@
 import type { AuthError, AuthErrorCode, SignUpInput, SignInInput, SignUpResult, SignInResult } from './auth.types'
 import type { PublicProfile } from '../types/database'
 import { getSupabase } from '../services/supabase'
+import type { User } from '@supabase/supabase-js'
 
 /**
  * Thin adapters over the shared Supabase client. All classification happens
@@ -8,7 +9,13 @@ import { getSupabase } from '../services/supabase'
  * are never surfaced to the UI (they may contain provider detail).
  */
 
-function classifyAuthError(error: unknown): AuthError {
+export function classifyAuthError(error: unknown): AuthError {
+  // Preserve our safe classified errors without trusting arbitrary SDK messages.
+  if (typeof error === 'object' && error !== null && 'code' in error && 'message' in error) {
+    const code = String(error.code) as AuthErrorCode
+    const safe = AUTH_MESSAGES[code]
+    if (typeof safe === 'string') return { code, message: safe }
+  }
   // Supabase returns plain { message } objects, not Error instances.
   const raw = error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error ? String((error as { message: unknown }).message) : ''
   const message = raw.toLowerCase()
@@ -34,6 +41,47 @@ function classifyAuthError(error: unknown): AuthError {
     return { code: 'WEAK_PASSWORD', message: 'Please choose a valid password.' }
   }
   return { code: 'UNKNOWN', message: 'Something went wrong. Please try again.' }
+}
+
+const AUTH_MESSAGES: Partial<Record<AuthErrorCode, string>> = {
+  CONFIG_MISSING: 'Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file - see .env.example.',
+  NETWORK_ERROR: 'Cannot reach the server. Check your connection and try again.',
+  INVALID_CREDENTIALS: 'Incorrect email or password.',
+  EMAIL_NOT_CONFIRMED: 'Please confirm your email before signing in. Check your inbox for the confirmation link.',
+  EMAIL_TAKEN: 'An account with this email may already exist. Try signing in or resetting your password.',
+  WEAK_PASSWORD: 'That password is not strong enough. Use at least 8 characters.',
+  RATE_LIMITED: 'Too many requests. Please wait a moment and try again.',
+  UNKNOWN: 'Something went wrong. Please try again.',
+  SUPERSEDED: 'A newer authentication action replaced this request.',
+  SESSION_UNCONFIRMED: 'We could not confirm your session after sign-out failed. Sign in again to verify your account; logout was not confirmed.',
+}
+
+export function supersededAuthError(): AuthError {
+  return { code: 'SUPERSEDED', message: AUTH_MESSAGES.SUPERSEDED! }
+}
+
+export type AuthSessionInspection =
+  | { state: 'authenticated'; user: User }
+  | { state: 'signed-out' }
+  | { state: 'unconfirmed'; error: AuthError }
+
+/** Read-only SDK storage inspection plus server verification; never retries logout. */
+export async function inspectAuthSession(): Promise<AuthSessionInspection> {
+  const supabase = getSupabase()
+  try {
+    if (!supabase) throw CONFIG_MISSING_ERROR
+    const { data, error } = await supabase.auth.getSession()
+    if (error) throw error
+    if (!data.session) return { state: 'signed-out' }
+    const verified = await supabase.auth.getUser()
+    if (verified.error || !verified.data.user) throw verified.error ?? new Error('Unconfirmed session')
+    if (verified.data.user.id !== data.session.user.id) throw new Error('Session identity changed')
+    return { state: 'authenticated', user: verified.data.user }
+  } catch {
+    return { state: 'unconfirmed', error: {
+      code: 'SESSION_UNCONFIRMED', message: AUTH_MESSAGES.SESSION_UNCONFIRMED!,
+    } }
+  }
 }
 
 const CONFIG_MISSING_ERROR: AuthError = {
@@ -98,8 +146,13 @@ export async function signInWithPassword(input: SignInInput): Promise<SignInResu
 
 export async function signOutEverywhere(): Promise<void> {
   const supabase = getSupabase()
-  if (!supabase) return
-  await supabase.auth.signOut()
+  if (!supabase) throw CONFIG_MISSING_ERROR
+  try {
+    const { error } = await supabase.auth.signOut()
+    if (error) throw error
+  } catch (cause) {
+    throw classifyAuthError(cause)
+  }
 }
 
 /**

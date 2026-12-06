@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Plus, KeyRound } from 'lucide-react'
 import { Button, Card, TextInput, LoadingIndicator, PageHeader } from '../components/ui'
 import { useAuth } from '../auth'
+import { useSignOutAction } from '../auth/useSignOutAction'
 import { useActiveHousehold } from '../household/useActiveHousehold'
+import { useHouseholdOperation } from '../household/useHouseholdOperation'
 import { createHousehold, joinHouseholdByInvitation, isHouseholdServiceError } from '../household'
 
 type Mode = 'choose' | 'create' | 'join'
@@ -17,9 +19,21 @@ type Mode = 'choose' | 'create' | 'join'
  * a distinct recovery message (the mutation itself succeeded).
  */
 export function HouseholdSetupPage() {
-  const { authLoading, signOut } = useAuth()
-  const { memberships, status, refreshMemberships, switchHousehold } = useActiveHousehold()
+  const { currentUser } = useAuth()
+  return <HouseholdSetupContent key={currentUser?.id ?? 'signed-out'} />
+}
+
+function HouseholdSetupContent() {
+  const { authLoading } = useAuth()
+  const { signingOut, handleSignOut, logoutError } = useSignOutAction()
+  const { memberships, status, scopeGeneration, captureScope, refreshMemberships, switchHousehold } = useActiveHousehold()
   const navigate = useNavigate()
+  const beginOperation = useHouseholdOperation()
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [mode, setMode] = useState<Mode>('choose')
 
   // Create form
@@ -36,6 +50,18 @@ export function HouseholdSetupPage() {
   const [invitationCode, setInvitationCode] = useState('')
   const [codeError, setCodeError] = useState<string | undefined>()
   const [joining, setJoining] = useState(false)
+  const [attempt, setAttempt] = useState<{ current: () => boolean } | null>(null)
+  useEffect(() => {
+    let disposed = false
+    void Promise.resolve().then(() => {
+      if (disposed || !attempt || attempt.current()) return
+      setCreating(false)
+      setJoining(false)
+      setMutationOutcome(null)
+      setAttempt(null)
+    })
+    return () => { disposed = true }
+  }, [attempt, scopeGeneration])
 
   if (authLoading) {
     return <LoadingIndicator label="Loading your household information…" />
@@ -46,27 +72,42 @@ export function HouseholdSetupPage() {
    * the new household is accessible, then select it and navigate. A failed
    * refresh is reported distinctly from a failed mutation.
    */
-  async function completeMutation(householdId: string, action: 'create' | 'join'): Promise<void> {
-    try {
-      await refreshMemberships()
-    } catch {
+  async function completeMutation(householdId: string, action: 'create' | 'join', current = beginOperation()): Promise<void> {
+    if (!current()) return
+    const refresh = await refreshMemberships()
+    if (!current()) return
+    if (!refresh.ok) {
+      if (refresh.reason === 'superseded') return
       // refreshMemberships sets provider error state itself; surface a
       // recovery path without retrying the (already successful) mutation.
       setMutationOutcome({ kind: 'refresh-failed', householdId, action })
       return
     }
     // The provider revalidated memberships; switch to the new household.
-    const switched = await switchHousehold(householdId)
+    const switching = switchHousehold(householdId)
+    // Capture the new selection synchronously, before another intent can win.
+    // The successful refresh may have committed a new data generation. The
+    // original control ticket above proves we still own the selection intent;
+    // capture this explicit new intent without reusing an old render ticket.
+    const selection = captureScope()
+    const selected = (target?: string) => mounted.current && selection(target)
+    setAttempt({ current: selected })
+    const switched = await switching
+    if (!selected()) return
+    setCreating(false)
+    setJoining(false)
     if (!switched) {
       setMutationOutcome({ kind: 'refresh-failed', householdId, action })
       return
     }
-    navigate('/home', { replace: true })
+    if (selected(householdId)) navigate('/home', { replace: true })
   }
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
-    if (creating) return
+    const current = beginOperation()
+    if (creating || joining || !current()) return
+    setAttempt({ current })
     setMutationOutcome(null)
     const name = householdName.trim().replace(/\s+/g, ' ')
     if (name.length < 1 || name.length > 120) {
@@ -77,20 +118,24 @@ export function HouseholdSetupPage() {
     setCreating(true)
     try {
       const householdId = await createHousehold({ name })
-      await completeMutation(householdId, 'create')
+      if (!current()) return
+      await completeMutation(householdId, 'create', current)
     } catch (error) {
+      if (!current()) return
       setMutationOutcome({
         kind: 'error',
         message: isHouseholdServiceError(error) ? error.message : 'Something went wrong. Please try again.',
       })
     } finally {
-      setCreating(false)
+      if (current()) setCreating(false)
     }
   }
 
   async function handleJoin(e: FormEvent) {
     e.preventDefault()
-    if (joining) return
+    const current = beginOperation()
+    if (joining || creating || !current()) return
+    setAttempt({ current })
     setMutationOutcome(null)
     const code = invitationCode.trim().toUpperCase()
     if (!/^[A-Z0-9]{6,12}$/.test(code)) {
@@ -101,20 +146,17 @@ export function HouseholdSetupPage() {
     setJoining(true)
     try {
       const householdId = await joinHouseholdByInvitation({ invitationCode: code })
-      await completeMutation(householdId, 'join')
+      if (!current()) return
+      await completeMutation(householdId, 'join', current)
     } catch (error) {
+      if (!current()) return
       setMutationOutcome({
         kind: 'error',
         message: isHouseholdServiceError(error) ? error.message : 'Something went wrong. Please try again.',
       })
     } finally {
-      setJoining(false)
+      if (current()) setJoining(false)
     }
-  }
-
-  async function handleSignOut() {
-    await signOut()
-    navigate('/login', { replace: true })
   }
 
   const hasMemberships = memberships.length > 0
@@ -252,7 +294,8 @@ export function HouseholdSetupPage() {
         )}
 
         <div className="pt-2">
-          <Button variant="secondary" className="w-full" onClick={handleSignOut}>
+          {logoutError && <p role="alert" className="text-sm text-red-700">{logoutError}</p>}
+          <Button variant="secondary" className="w-full" loading={signingOut} onClick={handleSignOut}>
             Log out
           </Button>
         </div>

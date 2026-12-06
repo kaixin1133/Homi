@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Plus, RefreshCw, UserPlus } from 'lucide-react'
 import { Button, Card, PageHeader, StatusIndicator, LoadingIndicator } from '../components/ui'
 import { useAuth } from '../auth'
 import { useActiveHousehold } from '../household/useActiveHousehold'
+import { useHouseholdOperation } from '../household/useHouseholdOperation'
 import {
   changeMemberRole,
   removeMember,
@@ -42,7 +43,7 @@ export function HouseholdManagementPage() {
     refreshMembers,
     switchHousehold,
   } = useActiveHousehold()
-  const navigate = useNavigate()
+  const beginOperation = useHouseholdOperation()
 
   const [pending, setPending] = useState<MemberAdminOperation | null>(null)
   const [mutating, setMutating] = useState(false)
@@ -65,7 +66,11 @@ export function HouseholdManagementPage() {
    */
   const runMutation = useCallback(
     async (operation: MemberAdminOperation): Promise<void> => {
-      if (mutating || selfLeft) return
+      const current = beginOperation(activeHouseholdId ?? undefined)
+      if (mutating || selfLeft || !activeHouseholdId || !current()) return
+      if (operation.kind === 'transfer-ownership'
+        ? operation.householdId !== activeHouseholdId || !members?.some(m => m.userId === operation.newOwnerUserId)
+        : !members?.some(m => m.membershipId === operation.membershipId)) return
       setMutating(true)
       setOutcome(null)
       try {
@@ -77,6 +82,7 @@ export function HouseholdManagementPage() {
           await transferOwnership({ householdId: operation.householdId, newOwnerUserId: operation.newOwnerUserId })
         }
       } catch (cause) {
+        if (!current()) return
         // Mutation FAILED: show the classified error; the dialog stays open
         // so the consequence is visible. No retry of uncertain destructive
         // mutations — the user can read the error and choose.
@@ -88,17 +94,17 @@ export function HouseholdManagementPage() {
         return
       }
 
+      if (!current()) return
       if (operation.kind === 'remove' && operation.isSelf) setSelfLeft(true)
 
       // Mutation SUCCEEDED. Refresh through the provider: memberships,
       // member list and the caller's own role are revalidated together.
-      let refreshOk = true
-      try {
-        await refreshMemberships()
-      } catch {
-        refreshOk = false
-      }
-      if (!refreshOk) {
+      const refresh = await refreshMemberships()
+      if (!current()) return
+      // A newer identity/selection owns recovery; do not navigate or publish
+      // the old operation's outcome into that scope.
+      if (!refresh.ok && refresh.reason === 'superseded') return
+      if (!refresh.ok) {
         setOutcome({
           kind: 'refresh-failed',
           description:
@@ -114,15 +120,10 @@ export function HouseholdManagementPage() {
       // state drives everything rendered below. If the caller's own
       // membership was lost, the provider reselected (possibly empty →
       // the route guard redirects to setup) — nothing stale renders.
-      if (operation.kind === 'remove' && operation.isSelf) {
-        if (memberships.length > 0) {
-          navigate('/home', { replace: true })
-        }
-        // Zero remaining memberships: HouseholdRequiredRoute redirects to
-        // /household/setup; navigating here would fight the guard.
-      }
+      // Route/provider ownership selects recovery; never navigate using the
+      // pre-mutation membership snapshot after a self-removal.
     },
-    [mutating, selfLeft, refreshMemberships, navigate, memberships.length],
+    [mutating, selfLeft, refreshMemberships, beginOperation, activeHouseholdId, members],
   )
 
   // The route guard handles loading/error/empty; inside AppLayout this page
@@ -197,7 +198,7 @@ export function HouseholdManagementPage() {
                 pending={pending}
                 loading={mutating}
                 onStart={(operation) => {
-                  if (mutating) return
+                  if (mutating || !beginOperation(activeHouseholdId)()) return
                   setOutcome(null)
                   setPending(operation)
                 }}
@@ -237,7 +238,9 @@ export function HouseholdManagementPage() {
                     key={m.membershipId}
                     variant="secondary"
                     disabled={mutating}
-                    onClick={() => void switchHousehold(m.householdId)}
+                    onClick={() => {
+                      if (beginOperation(activeHouseholdId)()) void switchHousehold(m.householdId)
+                    }}
                   >
                     Switch to {m.household.name || 'Untitled household'} ({m.role})
                   </Button>
