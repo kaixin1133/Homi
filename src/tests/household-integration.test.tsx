@@ -55,7 +55,7 @@ describe('Household setup integration through the shared provider (mocked Supaba
     await user.click(screen.getByRole('button', { name: /create household/i }))
     await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith('create_household', { p_household_name: 'Rumah Damai' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/home'))
-    expect(await screen.findByText('Home Dashboard module')).toBeInTheDocument()
+    expect(await screen.findByText(/welcome to homi./i)).toBeInTheDocument()
   })
 
   it('join: RPC succeeds, memberships refresh, joined household activates', async () => {
@@ -74,7 +74,7 @@ describe('Household setup integration through the shared provider (mocked Supaba
     await user.click(screen.getByRole('button', { name: /join household/i }))
     await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith('accept_household_invitation', { p_invitation_code: 'ABCDE234' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/home'))
-    expect(await screen.findByText('Home Dashboard module')).toBeInTheDocument()
+    expect(await screen.findByText(/welcome to homi./i)).toBeInTheDocument()
   })
 
   it('create succeeds but refresh fails: distinct recovery message, no retry of the mutation', async () => {

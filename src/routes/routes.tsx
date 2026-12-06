@@ -12,6 +12,8 @@ import {
   HouseholdSetupPage,
   AuthCallbackPage,
   ProfilePage,
+  HomePage,
+  HouseholdManagementPage,
   InvitationsPage,
   ChoresPage,
 } from '../pages'
@@ -22,8 +24,11 @@ import {
  *   here without a session; tokens are consumed by the shared client)
  * - Protected (authentication only): /household/setup, /profile
  * - Protected (authentication + validated active household): /home,
- *   /finance, /chores (Developer 03 Chores feature), /household,
- *   /household/invitations
+ *   /finance, /chores, /household, /household/manage, /household/invitations
+ *
+ * Prompt 06: /home is the Core-owned functional dashboard; /household/manage
+ * is Core-owned household membership administration. /household remains
+ * Developer 04 household resources.
  */
 export const routes: RouteObject[] = [
   // Vite eliminates this branch and its entire module graph in production.
@@ -59,10 +64,11 @@ export const routes: RouteObject[] = [
           </HouseholdRequiredRoute>
         ),
         children: [
-          { path: '/home', element: <ModulePlaceholderPage module="Home Dashboard" /> },
+          { path: '/home', element: <HomePage /> },
           { path: '/finance', element: <ModulePlaceholderPage module="Finance" /> },
           { path: '/chores', element: <ChoresPage /> },
           { path: '/household', element: <ModulePlaceholderPage module="Household" /> },
+          { path: '/household/manage', element: <HouseholdManagementPage /> },
           { path: '/household/invitations', element: <InvitationsPage /> },
         ],
       },

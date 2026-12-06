@@ -5,6 +5,9 @@ import { HouseholdSwitcher } from './HouseholdSwitcher'
 import { NAV_ITEMS } from './nav-items'
 
 function titleForPath(pathname: string): string {
+  if (pathname.startsWith('/household/setup')) return 'Household setup'
+  if (pathname.startsWith('/household/invitations')) return 'Invitations'
+  if (pathname.startsWith('/household/manage')) return 'Household management'
   const item = NAV_ITEMS.find((nav) => pathname.startsWith(nav.to))
   return item ? item.label : 'homi.'
 }

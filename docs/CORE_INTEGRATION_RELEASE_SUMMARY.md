@@ -1,6 +1,6 @@
 # Core integration release summary — feature/core-auth-household (Prompts 03–05)
 
-**PUBLISHED 2026-12-05 on feature/core-auth-household as commit c77601a704b741f6d22312d31b0b66b5020227ed; Pull Request #3 is OPEN against main and has NOT been merged.** Status: implementation complete; focused security review performed (one defect found and corrected, see below); automated verification 267/267; basic live browser verification confirmed by Developer 01 (details below); remaining live acceptance scenarios listed as pending. Migration history reconciliation and cleanup remain separately authorised.
+**MERGED: Pull Request #3 was merged into main on 5 December 2026, 9:26:07 PM MYT, as merge commit 49c8a6a0a8910d836d4cd3401aa83fe807f55c8e (branch commit c77601a704b741f6d22312d31b0b66b5020227ed).**
 
 ## Release review outcome (2026-12-05)
 
@@ -135,7 +135,7 @@ Publication was EXECUTED by Developer 01 on 2026-12-05:
 
 - Commit: `c77601a` on `feature/core-auth-household` — "feat(core): integrate Supabase authentication and household context".
 - Pushed explicitly to `origin/feature/core-auth-household`.
-- Pull Request #3 opened against main: https://github.com/kaixin1133/Homi/pull/3 — **OPEN, NOT merged**.
+- Pull Request #3: https://github.com/kaixin1133/Homi/pull/3 — **MERGED into main (merge commit 49c8a6a0a8910d836d4cd3401aa83fe807f55c8e, 5 December 2026, 9:26:07 PM MYT)**.
 
 Post-publication corrections (2026-12-05, uncommitted in the current worktree — for the next authorised commit):
 

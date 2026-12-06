@@ -26,11 +26,11 @@ Selection order (documented): explicit switch → stored preferred household UUI
 
 Household state invalidation rules: identity change, sign-out, and household switch synchronously clear `activeHousehold*`/`members`; generation tokens discard late responses for previous identities/households (tested: late membership response after logout, late invitation response after switch, account switch without leakage).
 
-### Route access model (Prompt 05)
+### Route access model (Prompt 05, extended by Prompt 06)
 
 - Authentication only: `/household/setup`, `/profile` (reachable even when household retrieval fails — logout/account functions stay available).
-- Authentication + validated active household (`HouseholdRequiredRoute`): `/home`, `/finance`, `/chores`, `/household`, `/household/invitations`.
-- Role-specific UI (e.g. invitation management controls) is guidance derived from `memberships`/`role`; RPC/RLS stay authoritative.
+- Authentication + validated active household (`HouseholdRequiredRoute`): `/home` (functional Core dashboard since Prompt 06), `/finance`, `/chores`, `/household` (Developer 04's resource module), `/household/manage` (Core-owned household MEMBERSHIP administration, Prompt 06), `/household/invitations`.
+- Role-specific UI (invitation management controls, member administration controls) is guidance derived from `memberships`/`role`; RPC/RLS stay authoritative.
 
 ### Feature-consumer example (compilable, no feature tables required)
 
@@ -87,6 +87,7 @@ Import from `../household` (or `src/household/index.ts`). All mutations run thro
 - `revokeInvitation(input: { invitationId: string }): Promise<void>` — `revoke_household_invitation` RPC.
 - `fetchHouseholdMembers(householdId: string): Promise<SharedHouseholdMember[]>` — **Prompt 05**: member rows from `household_members` (RLS: caller must be a member) plus display fields from `public_profiles` in ONE batched in-list query (no N+1, never `profiles.select('*')`, no email).
 - `readPreferredHouseholdId(userId)` / `writePreferredHouseholdId(userId, householdId)` / `clearPreferredHouseholdId(userId)` — **Prompt 05**: untrusted per-user preference hints (UUID-validated on read; soft-fail on unavailable storage).
+- **Prompt 06 member administration** (all through the two deployed SECURITY DEFINER RPCs — never direct `household_members` writes): `changeMemberRole(input: { membershipId, role: 'admin' | 'member' })` — `manage_household_member(p_membership_id, p_role, p_remove=false)`; `removeMember(input: { membershipId })` — `manage_household_member(p_membership_id, p_role=null, p_remove=true)` (admin/owner for others, ANY member for their own row, owner protected by LAST_OWNER); `transferOwnership(input: { householdId, newOwnerUserId })` — `transfer_ownership(p_household_id, p_new_owner_user_id)` (owner-only; takes the TARGET USER id, not a membership id; the previous owner becomes admin). New shared error codes: `INVALID_MEMBER_OPERATION`, `MEMBER_NOT_FOUND`, `LAST_OWNER`, `TARGET_NOT_A_MEMBER`, `INTEGRITY_OWNER_REQUIRED`.
 - `isHouseholdServiceError(x)` / `classifyHouseholdError(x)` — error guards; `HouseholdError.code` values are exactly the deployed RPC error contract (e.g. `INVITATION_EXPIRED`, `ALREADY_A_MEMBER`, `NOT_AUTHORISED`), plus client-side `CONFIG_MISSING`/`NETWORK_ERROR`/`QUERY_FAILED`/`UNKNOWN`.
 - Refresh behaviour: after any successful mutation, re-fetch memberships/invitations before navigating — never locally synthesise rows.
 - `MembershipWithHousehold` carries **`membershipId` (household_members.id) and `userId` (auth user id) as distinct fields** — never interchange them.
@@ -115,6 +116,10 @@ Import from `../household` (or `src/household/index.ts`). All mutations run thro
 All three: consume `src/household` through the barrel only; do not redeclare row types; DEV previews stay isolated from these providers (they remain demo-adapter based until integration prompts).
 
 UUID userId = auth.users.id = profiles.id = household_members.user_id. membershipId = household_members.id; never interchange these. Household RPC membership administration takes membershipId; ownership transfer takes userId.
+
+### Dashboard feature-summary integration boundary (Prompt 06, for Developers 02/03/04)
+
+The Core dashboard (`/home`, `src/pages/HomePage.tsx` + `src/dashboard/`) renders reusable `FeatureSummaryCard`s for Finance, Chores and Household resources. Today they display an honest pending-integration state — NO statistics are invented. When your module is approved and integrated, provide a household-scoped summary matching the documented contract in `src/dashboard/feature-summaries.types.ts` (`FinanceSummary`, `ChoresSummary`, `HouseholdResourcesSummary`): fetch only with a non-null `activeHouseholdId`, clear/refetch when that id or the user identity changes, return `null` while loading, throw on failure, money as integer sen, dates via `src/utils/datetime.ts`. The Core dashboard will never query feature tables itself — consume the summary provider, nothing else. Until then the cards remain in the pending state.
 
 Proposed shared member: implemented as `SharedHouseholdMember` (`{ membershipId, userId, householdId, fullName, avatarUrl, role, joinedAt }`, see src/types/database.ts). No email. Retrieve own email through Auth or get_own_email(). Query public_profiles with explicit safe fields, never profiles.select('*').
 
