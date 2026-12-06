@@ -1,4 +1,4 @@
-# Chores database design proposal (00020–00029) — Revision 2, final clarification
+# Chores database design proposal (00020–00029) — Revision 2.1, review corrections
 
 **Status: DESIGN PROPOSAL ONLY.** Nothing here is created, deployed or executed, and no SQL
 migration files exist for Chores. Chore Exchange is excluded from this range.
@@ -6,7 +6,7 @@ migration files exist for Chores. Chore Exchange is excluded from this range.
 | | |
 |---|---|
 | Reviewed implementation (frozen) | `feature/chores-lifestyle-mode` @ `baa40a206aec7e3bd6c5e444ac279dc0b9afe7fd`, built on PR #7 (`fix/chores-core-9277baf` @ `f144073`) |
-| This document | Docs-only branch `docs/chores-database-revision-2-final`, created from `baa40a2`. It changes documentation only. |
+| This document | Docs-only branch `docs/chores-database-revision-2-final`, based on `baa40a2`. Revision 2.1 records review corrections only; implementation remains frozen. |
 | Inputs | Developer 01's reviews of Revision 1 and Revision 2; deployed Core migrations `supabase/migrations/00001–00007` |
 
 The client implementation referenced below is exactly the code at `baa40a2`. Wherever that
@@ -26,8 +26,7 @@ Deliverable map:
 | 7 | Outstanding technical-decision register | §11 |
 | 8 | Findings → fixes → regression tests | §12 |
 
-Naming: **D1–D3** are Developer 01's three outstanding decisions from the Revision 2 review.
-The earlier review decisions applied in Revision 2 are numbered **R1–R11**.
+Naming: **D1–D3** are the design decisions from Developer 01's Revision 2 review. Revision 2.1 clarifies their technical boundaries and records their status; database implementation remains separately gated. The earlier review decisions applied in Revision 2 are numbered **R1–R11**.
 
 ---
 
@@ -142,7 +141,10 @@ create table public.chore_assignments (
     check (completed_date is null or retired_date is null),
   constraint chore_assignments_completion_ck
     check ((completed_date is null) = (completed_at is null)
-       and (completed_date is null) = (credited_member_id is null))
+       and (completed_date is null) = (credited_member_id is null)),
+  constraint chore_assignments_completed_assignee_ck
+    check (completed_date is null
+       or (assignee_id is not null and credited_member_id = assignee_id))
 );
 create index chore_assignments_household_due_idx on public.chore_assignments (household_id, due_date);
 create index chore_assignments_open_assignee_idx on public.chore_assignments (household_id, assignee_id)
@@ -156,8 +158,10 @@ create index chore_assignments_credit_idx on public.chore_assignments (household
   - completed: `completed_date` is set;
   - retired: `retired_date` is set.
 - **`credited_member_id`** is the permanent attribution. Contribution totals group by it.
-  Revision 2 required `assignee_id` to be non-null on completed rows; that check is now
-  carried by `credited_member_id`.
+  `chore_assignments_completion_ck` keeps the completion timestamp/date/credit fields
+  consistently populated; `chore_assignments_completed_assignee_ck` separately requires a
+  non-null `assignee_id` and equality between `credited_member_id` and `assignee_id` on
+  completed rows.
 
 **Guard trigger `chore_assignments_guard` (BEFORE UPDATE OR DELETE).** It enforces:
 - DELETE is rejected (`42501`);
@@ -197,96 +201,122 @@ create index chore_availability_member_idx on public.chore_availability (househo
   same order (household_id at line 57, user_id at line 58).
 - **Only `approved` rows affect assignment.** Mode semantics are covered in §3.6 (D2).
 
-### 3.4 D1 — Member departure: **recommendation: the trigger**
+### 3.4 D1 — Member departure: AFTER DELETE trigger with caller-enforced lock order
 
-**Final recommendation:** an `AFTER DELETE` trigger on `public.household_members` that
-releases the departing member's open assignments. Developer 01 also prefers this option. The
-full SQL is in §7.2.
+**Decision:** use an `AFTER DELETE` trigger on `public.household_members` to release the
+departing member's open assignments. The trigger centralises the Chores cleanup, but it does
+**not** establish household-first lock ordering by itself. Every authorised caller that deletes
+a membership must acquire the affected household lock **before** the DELETE.
 
 | Data | On membership removal | Mechanism |
 |---|---|---|
 | Open assignments of the departing member | Released: `assignee_id := null`. The occurrence record stays, open and unassigned. | Trigger `household_members_release_chores` |
 | Availability rows | Deleted | FK `ON DELETE CASCADE` (R10) |
-| Completed and retired assignments | Unchanged. `credited_member_id` keeps the attribution. | Guard trigger; the trigger never touches terminal rows |
+| Completed and retired assignments | Unchanged. `credited_member_id` keeps the attribution. | Guard trigger; the release trigger never touches terminal rows |
 | Chores they created or archived | Unchanged | No FK on person columns (D3) |
 
-**Concurrency implications:**
+**Concurrency and deletion-path requirements:**
 
-1. **The lock order is preserved.**
-   - `manage_household_member` (00007 lines 107–121) reads `hid` (113), locks
-     `households … for update` (114), locks the member row (115), then deletes it (119).
-   - The trigger runs inside that same statement, so the household lock is **already held**
-     when it updates `chore_assignments`.
-   - The trigger also runs `perform 1 from public.households where id = old.household_id
-     for update` itself. Inside `manage_household_member` this is a no-op re-acquisition. For
-     any other delete path (for example a future Core account-deletion flow), it establishes
-     the household-first order on its own.
-2. **No deadlock is possible.**
-   - A deadlock needs a cycle: a transaction holding `chore_assignments` row locks while
-     waiting for the household lock, and the departure holding the household lock while
-     waiting for those rows.
-   - Every Chores write takes the household lock **before** any `chore_assignments` lock
-     (§7.1).
-   - So when the departure holds the household lock, no Chores transaction in that household
-     can hold assignment row locks. It is either finished, or still waiting at step 1.
+1. **The caller must lock first.**
+   - Core's `manage_household_member` (00007 lines 107–121) reads the household id, locks
+     `households … FOR UPDATE` (line 114), locks the membership row (line 115), and then
+     deletes it (line 119). This is the required order.
+   - An `AFTER DELETE` trigger fires after the DELETE has already acquired the membership-row
+     lock. Therefore, the trigger's own
+     `perform 1 from public.households where id = old.household_id for update` is only a
+     re-acquisition for a caller that has already locked the household. It **cannot** repair an
+     arbitrary caller that deletes the membership first and only then obtains the household
+     lock.
+   - Core currently revokes direct client DELETE privileges; the supported removal path is the
+     Core RPC. Any future Core account-deletion flow, service-role operation or maintenance
+     script that deletes memberships must follow the same protocol.
+   - If one operation removes memberships from multiple households, it must first collect the
+     affected household ids without locking membership rows, lock all corresponding household
+     rows in a deterministic ascending UUID order, and only then delete the membership rows.
+     All of this must occur in the same transaction.
+
+2. **Deadlock freedom is conditional on that protocol.**
+   - Every Chores write locks the household before locking `chores`,
+     `chore_assignments` or `chore_availability` (§7.1).
+   - When a compliant membership-removal path already holds the household lock before it
+     locks/deletes the membership row, Chores writes in that household cannot concurrently
+     hold assignment-row locks while waiting for the household lock. They either finish first
+     or wait at the household lock.
+   - The same household-first rule must be followed by every Core membership-deletion path.
+     A privileged path that deletes a membership before locking its household is outside this
+     guarantee and can deadlock with another Core operation that follows household-first
+     locking. Such a path is not permitted.
    - Plain SELECTs and RLS reads take no row locks.
-3. **It cannot prevent removal.**
-   - It only runs an `UPDATE` on open rows. That update changes `assignee_id`, which the guard
-     trigger allows on open rows.
-   - `chore_assignments` has no FK to `household_members` or `profiles`, so the update cannot
-     raise an FK error.
-   - The availability cascade deletes leaf rows that nothing references.
-   - The trigger raises no exceptions of its own.
-   - The only remaining failure modes are infrastructure ones, a statement timeout or a
-     cancelled transaction. Those would abort any Core statement too.
+
+3. **The trigger does not block an ordinary membership removal.**
+   - It updates only open assignment rows, setting `assignee_id` to NULL. The guard trigger
+     permits this change on open rows.
+   - `chore_assignments` has no FK to `household_members` or `profiles`, so releasing an
+     assignment cannot fail due to a person FK.
+   - Availability rows are leaf rows deleted by the existing FK cascade.
+   - The trigger raises no application exception of its own. Infrastructure failures such as
+     statement timeout or transaction cancellation can still abort the enclosing transaction.
+
 4. **Interaction with the existing Core owner trigger:** the deferred
    `household_owner_required` trigger (00007 lines 33–34) checks ownership at commit. The
-   release trigger never writes `household_members`, so the two are independent. Owners can't
-   reach this path anyway (`LAST_OWNER`, 00007 line 117).
-5. **Visibility:** the removal and the release commit together, so no reader can ever see a
-   removed member who still holds open assignments.
+   release trigger does not write `household_members`, so the two are independent. Owners
+   cannot be removed through this path (`LAST_OWNER`, 00007 line 117).
 
-**Rejected alternative:** an explicit Chores call inside `manage_household_member`. It needs a
-new migration that redefines a deployed Core RPC. It couples Core to Chores. It also misses any
-other delete path, for example future account deletion or a dashboard-run delete.
+5. **Visibility:** membership removal and release commit together, so readers cannot observe a
+   committed state in which a removed member still holds open assignments.
 
-### 3.5 D3 — Account deletion: **preserve history; no profile FKs on person columns**
+**Why the trigger remains the preferred design:** it centralises cleanup for every authorised
+membership DELETE without redefining the deployed Core RPC. The trigger is not a substitute
+for the caller's lock protocol; future deletion paths must implement that protocol explicitly.
+
+### 3.5 D3 — Account deletion: preserve history; no profile FKs on Chores person columns
 
 **Facts from Core:**
-- `profiles.id` references `auth.users(id) on delete cascade` (00001 line 24). Deleting an
+- `profiles.id` references `auth.users(id) ON DELETE CASCADE` (00001 line 24). Deleting an
   auth user deletes their profile.
-- `household_members.user_id` references `profiles(id)` with **no** cascade (00001 line 58).
-- So a profile can't be deleted while the user still has memberships. Any future
-  account-deletion flow must remove (or transfer ownership of) the user's memberships first.
-  Each of those deletes fires the D1 trigger, which releases their open assignments and
-  cascades their availability.
+- `household_members.user_id` references `profiles(id)` with no cascade (00001 line 58).
+  A profile therefore cannot be deleted while the user still has memberships. A future
+  account-deletion flow must remove or transfer those memberships first. Each membership
+  deletion fires D1, releasing open assignments and cascading availability.
+- **This does not make whole-application account deletion possible by itself.** Core migration
+  00001 also defines non-null `households.created_by → profiles.id` and
+  `household_invitations.created_by → profiles.id`, with no `ON DELETE` action. Those
+  references can still block profile deletion after memberships have been removed. A future
+  Core account-deletion policy must explicitly transfer or otherwise resolve these references
+  (and audit any other Core profile foreign keys) before deleting the profile.
 
-**What remains after account deletion:** completed and retired rows, plus chores they
-created or archived, still hold the deleted user's id. Options for those columns:
+**What remains in Chores after account deletion:** completed and retired rows, plus chores
+created or archived by that user, retain the deleted user's id. Options for Chores person
+columns:
 
 | Option | Effect on account deletion | Effect on history | Verdict |
 |---|---|---|---|
-| FK to `profiles`, no action / RESTRICT | **Blocks** deletion | Kept | ✘ Chores must not block a Core operation |
-| FK `ON DELETE CASCADE` | Allowed | **Silently deletes completed history** | ✘ Contradicts Developer 01's direction |
-| FK `ON DELETE SET NULL` | Blocked in practice: the SET NULL is an UPDATE on completed rows, which the immutability guard rejects | Would merge all deleted users into one NULL bucket | ✘ Conflicts with R6 |
-| **No FK; store the auth user id as plain uuid (recommended)** | Allowed, untouched | Kept, with per-person attribution intact | ✔ |
+| FK to `profiles`, no action / RESTRICT | Blocks deletion | Kept | ✘ Chores would add an account-deletion blocker |
+| FK `ON DELETE CASCADE` | Allows the Chores reference to cascade | Silently deletes completed history | ✘ Contradicts the history-preservation requirement |
+| FK `ON DELETE SET NULL` | Blocked in practice: SET NULL updates completed rows, which the immutability guard rejects | Merges deleted users into one NULL bucket | ✘ Conflicts with R6 |
+| **No FK; store the auth user id as plain uuid** | Adds no Chores-side blocker; Core references still require a separate policy | Kept, with per-person attribution intact | ✔ |
 
-**Recommended strategy:**
+**Chores strategy:**
 - **Columns without a profile FK:** `assignee_id`, `credited_member_id`, `created_by`,
   `archived_by` and `decided_by`.
-- **Write-time integrity is stronger than an FK.** Clients have no write privileges (§8). Every
-  write goes through an RPC that checks the person is a **current household member**, which
-  is stricter than "a profile exists". The D1 trigger guarantees open rows never reference
-  a non-member.
+- **Write-time integrity:** clients have no direct write privileges (§8). Every Chores write
+  RPC validates that a person is a current household member where required. D1 releases open
+  assignments when membership ends.
 - **History:**
-  - Completed rows keep `credited_member_id` and still count in household totals
+  - Completed rows keep `credited_member_id` and remain included in household totals
     (`get_chore_contribution_totals`).
   - No name is copied into Chores tables.
-  - Once the profile is gone or hidden (Core RLS `profiles_select_own_or_housemate`, 00003
-    line 63), the client shows **"Former member"**.
-- **Privacy:** after deletion, Chores holds only an opaque uuid that no longer resolves to
-  any profile. If Core later needs full erasure, a separate, explicit "anonymise
-  contributions" step can be specified. It is not proposed here.
+  - When the profile is absent or not visible under Core RLS
+    (`profiles_select_own_or_housemate`, 00003 line 63), the client displays
+    **"Former member"**.
+- **Privacy:** Chores retains only the opaque user UUID, not a copied name or email. If Core
+  later requires full erasure of historical attribution, that needs a separate explicit
+  anonymisation policy; it is not proposed here.
+
+**Scope boundary:** D3 guarantees only that the proposed Chores schema does not add foreign-key
+blockers or erase Chores history. It does **not** certify that the existing Core schema already
+supports end-to-end account deletion. That requires a separate Core decision for
+`households.created_by`, `household_invitations.created_by` and any other profile references.
 
 ### 3.6 D2 — Student Lifestyle Mode and the `+30` reduced-load adjustment
 
@@ -666,8 +696,11 @@ Verification to be written with the SQL:
   - A cross-household FK insert fails.
   - A duplicate `(chore_id, due_date)` fails.
   - UPDATE or DELETE of a completed row fails.
-  - A membership delete succeeds, releases that member's open rows, cascades their
-    availability, and leaves completed rows unchanged.
+  - A completed row with a NULL `assignee_id`, or with `credited_member_id` different from
+    `assignee_id`, is rejected by the completion integrity constraint.
+  - A membership delete through a caller that acquired the household lock first succeeds,
+    releases that member's open rows, cascades their availability, and leaves completed rows
+    unchanged.
   - A direct client INSERT fails on privileges.
 - **00021:**
   - `28000` and `42501` paths.
@@ -717,9 +750,9 @@ the contract is final:
 
 | ID | Item | Type | Status | Owner / next step |
 |---|---|---|---|---|
-| D1 | Member departure: AFTER DELETE trigger (§3.4) | Decision | **Recommended: trigger.** Awaiting Developer 01 approval. | Developer 01 |
-| D2 | Lifestyle Mode semantics and `+30` (§3.6) | Decision | Rationale and coverage documented. Awaiting approval. | Developer 01 |
-| D3 | Account deletion: no profile FK on person columns, history kept (§3.5) | Decision | **Recommended.** Awaiting approval. | Developer 01 |
+| D1 | Member departure: AFTER DELETE trigger with caller-enforced household-first lock (§3.4) | Decision | Design direction accepted; every delete path must lock household(s) before membership rows. Final migration approval remains separate. | Developer 01 |
+| D2 | Lifestyle Mode semantics and `+30` (§3.6) | Decision | Design accepted; T2/T3 regression tests remain open. Final migration approval remains separate. | Developer 01 / Developer 03 |
+| D3 | No profile FK on Chores person columns; preserve history (§3.5) | Decision | Accepted for Chores schema only; end-to-end account deletion still requires a separate Core policy. | Developer 01 |
 | C1 | Former-member history hidden in client | Implementation | OUTSTANDING | Developer 03, at integration |
 | C2 | Create/edit availability check (client) | Implementation | OUTSTANDING | Developer 03, at integration |
 | C3 | Committed vs refresh-failed result | Implementation | OUTSTANDING | Developer 03, before integration |
