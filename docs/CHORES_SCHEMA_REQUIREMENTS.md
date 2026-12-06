@@ -67,6 +67,9 @@ register ID from proposal §11.
 - R4.3: Points equal the record's `workload_points` and are **awarded exactly once**.
 - R4.4: Attribution (`credited_member_id`) is fixed at completion and survives the member
   leaving and their account being deleted.
+  - Database invariant: on a completed row, `assignee_id` is non-null and
+    `credited_member_id = assignee_id` (proposal constraint
+    `chore_assignments_completed_assignee_ck`).
 
 ## 5. Availability and Lifestyle Mode (decision D2)
 
@@ -89,14 +92,20 @@ register ID from proposal §11.
 
 ## 6. Former members and account deletion (decisions D1 and D3)
 
-- R6.1: Self-leave, admin removal and any future account deletion must **never be blocked** by
-  Chores data.
+- R6.1: Membership removal must never be blocked by Chores data. Chores must not add foreign-key
+  blockers to a future account-deletion flow. This does not imply that the existing Core schema
+  already supports end-to-end account deletion; Core references must be handled by a separate
+  account-deletion policy.
 - R6.2 (D1): An `AFTER DELETE` trigger on `household_members` releases the member's **open**
-  assignments (`assignee_id := null`) in the same transaction. It locks the household first,
-  so the lock order and deadlock freedom are preserved (§3.4). Their availability is deleted
-  by cascade.
-- R6.3 (D3): Completed and retired records are unchanged, and person columns have no
-  `profiles` FK, so account deletion neither fails nor removes history.
+  assignments (`assignee_id := null`) in the same transaction. The caller must lock the
+  affected household row before DELETE; the trigger's household lock is a re-acquisition and
+  cannot establish the order after the membership row has already been locked. A multi-household
+  account-deletion path must lock all affected household rows in deterministic ascending UUID
+  order before deleting any memberships. Availability is deleted by cascade (§3.4).
+- R6.3 (D3): Completed and retired records remain unchanged. Chores person columns have no
+  `profiles` FK, so Chores adds no account-deletion blocker and does not erase history. Core's
+  existing `households.created_by` and `household_invitations.created_by` references to
+  `profiles` can still block profile deletion and require a separate Core policy (§3.5).
 - R6.4: Former members' completed history and points **must remain accessible** to the
   household, labelled "Former member".
   - Server: the totals RPC includes former members.
@@ -105,9 +114,11 @@ register ID from proposal §11.
 
 ## 7. Concurrency and client consistency
 
-- R7.1: **Household-first lock order** in every write path: household row → membership
-  re-check → chore → assignments → availability. The household lock uses the same statement as
-  the Core membership RPCs.
+- R7.1: **Household-first lock order** in every Chores write path: household row → membership
+  re-check → chore → assignments → availability. Every membership-deletion caller must also
+  lock the affected household row(s) before locking/deleting membership rows; multi-household
+  deletion locks household ids in deterministic ascending UUID order. The D1 AFTER DELETE
+  trigger cannot establish this order by itself (§3.4).
 - R7.2: Completion vs archive, assignment vs departure, assignment or edit vs approval, and
   edit vs edit are all serialised by the household lock.
 - R7.3: Stable error codes (`28000`, `42501`, `22023`, `23503`, `P0001`–`P0004`) are mapped
