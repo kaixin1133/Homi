@@ -59,20 +59,39 @@ describe('Membership-aware routing (mocked Supabase)', () => {
   })
 
   it('shows a loading state while memberships load (no premature redirect)', async () => {
-    let resolveMemberships!: (v: { data: unknown[]; error: null }) => void
+    // Deferred membership response. The eq() call STARTS the request; the
+    // test must wait for that start before resolving, because the route
+    // guard shows the same loading text during auth-loading (before the
+    // membership query exists). Waiting for the query start — not for a
+    // timer — removes the race.
+    let resolveMemberships: ((v: { data: unknown[]; error: null }) => void) | undefined
+    let membershipQueryStarted!: (v: void) => void
+    const queryStarted = new Promise<void>((r) => { membershipQueryStarted = r })
     const realFrom = mock.from.bind(mock)
     mock.__setUser(USER)
     mock.from = vi.fn((table: string) => {
       if (table !== 'household_members') return realFrom(table)
       return {
         select: vi.fn(() => ({
-          eq: vi.fn(() => new Promise((r) => { resolveMemberships = r as never })),
+          eq: vi.fn(() => new Promise((r) => {
+            resolveMemberships = r as never
+            membershipQueryStarted()
+          })),
         })),
       }
     }) as never
-    await renderAt('/home')
+    const router = await renderAt('/home')
     expect(await screen.findByText(/preparing your household/i)).toBeInTheDocument()
-    await resolveMemberships({ data: [], error: null })
+    expect(router.state.location.pathname).toBe('/home') // no premature redirect while loading
+    // The membership request has STARTED before the deferred response is
+    // resolved; otherwise the loading text above may belong to the earlier
+    // auth-loading phase and there would be nothing to resolve yet.
+    await queryStarted
+    resolveMemberships?.({ data: [], error: null })
+    // With the deferred response delivered (confirmed zero memberships),
+    // routing proceeds to setup — proving the loading state was genuine
+    // and the redirect only happens on a CONFIRMED empty result.
+    await waitFor(() => expect(router.state.location.pathname).toBe('/household/setup'))
   })
 
   it('redirects confirmed-zero-membership users to setup', async () => {
@@ -121,7 +140,7 @@ describe('Membership-aware routing (mocked Supabase)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /retry/i }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/home'))
-    expect(await screen.findByText('Home Dashboard module')).toBeInTheDocument()
+    expect(await screen.findByText(/welcome to homi./i)).toBeInTheDocument()
   })
 
   it('grants household-dependent access with a validated active household', async () => {
@@ -173,7 +192,7 @@ describe('Household switcher UI (mocked Supabase)', () => {
     ])
     // Wait for real module content: pathname alone is vacuous (initial entry).
     await renderAt('/home')
-    await screen.findByText('Home Dashboard module')
+    await screen.findByText(/welcome back, alice/i)
     // The switcher shows the active household's actual name.
     // Both mobile-header and desktop-sidebar switchers render in jsdom.
     const switcher = screen.getAllByRole('button', { name: /active household: rumah a/i })[0]!
@@ -188,7 +207,7 @@ describe('Household switcher UI (mocked Supabase)', () => {
   it('offers create/join from the switcher menu', async () => {
     seedMembership()
     const router = await renderAt('/home')
-    await screen.findByText('Home Dashboard module')
+    await screen.findByText(/welcome back, alice/i)
     const user = userEvent.setup()
     await user.click(screen.getAllByRole('button', { name: /active household: rumah a/i })[0]!)
     const link = screen.getByRole('link', { name: /create or join another household/i })
