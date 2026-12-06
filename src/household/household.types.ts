@@ -42,6 +42,28 @@ export interface RevokeInvitationInput {
   invitationId: string
 }
 
+export interface ChangeMemberRoleInput {
+  /** household_members.id — a membership id, NEVER a user id. */
+  membershipId: string
+  /** The RPC accepts only admin/member here; owner changes need transfer_ownership. */
+  role: 'admin' | 'member'
+}
+
+export interface RemoveMemberInput {
+  /** household_members.id — a membership id, NEVER a user id. */
+  membershipId: string
+}
+
+export interface TransferOwnershipInput {
+  householdId: string
+  /**
+   * The Auth user id of an EXISTING member (household_members.user_id) —
+   * transfer_ownership takes a user id, unlike the membership
+   * administration RPC.
+   */
+  newOwnerUserId: string
+}
+
 export type HouseholdResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: HouseholdError }

@@ -188,7 +188,7 @@ export function createMockSupabase(options: { configured?: boolean } = {}) {
     }),
     rpc: vi.fn(async (fn: string, args: Record<string, unknown> = {}) => {
       if (!currentUser) {
-        if (fn === 'create_household' || fn === 'accept_household_invitation' || fn === 'create_household_invitation' || fn === 'revoke_household_invitation') {
+        if (fn === 'create_household' || fn === 'accept_household_invitation' || fn === 'create_household_invitation' || fn === 'revoke_household_invitation' || fn === 'manage_household_member' || fn === 'transfer_ownership') {
           return { data: null, error: { message: 'AUTHENTICATION_REQUIRED' } }
         }
       }
@@ -239,6 +239,45 @@ export function createMockSupabase(options: { configured?: boolean } = {}) {
         const isAdmin = inv && memberships.some((m) => m.user_id === currentUser?.id && m.household_id === inv.household_id && (m.role === 'owner' || m.role === 'admin'))
         if (!inv || !isAdmin) return { data: null, error: { message: 'NOT_AUTHORISED' } }
         inv.revoked_at = inv.revoked_at ?? new Date().toISOString()
+        return { data: null, error: null }
+      }
+      if (fn === 'manage_household_member') {
+        // Mirrors migration 00007: p_role XOR p_remove; target owner is
+        // protected (LAST_OWNER); admin/owner for other targets, ANY member
+        // may remove their own membership.
+        const membershipId = String(args.p_membership_id ?? '')
+        const role = args.p_role as string | null
+        const remove = args.p_remove as boolean | null
+        if (remove === null || (!remove && (role === null || (role !== 'admin' && role !== 'member'))) || (remove === true && role !== null)) {
+          return { data: null, error: { message: 'INVALID_MEMBER_OPERATION' } }
+        }
+        const target = memberships.find((m) => m.id === membershipId)
+        if (!target) return { data: null, error: { message: 'MEMBER_NOT_FOUND' } }
+        if (target.role === 'owner') return { data: null, error: { message: 'LAST_OWNER' } }
+        const caller = memberships.find((m) => m.user_id === currentUser!.id && m.household_id === target.household_id)
+        const isCallerAdmin = caller?.role === 'owner' || caller?.role === 'admin'
+        if (!isCallerAdmin && !(remove && target.user_id === currentUser!.id)) {
+          return { data: null, error: { message: 'NOT_AUTHORISED' } }
+        }
+        if (remove) {
+          memberships.splice(memberships.indexOf(target), 1)
+          return { data: null, error: null }
+        }
+        target.role = role as 'admin' | 'member'
+        return { data: null, error: null }
+      }
+      if (fn === 'transfer_ownership') {
+        // Mirrors migration 00007: caller must be the owner; the new owner
+        // must already be a member; the previous owner becomes an admin.
+        const hid = String(args.p_household_id ?? '')
+        const newOwnerUserId = String(args.p_new_owner_user_id ?? '')
+        const caller = memberships.find((m) => m.user_id === currentUser!.id && m.household_id === hid)
+        if (!caller || caller.role !== 'owner') return { data: null, error: { message: 'NOT_AUTHORISED' } }
+        const target = memberships.find((m) => m.household_id === hid && m.user_id === newOwnerUserId)
+        if (!target) return { data: null, error: { message: 'TARGET_NOT_A_MEMBER' } }
+        if (newOwnerUserId === currentUser!.id) return { data: null, error: null }
+        caller.role = 'admin'
+        target.role = 'owner'
         return { data: null, error: null }
       }
       throw new Error(`Unexpected rpc in mock: ${fn}`)

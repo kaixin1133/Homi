@@ -1,6 +1,81 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
-Last updated: 5 December 2026 — Core integration release readiness review (Prompts 03–05).
+Last updated: 6 December 2026 — Prompt 06 final test correction (intermittent deferred-promise race in a loading-state test).
+
+## Prompt 06 final test correction (2026-12-06)
+
+Developer 01's independent PowerShell verification caught an intermittent failure (≈1–2 in 10 runs locally) in `src/tests/household-routing.test.tsx` — "shows a loading state while memberships load (no premature redirect)" — `TypeError: resolveMemberships is not a function`.
+
+- **Root cause (test race, not an application defect):** `HouseholdRequiredRoute` renders the same "Preparing your household…" loading text for BOTH the `auth-loading` and `loading` provider phases. `findByText` could match during auth-loading — before the deferred membership query was ever created — so `resolveMemberships` was still undefined when called. Diagnostic instrumentation confirmed the failing ordering (`from(public_profiles)` → loading-text-asserted with NO `from(household_members)`/`eq` call in between).
+- **Correction:** the test (and the identical pattern in `dashboard.test.tsx`) now signals when the membership query STARTS (`eq` invocation resolves a `queryStarted` promise) and explicitly waits for it before resolving the deferred response — no arbitrary delays, no suppressed errors, no weakened assertions. The household-routing test additionally gained assertions: pathname stays `/home` while loading (no premature redirect), and after the deferred confirmed-empty response the route proceeds to `/household/setup` (redirect only on a CONFIRMED empty result). The act() warnings in the vicinity stem from the same deferred-resolution timing and are no longer triggered once the query-start ordering is deterministic; no application code was changed.
+- **Stability verification:** targeted test 20/20 consecutive passes; dashboard loading-state test 15/15; full household-routing file 5×12/12 and dashboard file 3×13/13; complete suite twice 311/311 across 23 files; lint PASS; typecheck PASS; build PASS; preview exclusion PASS; bundle check PASS; `git diff --check` clean (LF/CRLF autocrlf warnings only, pre-existing).
+- **Changed files:** `src/tests/household-routing.test.tsx`, `src/tests/dashboard.test.tsx` (test-only; no production code, migrations, manifests or other developers' modules touched).
+
+
+## Prompt 06 — Home Dashboard, Profile and Core Navigation Integration (2026-12-05)
+
+Implemented on branch `feature/core-dashboard-navigation` from the merged main baseline `49c8a6a0a8910d836d4cd3401aa83fe807f55c8e` (PR #3, merged 5 December 2026, 9:26:07 PM MYT). **Implementation and automated verification complete; live browser acceptance PENDING (plan below).**
+
+### Implementation
+
+- **Home Dashboard (`/home` → `src/pages/HomePage.tsx`)** — replaced the ModulePlaceholderPage with a functional Core-owned dashboard built entirely from the shared Auth and Household providers: personalised greeting (real profile display name + active household name, honest neutral fallback when unavailable — never fabricated), household overview card (actual name, actual member count from the provider member list, current user's role, safe member preview with display names only — no other members' emails), quick actions (Finance/Chores/Household feature routes, household management, create/join setup, invitations for admins/owners, profile) and three reusable feature-summary cards (Finance/Chores/Household) that show an honest "has not been integrated yet" pending state — **no invented balances, chore counts, contribution points, resource counts or issue counts**. Route states handled by `HouseholdRequiredRoute`; the page re-checks provider readiness so mid-session invalidation can never render stale household data.
+- **Dashboard architecture (`src/dashboard/`)** — reusable components with presentation kept separate from data access: `DashboardGreeting`, `HouseholdOverviewCard`, `DashboardQuickActions`, `FeatureSummaryCard`, plus `dashboard-config.ts` (quick-action/destination constants — non-component exports outside `.tsx` per ESLint react-refresh) and `feature-summaries.types.ts` (the **documented integration boundary** for Dev 02/03/04 household-scoped summaries: `FinanceSummary`, `ChoresSummary`, `HouseholdResourcesSummary`, with rules — key by `activeHouseholdId`, null-while-loading, integer sen money, no Core dashboard queries of feature tables). No mock dashboard data source exists in production.
+- **Household management (`/household/manage` → `src/pages/HouseholdManagementPage.tsx` + `src/pages/member-admin/`)** — Core-owned MEMBERSHIP administration, clearly distinct from Developer 04's `/household` resource tab: active household name, actual member count, role, full member list (display names + roles), create/join entry, switching entry, invitation-management entry (admin/owner only). `/household` itself is untouched.
+- **Member administration (authorised RPCs only)** — `src/household/household.service.ts` gained `changeMemberRole` / `removeMember` (both → `manage_household_member(p_membership_id, p_role, p_remove)`) and `transferOwnership` (→ `transfer_ownership(p_household_id, p_new_owner_user_id)`), with the migration-00007 error codes (`INVALID_MEMBER_OPERATION`, `MEMBER_NOT_FOUND`, `LAST_OWNER`, `TARGET_NOT_A_MEMBER`, `INTEGRITY_OWNER_REQUIRED`) added to the shared error contract. **No direct household_members writes** (all direct grants were revoked in 00007). Role UI gating matches the deployed RPC semantics: role change/remove of others = admin/owner; self-leave = any member (owner excluded — LAST_OWNER); ownership transfer = owner only. Confirm dialog (`MemberAdminDialog`) shows affected member, operation, consequences, confirm/cancel, loading; mid-flight cancellation blocked and duplicate submissions prevented; failed mutations show the classified RPC error and are never auto-retried; after confirmed success the provider refreshes memberships, member list, role and active-household access — a membership loss reselects/empties through the existing provider semantics (guard redirects to setup), and a successful mutation followed by a failed refresh surfaces the provider's honest error state without retrying the mutation.
+- **Profile (`/profile`)** — real account info (display name, email, email-verified state, member-since date), active household + role, and Core actions: manage household, create/join household, invitations (admin/owner only), multi-household switcher hint, sign out. No profile-editing persistence, avatars, password changes or new profile schema/storage (outside approved contracts). Logout isolation preserved.
+- **Household switcher** — now closes on Escape and outside-pointer, shows a switch failure (the provider clears state on a failed switch — the failure is surfaced, never silently retried or stale-restored), prevents duplicate switches and keeps roles + create/join entry. Provider semantics unchanged.
+- **Navigation integration** — Core functionality reachable through visible UI: setup via the switcher + dashboard quick actions + profile; invitations via dashboard/profile/management (role-gated); management via dashboard overview card, quick actions and profile. All five primary tabs and existing routes preserved; `AppLayout` page titles extended for the new Core routes. `/dev`, `/dev/finance`, `/dev/chores`, `/dev/household` previews untouched and still excluded from production builds.
+
+### New/modified routes
+
+- **New:** `/household/manage` (protected: authentication + validated active household via `HouseholdRequiredRoute`) — Core-owned household membership management.
+- **Modified:** `/home` now renders the functional Core dashboard (was ModulePlaceholderPage).
+- **Preserved unchanged:** `/`, `/login`, `/register`, `/auth/callback`, `/household/setup`, `/profile`, `/finance`, `/chores`, `/household`, `/household/invitations`, `/dev/*` (dev-only).
+
+### Shared-file modifications (documented, per Team rules)
+
+- `src/routes/routes.tsx` — added `/household/manage`, wired `HomePage` into `/home` (route conventions comment updated).
+- `src/pages/index.ts` — exports `HomePage`, `HouseholdManagementPage`.
+- `src/components/layout/AppLayout.tsx` — `titleForPath` extended for setup/invitations/manage page titles.
+- `src/components/layout/HouseholdSwitcher.tsx` — accessibility/failure-surface improvements described above.
+- `src/household/household.{types,service,errors}.ts` + `index.ts` — member-administration service functions, input types, error codes, barrel exports.
+- `src/tests/auth-harness.ts` — mock `manage_household_member`/`transfer_ownership` implementations mirroring migration 00007 semantics.
+- `src/tests/{protected-routes,household-routing,household-integration}.test.tsx` — assertions updated from the removed "Home Dashboard module" placeholder text to real dashboard content ("Welcome back, <name>" / "Welcome to homi."); behaviour under test unchanged.
+- `src/pages/ProfilePage.tsx` — improvements described above.
+- No changes to Developer 02/03/04 feature files, `src/dev/`, `src/types/database.ts`, `src/main.tsx`, migrations, manifest or bundle.
+
+### Automated verification (actual results)
+
+- `npm run lint` — **PASS** (0 errors, 0 warnings).
+- `npm run typecheck` — **PASS** (`tsc -b` clean).
+- `npm run test` — **PASS: 311/311 tests, 23 files** (267 baseline → 311: +13 dashboard, +15 member administration, +7 profile, +9 core-navigation, minus overlapping; all new tests MOCKED Supabase — wiring verification only, no live claim).
+- `npm run build` — **PASS** (2300 modules; chunk-size warning pre-existing/cosmetic).
+- `node scripts/verify-preview-exclusion.mjs` — **PASS** (production module graph excludes development previews).
+- `node scripts/build-database-bundle.mjs --check` — **PASS** (7 migrations).
+- Migration integrity: all **8/8** immutable blob hashes (7 migrations + bundle) match the approved manifest; worktree LF-normalised equality verified; no migration/manifest/bundle file modified.
+- Credentials: `.env` remains git-ignored; no credentials in source (scan clean).
+
+### Known limitations
+
+- Live browser verification pending (consolidated plan below); mocked tests prove wiring only.
+- Feature-summary cards show pending-integration states until Dev 02/03/04 provide approved household-scoped summaries (contract documented in `src/dashboard/feature-summaries.types.ts`).
+- After a successful member mutation, the provider refresh drives all displayed state; a refresh failure surfaces the provider error state (the page-level "saved but could not confirm" message is unreachable in practice because the route guard replaces the page on provider error — the mutation is still never retried).
+- Realtime member updates remain unimplemented (manual refresh only), as in Prompt 05.
+- Households with 100+ memberships remain untested (no pagination).
+
+## Manual live browser acceptance plan (Prompt 06, PENDING — requires Developer 01)
+
+1. Sign in at `/login`; land on `/home`; verify the greeting uses the real name, the active household name, member count and role.
+2. Verify the member preview shows display names only (no other members' emails anywhere).
+3. Verify the Finance/Chores/Household cards show the pending-integration state (no fake statistics).
+4. Use quick actions: manage household, invitations (owner/admin account), profile; verify each navigates correctly.
+5. Open `/household/manage`: verify household name, member count, member list with roles; ordinary member account sees self-leave only (no role/remove/transfer buttons); owner sees transfer + role + remove; admin sees role + remove (no transfer).
+6. Member administration (isolated fixtures only, after approval): create two dedicated test accounts in a dedicated test household; confirm role change (member → admin), self-leave, removal of the other member and an ownership transfer — each behind its confirmation dialog; verify lists/roles refresh after each operation and that unconfirmed cancellation changes nothing. **Do not execute these against real households without explicit approval.**
+7. Household switcher: open with keyboard/pointer, switch between two households, verify failure surfacing and no stale data after a switch.
+8. `/profile`: verify account info, household block, role, action links, logout (protected routes reject after logout).
+9. Mobile viewport (≈360px) and desktop: navigation, dashboard layout and touch targets.
+10. Direct URL access: `/household/manage` and `/household/invitations` reject unauthenticated users (redirect to `/login`); membership-less authenticated users are routed to `/household/setup`.
+
 
 ## Release readiness review (2026-12-05, this session)
 
@@ -10,7 +85,7 @@ Last updated: 5 December 2026 — Core integration release readiness review (Pro
 - Contract compile-verification tests added (documented context shapes match actual TypeScript exports).
 - Automated verification after review: lint PASS, typecheck PASS, **267/267 tests across 19 files**, build PASS, preview exclusion PASS, bundle PASS, manifest 8/8.
 - **Confirmed live (Developer 01)**: genuine login; profile displayed; existing household information displayed; switcher visible; setup/invitation pages accessible. **Basic verification only** — account isolation, invitation restrictions, registration confirmation, switching edge cases and other scenarios remain PENDING live acceptance (consolidated plan below).
-- **PUBLISHED**: commit `c77601a` pushed to `origin/feature/core-auth-household`; [PR #3](https://github.com/kaixin1133/Homi/pull/3) is OPEN against main and NOT merged. Post-publication documentation corrections applied in the working tree (whitespace/EOF fixes, inventory reconciliation: the actual diff aa5617e..c77601a is 52 files — 34 added, 18 modified, 0 deleted; the two superseded Prompt 04 files were never baseline-tracked, so they are not Git deletions). Awaiting merge approval.
+- **MERGED (historical note, corrected during Prompt 06)**: commit `c77601a` was merged into main via [PR #3](https://github.com/kaixin1133/Homi/pull/3) on 5 December 2026, 9:26:07 PM MYT — merge commit `49c8a6a0a8910d836d4cd3401aa83fe807f55c8e`, verified as the current origin/main and this branch's baseline. Post-publication documentation corrections applied in the working tree (whitespace/EOF fixes, inventory reconciliation: the actual diff aa5617e..c77601a is 52 files — 34 added, 18 modified, 0 deleted; the two superseded Prompt 04 files were never baseline-tracked, so they are not Git deletions).
 
 ## Authoritative current stage
 

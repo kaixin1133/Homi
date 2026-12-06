@@ -2,13 +2,16 @@ import { getSupabase } from '../services/supabase'
 import { householdError, classifyHouseholdError, isHouseholdServiceError } from './household.errors'
 import type { HouseholdRole, SharedHouseholdMember } from '../types/database'
 import type {
+  ChangeMemberRoleInput,
   CreateHouseholdInput,
   CreateInvitationInput,
   HouseholdInvitationRecord,
   HouseholdResult,
   JoinHouseholdInput,
   MembershipWithHousehold,
+  RemoveMemberInput,
   RevokeInvitationInput,
+  TransferOwnershipInput,
 } from './household.types'
 
 /**
@@ -201,6 +204,60 @@ export async function fetchHouseholdMembers(householdId: string): Promise<Shared
     role: m.role,
     joinedAt: m.joined_at,
   }))
+}
+
+/* ------------------------------------------------------------------ *
+ * Member administration (Prompt 06). These wrap the ONLY two deployed
+ * RPCs that may mutate household_members rows. Clients never write the
+ * protected membership table directly (all direct grants were revoked in
+ * migration 00007). Authorisation stays in the RPC/RLS layer — the UI
+ * gating in the management page is guidance only.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Changes a member's role through manage_household_member (p_role form).
+ * Admin/owner callers only; the target must not be the owner
+ * (LAST_OWNER); only the admin/member roles are accepted here — owner
+ * changes go through transferOwnership.
+ */
+export async function changeMemberRole(input: ChangeMemberRoleInput): Promise<void> {
+  const supabase = requireClient()
+  const { error } = await supabase.rpc('manage_household_member', {
+    p_membership_id: input.membershipId,
+    p_role: input.role,
+    p_remove: false,
+  })
+  if (error) throw classifyHouseholdError(error)
+}
+
+/**
+ * Removes a membership through manage_household_member (p_remove form).
+ * Admin/owner callers may remove other members; ANY member may remove
+ * their OWN membership (self-leave). The owner membership cannot be
+ * removed (LAST_OWNER) — transfer ownership first.
+ */
+export async function removeMember(input: RemoveMemberInput): Promise<void> {
+  const supabase = requireClient()
+  const { error } = await supabase.rpc('manage_household_member', {
+    p_membership_id: input.membershipId,
+    p_role: null,
+    p_remove: true,
+  })
+  if (error) throw classifyHouseholdError(error)
+}
+
+/**
+ * Transfers household ownership through transfer_ownership. Owner-only;
+ * the new owner must already be a member. The previous owner becomes an
+ * admin. Takes the TARGET USER id (not a membership id).
+ */
+export async function transferOwnership(input: TransferOwnershipInput): Promise<void> {
+  const supabase = requireClient()
+  const { error } = await supabase.rpc('transfer_ownership', {
+    p_household_id: input.householdId,
+    p_new_owner_user_id: input.newOwnerUserId,
+  })
+  if (error) throw classifyHouseholdError(error)
 }
 
 /* ------------------------------------------------------------------ *

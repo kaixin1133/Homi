@@ -24,6 +24,12 @@ export type HouseholdErrorCode =
   | 'INVALID_EXPIRY'
   | 'INVITATION_RATE_LIMIT'
   | 'CODE_GENERATION_FAILED'
+  // manage_household_member / transfer_ownership
+  | 'INVALID_MEMBER_OPERATION'
+  | 'MEMBER_NOT_FOUND'
+  | 'LAST_OWNER'
+  | 'TARGET_NOT_A_MEMBER'
+  | 'INTEGRITY_OWNER_REQUIRED'
   // client-side conditions
   | 'CONFIG_MISSING'
   | 'NETWORK_ERROR'
@@ -51,6 +57,11 @@ const MESSAGES: Record<HouseholdErrorCode, string> = {
   INVALID_EXPIRY: 'The invitation expiry is not valid.',
   INVITATION_RATE_LIMIT: 'Too many invitations were created recently. Try again later.',
   CODE_GENERATION_FAILED: 'Could not generate an invitation code. Please try again.',
+  INVALID_MEMBER_OPERATION: 'That member operation is not valid. Refresh the member list and try again.',
+  MEMBER_NOT_FOUND: 'That membership no longer exists. Refresh the member list and try again.',
+  LAST_OWNER: 'The owner role cannot be changed or removed. Transfer ownership first.',
+  TARGET_NOT_A_MEMBER: 'That person is not a member of this household.',
+  INTEGRITY_OWNER_REQUIRED: 'The household must keep exactly one owner. Transfer ownership instead.',
   CONFIG_MISSING: 'Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file — see .env.example.',
   NETWORK_ERROR: 'Cannot reach the server. Check your connection and try again.',
   QUERY_FAILED: 'Could not load your household information. Please try again.',
@@ -101,6 +112,11 @@ export function classifyHouseholdError(error: unknown): HouseholdError {
     'INVALID_EXPIRY',
     'INVITATION_RATE_LIMIT',
     'CODE_GENERATION_FAILED',
+    'INVALID_MEMBER_OPERATION',
+    'MEMBER_NOT_FOUND',
+    'LAST_OWNER',
+    'TARGET_NOT_A_MEMBER',
+    'INTEGRITY_OWNER_REQUIRED',
   ]
   for (const code of contractCodes) {
     if (message.includes(code.toLowerCase())) return householdError(code)

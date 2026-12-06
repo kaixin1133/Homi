@@ -5,6 +5,9 @@ export type {
   JoinHouseholdInput,
   CreateInvitationInput,
   RevokeInvitationInput,
+  ChangeMemberRoleInput,
+  RemoveMemberInput,
+  TransferOwnershipInput,
   HouseholdResult,
 } from './household.types'
 export { householdError, classifyHouseholdError, isHouseholdServiceError } from './household.errors'
@@ -18,6 +21,9 @@ export {
   createInvitation,
   revokeInvitation,
   fetchHouseholdMembers,
+  changeMemberRole,
+  removeMember,
+  transferOwnership,
   readPreferredHouseholdId,
   writePreferredHouseholdId,
   clearPreferredHouseholdId,
