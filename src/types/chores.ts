@@ -91,17 +91,26 @@ export interface ChoreAssignment {
 }
 
 /**
+ * Student lifestyle modes (Module 10). "Normal" is the absence of a request.
+ * Effects are defined in src/utils/chores/lifestyle.ts.
+ */
+export type LifestyleMode = 'exam' | 'assignment' | 'semester-break' | 'away' | 'other'
+
+/**
  * A member availability period (e.g. exam week or away period,
- * PROJECT_CONTEXT.md Modules 08/10). An APPROVED period covering a chore's
- * due date makes the member unavailable for that chore; pending and rejected
- * periods never affect allocation.
+ * PROJECT_CONTEXT.md Modules 08/10). Only APPROVED periods affect allocation;
+ * pending and rejected periods never do. The mode decides the effect: reduced
+ * load (still eligible, lower priority) or excluded. A period without a mode
+ * is a legacy exclusion.
  */
 export interface ChoreAvailability {
   id: string
   startDate: ChoreDateOnly
   endDate: ChoreDateOnly
   approved: boolean
-  /** Optional label, e.g. "Exam week". */
+  /** Student lifestyle mode (Module 10); absent on legacy periods (= excluded). */
+  mode?: LifestyleMode
+  /** Free text: an optional note, or the required reason when mode is 'other'. */
   reason?: string
   /**
    * Workflow state (Phase 4): pending until an admin/owner decides; revoked
@@ -114,14 +123,20 @@ export interface ChoreAvailability {
 /**
  * Chore exchange request state (Module 09, Phase 5). `pending` while the
  * target decides; `accepted`/`rejected` are the target's decisions;
- * `cancelled` is the requester withdrawing before a decision.
+ * `cancelled` is the requester withdrawing before a decision; `expired` is
+ * recorded when the target tries to accept but either chore changed since
+ * the offer (nothing moves).
  */
-export type ChoreExchangeStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled'
+export type ChoreExchangeStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'expired'
 
 /**
- * A task exchange request: the CURRENT ASSIGNEE of an open assignment asks
- * another household member to take it over. The assignment changes owner
- * ONLY when the target accepts; nothing moves on request/reject/cancel.
+ * A task exchange request from the CURRENT ASSIGNEE of an open assignment to
+ * another household member. Two kinds:
+ * - hand-over (no `targetAssignmentId`): the target takes the chore;
+ * - swap (`targetAssignmentId` set): the target takes the chore AND one of
+ *   the target's own open chores goes to the requester.
+ * Owners change ONLY when the target accepts; nothing moves on
+ * request/reject/cancel/expiry.
  */
 export interface ChoreExchange {
   id: string
@@ -140,6 +155,11 @@ export interface ChoreExchange {
   requestedAssigneeId?: string
   requestedDueDate?: ChoreDateOnly
   requestedWorkloadPoints?: number
+  /** Swap only: the target's assignment the requester takes in return. */
+  targetAssignmentId?: string
+  /** Swap only: facts of the requested assignment captured at request time. */
+  requestedTargetDueDate?: ChoreDateOnly
+  requestedTargetWorkloadPoints?: number
 }
 
 /**
@@ -154,6 +174,11 @@ export interface AllocationConfig {
   sameChoreRecencyPenaltyPoints: number
   /** Days after an assignment of the same chore during which the penalty applies. */
   sameChoreRecencyWindowDays: number
+  /**
+   * Flat points added to a member's load score when an approved reduced-load
+   * lifestyle mode (Module 10, e.g. Exam) covers the due date.
+   */
+  reducedLoadPenaltyPoints: number
 }
 
 /**
@@ -214,6 +239,8 @@ export interface AllocationExplanation {
   completedPoints: number
   outstandingPoints: number
   recencyPenalty: number
+  /** Reduced-load lifestyle penalty included in loadScore (0 when none applies). */
+  lifestylePenalty: number
   /** The next-best eligible member and its score, when one exists. */
   runnerUpMemberId: string | null
   runnerUpLoadScore: number | null

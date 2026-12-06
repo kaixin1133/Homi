@@ -574,16 +574,14 @@ describe("Who's next? section (fair share)", () => {
     expect(screen.getByText(/45 earned · 45 to do/i)).toBeInTheDocument()
   })
 
-  it('excludes members on approved availability and shows the Away badge', async () => {
+  it('keeps members on an approved Exam mode eligible and shows the Lighter load badge', async () => {
     renderChoresPage()
     await openSection("Who's next?")
-    const user = userEvent.setup()
-    // Ben has an approved exam-week period covering 2026-12-10..17.
+    // Ben has an approved Exam lifestyle mode covering 2026-12-10..17:
+    // reduced load (still eligible), not excluded.
     fireEvent.change(screen.getByLabelText(/due date/i), { target: { value: '2026-12-12' } })
-    expect(await screen.findByText('Away')).toBeInTheDocument()
-    await user.selectOptions(screen.getByLabelText(/^chore$/i), 'chore-dishes')
-    await user.click(screen.getByRole('button', { name: /suggest someone/i }))
-    expect(screen.getByTestId('allocation-assignee')).not.toHaveTextContent('Ben')
+    expect(await screen.findByText('Lighter load')).toBeInTheDocument()
+    expect(screen.queryByText('Away')).not.toBeInTheDocument()
   })
 
   it('applies a suggested assignment to the demo state', async () => {
@@ -656,20 +654,40 @@ describe('Availability management (Phase 4)', () => {
     // Invalid: end before start.
     await user.type(screen.getByLabelText(/^from/i), '2026-12-10')
     await user.type(screen.getByLabelText(/^until/i), '2026-12-08')
-    await user.click(screen.getByRole('button', { name: /request time away/i }))
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
     expect(screen.getByText(/end date cannot be before/i)).toBeInTheDocument()
-    // Fix and submit with a reason (unique — Ben's demo data already has an
-    // approved "Exam week" period for the same dates).
+    // Fix and submit an Internship / Away mode with a unique reason.
     await user.clear(screen.getByLabelText(/^until/i))
     await user.type(screen.getByLabelText(/^until/i), '2026-12-17')
-    await user.type(screen.getByLabelText(/reason/i), 'Family visit')
-    await user.click(screen.getByRole('button', { name: /request time away/i }))
+    await user.selectOptions(screen.getByLabelText(/^mode$/i), 'away')
+    expect(screen.getByText(/no new chores while you are away/i)).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/note \(optional\)/i), 'Family visit')
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
     expect(await screen.findByText(/request sent/i)).toBeInTheDocument()
     // The member's own request list shows it waiting for approval.
     const ownList = container.querySelectorAll('li')
     const ownRow = Array.from(ownList).find((li) => li.textContent?.includes('Family visit'))
     expect(ownRow).toBeDefined()
     expect(ownRow!.textContent).toMatch(/waiting for approval/i)
+    expect(ownRow!.textContent).toMatch(/internship \/ away/i)
+  })
+
+  it('requires a reason for the Other mode and shows it on the request', async () => {
+    const { container } = renderChoresPage()
+    const user = userEvent.setup()
+    await openSection('Team')
+    await user.selectOptions(screen.getByLabelText(/^mode$/i), 'other')
+    // The optional note becomes a required reason.
+    expect(screen.queryByLabelText(/note \(optional\)/i)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText(/^from/i), '2026-12-21')
+    await user.type(screen.getByLabelText(/^until/i), '2026-12-22')
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
+    expect(screen.getByText(/add a reason so the approver knows why/i)).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/^reason$/i), 'Sick')
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
+    expect(await screen.findByText(/request sent/i)).toBeInTheDocument()
+    const ownRow = Array.from(container.querySelectorAll('li')).find((li) => li.textContent?.includes('Sick'))
+    expect(ownRow!.textContent).toMatch(/other/i)
   })
 
   it('demo behaviour: approve/reject and revoke flows through the panel', async () => {
@@ -679,7 +697,7 @@ describe('Availability management (Phase 4)', () => {
     // Submit as Ben (current demo user).
     await user.type(screen.getByLabelText(/^from/i), '2026-12-10')
     await user.type(screen.getByLabelText(/^until/i), '2026-12-17')
-    await user.click(screen.getByRole('button', { name: /request time away/i }))
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
     expect(await screen.findByText(/request sent/i)).toBeInTheDocument()
     // Demo: every member can decide; Dev's pending request (demo data) is
     // listed for review with Approve/Reject actions.
@@ -700,22 +718,22 @@ describe('Availability management (Phase 4)', () => {
 })
 
 describe('Chore Exchange (Phase 5)', () => {
-  it('shows the incoming offer and accepting reassigns the chore to the user', async () => {
+  it('shows the incoming swap with both chores and accepting swaps them', async () => {
     renderChoresPage()
     const user = userEvent.setup()
     await openSection('Team')
-    // Demo data seeds a pending offer: Chloe offers "Wash the dishes"
-    // (asgn-11, due today) to Ben (the demo user).
-    // The offer sentence is split across <strong> nodes — match the parts
-    // (Chloe also appears in member lists, so scope to the offers panel row).
-    expect(await screen.findByText(/offers you/i)).toBeInTheDocument()
+    // Demo data seeds a pending SWAP: Chloe gives Ben "Wash the dishes"
+    // (10 pts) and takes Ben's "Wash the fan covers" (25 pts).
+    expect(await screen.findByText(/wants to swap with you/i)).toBeInTheDocument()
+    expect(screen.getByTestId('swap-comparison')).toHaveTextContent(/you do 15 pts fewer/i)
     await user.click(screen.getByRole('button', { name: /accept this swap/i }))
-    // After acceptance, the offer is gone from the incoming list and the
-    // assignment belongs to Ben: verify via the To do list (Mine scope).
+    // The swap moves to history as Done.
+    expect(await screen.findByText('Past swaps')).toBeInTheDocument()
+    expect(screen.getByText('Done')).toBeInTheDocument()
+    // Ben no longer has the fan covers; Chloe does.
     await openSection('To do')
     await user.click(screen.getByRole('button', { name: /^mine/i }))
-    const dishes = screen.getAllByRole('checkbox', { name: /wash the dishes/i })
-    expect(dishes.length).toBeGreaterThan(0)
+    expect(screen.queryByRole('checkbox', { name: /wash the fan covers/i })).not.toBeInTheDocument()
   })
 
   it('the assignee can offer their own chore from the detail sheet', async () => {
@@ -726,11 +744,15 @@ describe('Chore Exchange (Phase 5)', () => {
     const dialog = screen.getByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: /offer to swap/i }))
     await user.selectOptions(within(dialog).getByLabelText(/offer to/i), 'member-3')
+    // Ask for Chloe's vacuuming (asgn-13, 20 pts) in return.
+    await user.selectOptions(within(dialog).getByLabelText(/in return/i), 'asgn-13')
+    expect(within(dialog).getByTestId('offer-comparison')).toHaveTextContent(/give 10 pts and get 20 pts back \(you do 10 pts more\)/i)
     await user.click(within(dialog).getByRole('button', { name: /send offer/i }))
     expect(await within(dialog).findByText(/offer sent to chloe/i)).toBeInTheDocument()
-    // The requester's outgoing offer is visible under Team with Waiting.
+    // The requester's outgoing offer is visible under Team, waiting for Chloe.
     await user.click(screen.getByRole('tab', { name: 'Team' }))
-    expect(screen.getByText(/offered to chloe/i)).toBeInTheDocument()
+    expect(screen.getByText(/wash shared towels → chloe for vacuum the living room/i)).toBeInTheDocument()
+    expect(screen.getByText(/waiting for chloe to answer/i)).toBeInTheDocument()
   })
 
   it('rejecting an incoming offer leaves the assignment untouched', async () => {
@@ -742,6 +764,7 @@ describe('Chore Exchange (Phase 5)', () => {
     // No reassignment happened: Chloe's assignment is unchanged, so the
     // household dishes workload stays on her row (the operations-level test
     // verifies the assignee is untouched).
-    expect(screen.queryByText(/chloe offers you/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/wants to swap with you/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Passed')).toBeInTheDocument()
   })
 })

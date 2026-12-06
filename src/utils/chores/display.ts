@@ -105,3 +105,15 @@ export function formatLateLabel(dueDate: ChoreDateOnly, currentDate: ChoreDateOn
   if (diff >= 0) return ''
   return `${-diff} day${diff === -1 ? '' : 's'} late`
 }
+
+/**
+ * Plain-language workload change for a swap, from the point of view of the
+ * person named by `who` ('you' or a name). `delta` = points received − points
+ * given (integers only).
+ */
+export function describePointChange(delta: number, who: string): string {
+  const subject = who === 'you' ? 'you' : who
+  const verb = who === 'you' ? 'do' : 'does'
+  if (delta === 0) return 'an even swap'
+  return delta > 0 ? `${subject} ${verb} ${delta} pts more` : `${subject} ${verb} ${-delta} pts fewer`
+}

@@ -58,8 +58,13 @@ export interface UseChoresDemoStateReturn {
   revokeAvailability: (availabilityId: string) => MaybePromise<MutationResult>
   /** True when the observing member may decide availability requests (owner/admin). */
   canDecideAvailability: () => boolean
-  /** Offers one of the user's OWN open assignments to another member. */
-  requestExchange: (assignmentId: string, targetMemberId: string) => MaybePromise<MutationResult>
+  /**
+   * Offers one of the user's OWN open assignments to another member — a
+   * hand-over, or a swap when `targetAssignmentId` is one of their chores.
+   */
+  requestExchange: (assignmentId: string, targetMemberId: string, targetAssignmentId?: string | null) => MaybePromise<MutationResult>
+  /** The target member's open chores that can be requested back in a swap. */
+  swapCandidates: (targetMemberId: string) => ChoreAssignment[]
   /** Accepts an incoming exchange request (target only; reassigns on accept). */
   acceptExchange: (exchangeId: string) => MaybePromise<MutationResult>
   /** Rejects an incoming exchange request (target only). */
@@ -191,8 +196,8 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
   const canDecideAvailability = useCallback((): boolean => true, [])
 
   const requestExchange = useCallback(
-    (assignmentId: string, targetMemberId: string): MutationResult => {
-      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, nextDemoId('exch'))
+    (assignmentId: string, targetMemberId: string, targetAssignmentId?: string | null): MutationResult => {
+      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, nextDemoId('exch'), targetAssignmentId)
       if (!outcome.ok) return outcome
       setState(outcome.next)
       return { ok: true }
@@ -231,6 +236,11 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
   )
 
   const visibleExchanges = useCallback((): ChoreExchange[] => ops.visibleExchanges(state), [state])
+
+  const swapCandidates = useCallback(
+    (targetMemberId: string): ChoreAssignment[] => ops.swapCandidates(state, targetMemberId),
+    [state],
+  )
 
   const getChoreById = useCallback(
     (choreId: string): Chore | undefined => state.chores.find((c) => c.id === choreId),
@@ -282,6 +292,7 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
     rejectExchange,
     cancelExchange,
     visibleExchanges,
+    swapCandidates,
     getChoreById,
     getAssignmentById,
     buildMemberInputs,

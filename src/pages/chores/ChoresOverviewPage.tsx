@@ -20,8 +20,8 @@ import { useChoresPage, filterChoreCards, collapseRecurringOpenCards } from './c
 import { ChoresPageProvider } from './ChoresPageProvider'
 import { WeekView } from './WeekView'
 import type { ChoreFormValues } from '../../types/chores-ui'
-import type { ChoreDraft } from '../../hooks/useChoresDemoState'
-import type { ChoreCardData } from '../../types/chores-ui'
+import type { ChoreDraft, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
+import type { ChoreCardData, SwapChoreOption } from '../../types/chores-ui'
 import { getChoreDayDiff } from '../../utils/chores/display'
 import * as ops from '../../chores/operations'
 
@@ -56,6 +56,18 @@ function toOpenOccurrenceCard(occ: ops.OpenOccurrence, currentDate: string): { c
       chore: occ.chore,
       status,
     },
+  }
+}
+
+/** Display facts (chore title, points, due date) for one assignment — swap UI. */
+function describeAssignment(chores: UseChoresDemoStateReturn, assignmentId: string): SwapChoreOption | undefined {
+  const assignment = chores.getAssignmentById(assignmentId)
+  if (assignment === undefined) return undefined
+  return {
+    assignmentId: assignment.id,
+    title: chores.getChoreById(assignment.choreId)?.title ?? 'Chore',
+    workloadPoints: assignment.workloadPoints,
+    dueDate: assignment.dueDate,
   }
 }
 
@@ -165,7 +177,10 @@ function Overlays() {
         onComplete={page.completeChore}
         onEdit={(choreId) => page.openEdit(choreId)}
         onArchive={(choreId) => page.openArchiveConfirm(choreId)}
-        onOffer={(assignmentId, targetMemberId) => chores.requestExchange(assignmentId, targetMemberId)}
+        onOffer={(assignmentId, targetMemberId, targetAssignmentId) => chores.requestExchange(assignmentId, targetMemberId, targetAssignmentId)}
+        getSwapOptions={(memberId) =>
+          chores.swapCandidates(memberId).flatMap((a) => describeAssignment(chores, a.id) ?? [])
+        }
         members={chores.state.members}
         currentUserId={chores.state.currentUserId}
       />
@@ -471,7 +486,7 @@ function TeamSection() {
       <ChoreHistory entries={chores.history} />
       <ExchangePanel
         exchanges={chores.visibleExchanges()}
-        getAssignmentById={chores.getAssignmentById}
+        describeAssignment={(id) => describeAssignment(chores, id)}
         members={chores.state.members}
         memberName={chores.memberName}
         currentUserId={chores.state.currentUserId}
@@ -490,7 +505,7 @@ function TeamSection() {
         canDecide={isAdmin}
         canDecideNote={
           isAdmin
-            ? 'You can approve or reject household members\' time-away requests.'
+            ? 'You can approve or reject household members\' lifestyle mode requests.'
             : 'Only the household owner or an admin can approve requests.'
         }
         onSubmit={(draft) => chores.submitAvailability(draft)}

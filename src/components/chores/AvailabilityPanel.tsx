@@ -1,10 +1,12 @@
 import { useState, type FormEvent, type ReactElement } from 'react'
 import { CalendarOff } from 'lucide-react'
 import type { DemoAvailability, DemoMember } from '../../types/chores-ui'
+import type { LifestyleMode } from '../../types/chores'
 import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import { getAvailabilityDraftError, type AvailabilityDraft } from '../../chores/operations'
 import { formatChoreDateLabel } from '../../utils/chores/display'
-import { ChoreAvatar, ChoreButton, ChoreEmpty, ChoreField, ChorePanel, ChorePill } from './ui'
+import { LIFESTYLE_MODES, getAvailabilityModeLabel, getLifestyleModeInfo } from '../../utils/chores/lifestyle'
+import { ChoreAvatar, ChoreButton, ChoreEmpty, ChoreField, ChorePanel, ChorePill, ChoreSelect } from './ui'
 
 export interface AvailabilityPanelProps {
   /** All availability periods (own +, for admins, pending household requests). */
@@ -32,9 +34,11 @@ const STATUS_PILL: Record<string, { label: string; variant: 'pending' | 'complet
 }
 
 /**
- * Availability management (Phase 4): members submit away periods (exam week,
- * internship), admins approve or reject, members revoke their own. Only
- * APPROVED periods affect the fair-allocation engine.
+ * Availability management (Phase 4) with student lifestyle modes (Module 10):
+ * members request a mode for a date range (Exam/Assignment = lighter load,
+ * Semester break/Internship-Away = no new chores), admins approve or reject,
+ * members revoke their own. Only APPROVED periods affect the fair-allocation
+ * engine.
  */
 export function AvailabilityPanel({
   requests,
@@ -52,12 +56,14 @@ export function AvailabilityPanel({
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [reason, setReason] = useState('')
+  const [mode, setMode] = useState<LifestyleMode>('exam')
+  const modeInfo = getLifestyleModeInfo(mode)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const handleSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault()
-    const draft: AvailabilityDraft = { startDate, endDate, reason: reason.trim() }
+    const draft: AvailabilityDraft = { startDate, endDate, reason: reason.trim(), mode }
     const validation = getAvailabilityDraftError(draft)
     if (validation !== null) {
       setError(validation)
@@ -74,6 +80,7 @@ export function AvailabilityPanel({
     setStartDate('')
     setEndDate('')
     setReason('')
+    setMode('exam')
   }
 
   const handleDecide = async (availabilityId: string, approved: boolean): Promise<MutationResult> => {
@@ -92,8 +99,20 @@ export function AvailabilityPanel({
 
   return (
     <div className="space-y-4">
-      <ChorePanel label="Time away">
+      <ChorePanel label="Lifestyle mode">
         <form className="space-y-3" onSubmit={(event) => void handleSubmit(event)} noValidate>
+          <ChoreSelect
+            label="Mode"
+            value={mode}
+            onChange={(e) => setMode(e.target.value as LifestyleMode)}
+            hint={modeInfo.description}
+          >
+            {LIFESTYLE_MODES.map((m) => (
+              <option key={m.mode} value={m.mode}>
+                {m.label}
+              </option>
+            ))}
+          </ChoreSelect>
           <div className="grid gap-3 sm:grid-cols-2">
             <ChoreField
               label="From"
@@ -108,16 +127,20 @@ export function AvailabilityPanel({
               onChange={(e) => setEndDate(e.target.value)}
             />
           </div>
+          {/* The mode says what kind of request this is; the text only adds
+              detail — except for "Other", where the reason is required. */}
           <ChoreField
-            label="Reason (optional)"
+            id="availability-reason"
+            label={modeInfo.requiresReason ? 'Reason' : 'Note (optional)'}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. Exam week"
-            hint="Approved periods gently hold new chores back for you."
+            aria-required={modeInfo.requiresReason || undefined}
+            placeholder={modeInfo.requiresReason ? 'e.g. Sick, family emergency' : 'e.g. 3 papers on 14–16 Dec'}
+            hint="Your mode only takes effect once an admin approves it."
           />
           <ChoreButton type="submit" className="w-full">
             <CalendarOff size={15} aria-hidden="true" />
-            Request time away
+            Request mode
           </ChoreButton>
           {error !== null && (
             <p role="alert" className="text-sm text-[var(--chores-error)]">{error}</p>
@@ -149,7 +172,7 @@ export function AvailabilityPanel({
           {pendingFromOthers.length === 0 ? (
             <ChoreEmpty
               title="Nothing waiting on you"
-              description="Members' time-away requests land here for a yes or no."
+              description="Members' lifestyle mode requests land here for a yes or no."
               art="calendar"
             />
           ) : (
@@ -212,6 +235,7 @@ function AvailabilityRow({
   onRevoke: (availabilityId: string) => MaybePromise<MutationResult>
 }): ReactElement {
   const status = STATUS_PILL[request.status ?? (request.approved ? 'approved' : 'pending')] ?? STATUS_PILL.pending!
+  const modeLabel = getAvailabilityModeLabel(request) ?? 'Time away'
   return (
     <li className="availability-request">
       <div className="availability-request__details">
@@ -219,7 +243,7 @@ function AvailabilityRow({
         <div className="availability-request__copy">
           <p className="availability-request__name">{name === 'You' ? 'Your request' : name}</p>
           <p className="availability-request__period">
-            {formatChoreDateLabel(request.startDate)} – {formatChoreDateLabel(request.endDate)}
+            {modeLabel} · {formatChoreDateLabel(request.startDate)} – {formatChoreDateLabel(request.endDate)}
           </p>
           {request.reason?.trim() && (
             <p className="availability-request__reason">{request.reason}</p>

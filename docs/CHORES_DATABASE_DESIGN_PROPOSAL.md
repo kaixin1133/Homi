@@ -162,6 +162,8 @@ create table public.chore_availability (
   start_date    date not null,
   end_date      date not null,
   approved      boolean not null default false,
+  mode          text
+    check (mode in ('exam','assignment','semester-break','away','other')),
   reason        text check (char_length(btrim(coalesce(reason,''))) <= 120),
   decided_by    uuid references public.profiles (id),
   created_at    timestamptz not null default now(),
@@ -187,6 +189,16 @@ create index chore_availability_member_idx
 - `approved` default false (pending) matches the engine's "pending never affects
   allocation"; `decided_by` records the admin decision (auditable).
 - End ≥ start mirrors the engine's availability validation.
+- **`mode` (Module 10 — Student Lifestyle Mode, added 2026-12-06):** nullable; NULL = legacy
+  time-away period (excluded). `exam`/`assignment` = reduced load (member stays eligible; the
+  client-side engine adds a flat integer penalty, default 30, to their load score);
+  `semester-break`/`away`/`other` = excluded. "Normal" is the absence of a period. `other`
+  covers situations outside the named modes and **requires a non-blank `reason`** (enforce in
+  `submit_availability`; for the named modes `reason` is an optional note). The effect mapping
+  lives client-side in `src/utils/chores/lifestyle.ts`; the server only needs to store and
+  validate the value. **Server-side impact:** `apply_chore_allocation`'s availability check
+  must block only excluded-effect periods (NULL, `semester-break`, `away`, `other`), not
+  `exam`/`assignment`.
 
 ### 2.4 Contribution history — DERIVED, no table
 
@@ -202,6 +214,16 @@ precisely to avoid that). Revisit only with measured performance evidence.
 Chore Exchange (Module 09) is explicitly out of scope and reserved. `chore_exchanges`
 would belong to its own proposal. No other table is justified by the current
 implementation.
+
+**Client contract update (2026-12-06), input for that future proposal:** the client now
+supports two exchange kinds. A *hand-over* (offered assignment only) and a *swap* (offered
+assignment + `target_assignment_id`, one of the target's open assignments). Statuses:
+`pending | accepted | rejected | cancelled | expired`. `expired` is recorded when the target
+accepts but either assignment no longer matches the facts captured at request time (assignee,
+due date, points; open; active chore). Acceptance must swap both owners in one transaction.
+An assignment may be part of at most one pending exchange on either side (partial unique
+indexes on `requester_assignment_id` and `target_assignment_id` where `status = 'pending'`).
+Passing (`rejected`) is always allowed while pending.
 
 ---
 
@@ -220,7 +242,7 @@ All RPCs: `language plpgsql security definer set search_path = ''`, fully-qualif
 | `apply_chore_allocation` | `(p_chore_id uuid, p_due_date date, p_assignee_id uuid)` → uuid | The allocation **apply** step (the suggestion math stays client-side — it is pure and derived from data the client already has). Locks the occurrence: deletes/replaces the open assignment for `(chore_id, p_due_date)` inside the same transaction, relying on the partial unique index for concurrency; validates assignee membership + approved-availability state |
 | `complete_chore_assignment` | `(p_assignment_id uuid, p_completion_date date)` → int | **Idempotent exactly-once completion.** `select … for update` on the assignment; if `completed_date is not null` → return the already-awarded points with no change; else set completion and return the awarded points. Points are always the row's `workload_points` — there is no separate points table to update, so "atomic contribution-point update" reduces to this single-row transaction (the derived summary recomputes consistently by construction) |
 | `delete_chore` | *(proposed, pending decision)* `(p_chore_id uuid, p_mode text)` → void | See §7 — semantics undecided; included here so the migration range can reserve room |
-| `submit_availability` | `(p_household_id uuid, p_start_date, p_end_date, p_reason text)` → uuid | Member submits their own request (`member_id = auth.uid()` enforced); stored `approved = false` |
+| `submit_availability` | `(p_household_id uuid, p_start_date, p_end_date, p_reason text, p_mode text default null)` → uuid | Member submits their own request (`member_id = auth.uid()` enforced); stored `approved = false` |
 | `decide_availability` | `(p_availability_id uuid, p_approved boolean)` → void | Admin/owner only (`is_household_admin`); sets `approved` + `decided_by` |
 
 **Allocation concurrency:** the engine itself stays client-side (deterministic, derived

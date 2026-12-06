@@ -217,10 +217,10 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       return { ok: true }
     },
 
-    async requestExchange(scope, requesterAssignmentId, targetMemberId, exchangeId): Promise<ChoresMutationResult> {
+    async requestExchange(scope, requesterAssignmentId, targetMemberId, exchangeId, targetAssignmentId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
-      const outcome = requestExchangeInState(stateWithMembers(), requesterAssignmentId, targetMemberId, exchangeId)
+      const outcome = requestExchangeInState(stateWithMembers(), requesterAssignmentId, targetMemberId, exchangeId, targetAssignmentId)
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }

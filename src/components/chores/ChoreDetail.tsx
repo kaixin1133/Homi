@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { ArrowLeftRight, CalendarDays, Check, Repeat, User } from 'lucide-react'
-import type { ChoreCardData, DemoMember } from '../../types/chores-ui'
+import type { ChoreCardData, DemoMember, SwapChoreOption } from '../../types/chores-ui'
 import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import {
+  describePointChange,
   formatChoreDateLabel,
   getRecurrenceSummary,
   getRelativeDaysLabel,
@@ -20,8 +21,13 @@ export interface ChoreDetailProps {
   onEdit: (choreId: string) => void
   /** Opens the archive confirmation (Phase 1). */
   onArchive?: (choreId: string) => void
-  /** Offer this chore to another member (Chore Exchange, Phase 5). */
-  onOffer?: (assignmentId: string, targetMemberId: string) => MaybePromise<MutationResult>
+  /**
+   * Offer this chore to another member (Chore Exchange, Module 09): a
+   * hand-over, or a swap when `targetAssignmentId` is one of their chores.
+   */
+  onOffer?: (assignmentId: string, targetMemberId: string, targetAssignmentId?: string | null) => MaybePromise<MutationResult>
+  /** The chosen housemate's chores that can be asked for in return. */
+  getSwapOptions?: (memberId: string) => SwapChoreOption[]
   /** Household members (for the offer target select). */
   members?: DemoMember[]
   /** The observing member's id — only the assignee may offer. */
@@ -67,12 +73,14 @@ function CompletionCheckbox({ done, label }: { done: boolean; label: string }) {
   )
 }
 
-export function ChoreDetail({ card, assigneeName, currentDate, description, onClose, onComplete, onEdit, onArchive, onOffer, members, currentUserId }: ChoreDetailProps) {
+export function ChoreDetail({ card, assigneeName, currentDate, description, onClose, onComplete, onEdit, onArchive, onOffer, getSwapOptions, members, currentUserId }: ChoreDetailProps) {
   const { assignment, chore, status } = card
   const [closing, setClosing] = useState(false)
   const [completing, setCompleting] = useState(false)
   const [offering, setOffering] = useState(false)
   const [targetId, setTargetId] = useState('')
+  /** '' = hand it over (nothing back); otherwise the assignment asked for in return. */
+  const [wantedId, setWantedId] = useState('')
   const [offerError, setOfferError] = useState<string | null>(null)
   const [offeredName, setOfferedName] = useState<string | null>(null)
   const done = status === 'completed'
@@ -83,16 +91,19 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
     assignment.assigneeId !== null &&
     assignment.assigneeId === currentUserId
   const candidateTargets = (members ?? []).filter((m) => m.id !== currentUserId)
+  const swapOptions = targetId !== '' && getSwapOptions !== undefined ? getSwapOptions(targetId) : []
+  const wanted = swapOptions.find((o) => o.assignmentId === wantedId) ?? null
+  const targetName = candidateTargets.find((m) => m.id === targetId)?.name ?? ''
 
   const handleOffer = async (): Promise<void> => {
     if (onOffer === undefined || targetId === '') return
-    const outcome = await onOffer(assignment.id, targetId)
+    const outcome = await onOffer(assignment.id, targetId, wanted?.assignmentId ?? null)
     if (!outcome.ok) {
       setOfferError(outcome.message)
       return
     }
     setOfferError(null)
-    setOfferedName(candidateTargets.find((m) => m.id === targetId)?.name ?? '')
+    setOfferedName(targetName)
   }
 
   const handleCompleteClick = async (): Promise<void> => {
@@ -212,7 +223,7 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
             ) : (
               <div className="space-y-3">
                 <p className="text-sm text-[var(--chores-charcoal)]">
-                  Not the right day for it? Offer it to a housemate — they can take it or pass.
+                  Not the right day for it? Swap it for one of a housemate&apos;s chores, or just hand it over. They can take it or pass.
                 </p>
                 <label htmlFor="offer-target" className="mb-1.5 block text-sm font-medium text-[var(--chores-charcoal)]">
                   Offer to
@@ -221,7 +232,10 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
                   id="offer-target"
                   className="chore-input"
                   value={targetId}
-                  onChange={(e) => setTargetId(e.target.value)}
+                  onChange={(e) => {
+                    setTargetId(e.target.value)
+                    setWantedId('')
+                  }}
                 >
                   <option value="">Choose a member…</option>
                   {candidateTargets.map((member) => (
@@ -230,6 +244,31 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
                     </option>
                   ))}
                 </select>
+                {targetId !== '' && getSwapOptions !== undefined && (
+                  <>
+                    <label htmlFor="offer-wanted" className="mb-1.5 block text-sm font-medium text-[var(--chores-charcoal)]">
+                      In return
+                    </label>
+                    <select
+                      id="offer-wanted"
+                      className="chore-input"
+                      value={wantedId}
+                      onChange={(e) => setWantedId(e.target.value)}
+                    >
+                      <option value="">Nothing, just hand it over</option>
+                      {swapOptions.map((o) => (
+                        <option key={o.assignmentId} value={o.assignmentId}>
+                          {o.title} · {o.workloadPoints} pts · {formatChoreDateLabel(o.dueDate)}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-[var(--chores-text-faint)]" data-testid="offer-comparison">
+                      {wanted === null
+                        ? `You give ${assignment.workloadPoints} pts and get nothing back.`
+                        : `You give ${assignment.workloadPoints} pts and get ${wanted.workloadPoints} pts back (${describePointChange(wanted.workloadPoints - assignment.workloadPoints, 'you')}).`}
+                    </p>
+                  </>
+                )}
                 {offerError !== null && (
                   <p role="alert" className="text-sm text-[var(--chores-error)]">{offerError}</p>
                 )}
@@ -247,7 +286,7 @@ export function ChoreDetail({ card, assigneeName, currentDate, description, onCl
         )}
         {offeredName !== null && (
           <p role="status" className="border-t border-[var(--chores-hairline)] pt-4 text-right text-sm text-[var(--chores-charcoal)]">
-            Offer sent to {offeredName} — you&apos;ll see their answer under Team → Swap offers.
+            Offer sent to {offeredName}. You&apos;ll see their answer under Team → Swaps.
           </p>
         )}
       </div>

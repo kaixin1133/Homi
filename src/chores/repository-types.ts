@@ -149,8 +149,12 @@ export interface ChoresRepository {
   /** The owning member revokes their own request. */
   revokeAvailability(scope: ChoresScope, availabilityId: string, actingMemberId: string): Promise<ChoresMutationResult>
 
-  /** The assignee offers an open assignment to another member (Module 09). */
-  requestExchange(scope: ChoresScope, requesterAssignmentId: string, targetMemberId: string, exchangeId: string): Promise<ChoresMutationResult>
+  /**
+   * The assignee offers an open assignment to another member (Module 09):
+   * a hand-over, or a swap when `targetAssignmentId` (one of the target's
+   * open chores) is given.
+   */
+  requestExchange(scope: ChoresScope, requesterAssignmentId: string, targetMemberId: string, exchangeId: string, targetAssignmentId?: string | null): Promise<ChoresMutationResult>
 
   /** The target accepts — the assignment's assignee becomes the target. */
   acceptExchange(scope: ChoresScope, exchangeId: string): Promise<ChoresMutationResult>

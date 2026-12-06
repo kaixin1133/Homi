@@ -779,13 +779,26 @@ describe('Phase 5 — chore exchange', () => {
     expect(outcome.message).toMatch(/only the member assigned/i)
   })
 
-  it('rejects acceptance after the offered assignment changed', () => {
+  it('expires (moves nothing) when the offered assignment changed before acceptance', () => {
     const requested = ops.requestExchange(exchangeState(), 'a-open', ALICE, 'exch-stale')
     expect(requested.ok).toBe(true)
     if (!requested.ok) return
-    const stale = { ...requested.next, assignments: requested.next.assignments.map((a) => ({ ...a, assigneeId: ALICE })) }
+    const stale = { ...requested.next, assignments: requested.next.assignments.map((a) => ({ ...a, dueDate: '2026-12-12' })) }
     const accepted = ops.acceptExchange({ ...stale, currentUserId: ALICE }, 'exch-stale')
-    expect(accepted.ok).toBe(false)
+    expect(accepted.ok).toBe(true)
+    if (!accepted.ok) return
+    expect(accepted.next.exchanges[0]!.status).toBe('expired')
+    expect(accepted.next.assignments[0]!.assigneeId).toBe(BOB)
+  })
+
+  it('passing is always allowed, even when the chore changed', () => {
+    const requested = ops.requestExchange(exchangeState(), 'a-open', ALICE, 'exch-stale')
+    if (!requested.ok) throw new Error('expected success')
+    const stale = { ...requested.next, assignments: requested.next.assignments.map((a) => ({ ...a, dueDate: '2026-12-12' })) }
+    const passed = ops.rejectExchange({ ...stale, currentUserId: ALICE }, 'exch-stale')
+    expect(passed.ok).toBe(true)
+    if (!passed.ok) return
+    expect(passed.next.exchanges[0]!.status).toBe('rejected')
   })
 
   it('rejects self-exchange, completed and archived chores, and duplicates', () => {
@@ -856,7 +869,7 @@ describe('Phase 5 — chore exchange', () => {
     expect(again.ok).toBe(false)
   })
 
-  it('accepting after the assignment was completed records a rejection instead', () => {
+  it('accepting after the assignment was completed records it as expired', () => {
     const requested = ops.requestExchange(exchangeState(), 'a-open', ALICE, 'exch-1')
     if (!requested.ok) throw new Error('expected success')
     // The chore gets completed while the offer is pending.
@@ -866,10 +879,10 @@ describe('Phase 5 — chore exchange', () => {
     const accepted = ops.acceptExchange(asTarget, 'exch-1')
     expect(accepted.ok).toBe(true)
     if (!accepted.ok) return
-    // No reassignment happened; the request is recorded as rejected.
+    // No reassignment happened; the request is recorded as expired.
     expect(accepted.next.assignments[0]!.assigneeId).toBe(BOB)
     expect(accepted.next.assignments[0]!.completedDate).not.toBeNull()
-    expect(accepted.next.exchanges[0]!.status).toBe('rejected')
+    expect(accepted.next.exchanges[0]!.status).toBe('expired')
   })
 
   it('the requester can cancel a pending offer; the target cannot', () => {
@@ -882,6 +895,65 @@ describe('Phase 5 — chore exchange', () => {
     if (!byRequester.ok) return
     expect(byRequester.next.exchanges[0]!.status).toBe('cancelled')
     expect(byRequester.next.assignments[0]!.assigneeId).toBe(BOB)
+  })
+
+  describe('two-way swaps', () => {
+    function swapState(): ops.ChoresState {
+      // Bob holds a-open (10 pts); Alice holds a-alice (25 pts).
+      const base = exchangeState()
+      return {
+        ...base,
+        assignments: [
+          ...base.assignments,
+          assignment('a-alice', { choreId: 'chore-x', assigneeId: ALICE, dueDate: '2026-12-12', workloadPoints: 25 }),
+        ],
+      }
+    }
+
+    it('captures the requested chore and swaps both owners on acceptance', () => {
+      const requested = ops.requestExchange(swapState(), 'a-open', ALICE, 'exch-1', 'a-alice')
+      if (!requested.ok) throw new Error(requested.message)
+      expect(requested.next.exchanges[0]).toMatchObject({ targetAssignmentId: 'a-alice', requestedTargetWorkloadPoints: 25 })
+      const accepted = ops.acceptExchange({ ...requested.next, currentUserId: ALICE }, 'exch-1')
+      if (!accepted.ok) throw new Error(accepted.message)
+      const owner = (id: string) => accepted.next.assignments.find((a) => a.id === id)!.assigneeId
+      expect(owner('a-open')).toBe(ALICE)
+      expect(owner('a-alice')).toBe(BOB)
+      expect(accepted.next.exchanges[0]!.status).toBe('accepted')
+    })
+
+    it('rejects asking for a chore that is not the target\'s, completed, or already in a pending swap', () => {
+      const base = swapState()
+      expect(ops.requestExchange(base, 'a-open', ALICE, 'e1', 'a-open').ok).toBe(false) // Bob's own chore
+      const done = { ...base, assignments: base.assignments.map((a) => (a.id === 'a-alice' ? { ...a, completedDate: '2026-12-02' } : a)) }
+      expect(ops.requestExchange(done, 'a-open', ALICE, 'e1', 'a-alice').ok).toBe(false)
+      const busy: ops.ChoresState = {
+        ...base,
+        exchanges: [{ id: 'e0', requesterId: ALICE, requesterAssignmentId: 'a-alice', targetMemberId: MEMBERSHIP_ALICE, status: 'pending', requestedDate: '2026-12-02', decidedDate: null }],
+      }
+      const outcome = ops.requestExchange(busy, 'a-open', ALICE, 'e1', 'a-alice')
+      expect(outcome.ok).toBe(false)
+      if (outcome.ok) return
+      expect(outcome.message).toMatch(/already part of another open swap/i)
+    })
+
+    it('expires when the requested chore changed before acceptance', () => {
+      const requested = ops.requestExchange(swapState(), 'a-open', ALICE, 'exch-1', 'a-alice')
+      if (!requested.ok) throw new Error(requested.message)
+      const changed = { ...requested.next, assignments: requested.next.assignments.map((a) => (a.id === 'a-alice' ? { ...a, workloadPoints: 5 } : a)) }
+      const accepted = ops.acceptExchange({ ...changed, currentUserId: ALICE }, 'exch-1')
+      if (!accepted.ok) throw new Error(accepted.message)
+      expect(accepted.next.exchanges[0]!.status).toBe('expired')
+      expect(accepted.next.assignments.find((a) => a.id === 'a-open')!.assigneeId).toBe(BOB)
+      expect(accepted.next.assignments.find((a) => a.id === 'a-alice')!.assigneeId).toBe(ALICE)
+    })
+
+    it('swapCandidates lists the target\'s open chores not already in a pending swap', () => {
+      const requested = ops.requestExchange(swapState(), 'a-open', ALICE, 'exch-1', 'a-alice')
+      if (!requested.ok) throw new Error(requested.message)
+      expect(ops.swapCandidates(swapState(), ALICE).map((a) => a.id)).toEqual(['a-alice'])
+      expect(ops.swapCandidates(requested.next, ALICE)).toEqual([])
+    })
   })
 
   it('visibleExchanges shows incoming + own outgoing requests', () => {

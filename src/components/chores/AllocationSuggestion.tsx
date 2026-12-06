@@ -5,7 +5,7 @@ import type { DemoMember } from '../../types/chores-ui'
 import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import { ChoreAvatar, ChoreButton, ChoreEmpty, ChorePanel, ChorePill, ChoreSelect, ChoreField } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
-import { isDateInRange } from '../../utils/chores/dates'
+import { isExcludedOn, isReducedOn } from '../../utils/chores/lifestyle'
 
 export interface AllocationSuggestionProps {
   chores: Chore[]
@@ -162,9 +162,8 @@ export function AllocationSuggestion({
       <ChorePanel label="Everyone's load">
         <ul className="space-y-3">
           {memberInputs.map((input) => {
-            const unavailable = input.availability.some(
-              (av) => av.approved && isDateInRange(dueDate, av.startDate, av.endDate),
-            )
+            const unavailable = isExcludedOn(input.availability, dueDate)
+            const lighterLoad = !unavailable && isReducedOn(input.availability, dueDate)
             return (
               <li key={input.memberId} className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -184,6 +183,7 @@ export function AllocationSuggestion({
                     {input.completedPoints + input.outstandingPoints} load
                   </span>
                   {unavailable && <ChorePill variant="away">Away</ChorePill>}
+                  {lighterLoad && <ChorePill variant="attention">Lighter load</ChorePill>}
                 </div>
               </li>
             )

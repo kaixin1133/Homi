@@ -6,7 +6,7 @@ import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoStat
 import type { AllocationResult, ChoreMemberInput } from '../../types/chores'
 import { ChoreAvatar, ChoreButton, ChorePanel, ChorePill, ChoreSheet } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
-import { isDateInRange } from '../../utils/chores/dates'
+import { isExcludedOn } from '../../utils/chores/lifestyle'
 
 export interface AssignOccurrenceSheetProps {
   chore: Chore
@@ -51,11 +51,8 @@ export function AssignOccurrenceSheet({
     () =>
       new Set(
         memberInputs
-          .filter((input) =>
-            input.availability.some(
-              (av) => av.approved && isDateInRange(dueDate, av.startDate, av.endDate),
-            ),
-          )
+          // Only excluded-effect modes block; reduced-load members stay assignable.
+          .filter((input) => isExcludedOn(input.availability, dueDate))
           .map((input) => input.memberId),
       ),
     [memberInputs, dueDate],

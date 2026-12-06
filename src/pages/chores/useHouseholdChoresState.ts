@@ -316,13 +316,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
   )
 
   const requestExchange = useCallback(
-    async (assignmentId: string, targetMemberId: string): Promise<MutationResult> => {
+    async (assignmentId: string, targetMemberId: string, targetAssignmentId?: string | null): Promise<MutationResult> => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
       const exchangeId = nextDemoId('exch')
-      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, exchangeId)
+      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, exchangeId, targetAssignmentId)
       if (!outcome.ok) return outcome
-      return persistMutation(scope, () => repository.requestExchange(scope, assignmentId, targetMemberId, exchangeId), 'Could not request chore exchange. Please try again.')
+      return persistMutation(scope, () => repository.requestExchange(scope, assignmentId, targetMemberId, exchangeId, targetAssignmentId), 'Could not request chore exchange. Please try again.')
     },
     [state, currentScope, repository, persistMutation],
   )
@@ -362,6 +362,11 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
 
   const visibleExchanges = useCallback(
     (): ChoreExchange[] => ops.visibleExchanges(state),
+    [state],
+  )
+
+  const swapCandidates = useCallback(
+    (targetMemberId: string): ChoreAssignment[] => ops.swapCandidates(state, targetMemberId),
     [state],
   )
 
@@ -428,6 +433,7 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     rejectExchange,
     cancelExchange,
     visibleExchanges,
+    swapCandidates,
     getChoreById,
     getAssignmentById,
     buildMemberInputs,
