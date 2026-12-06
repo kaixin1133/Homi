@@ -546,8 +546,9 @@ because `household_id` never changes (guard trigger).
 create function public.chores_release_departed_member()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  -- Already held inside manage_household_member (00007 line 114): no-op there.
-  -- Establishes household-first order for any other delete path.
+  -- The caller must lock the household BEFORE deleting the membership row.
+  -- Inside manage_household_member (00007 line 114), this only re-acquires that lock.
+  -- This AFTER DELETE trigger cannot repair a caller that locked the membership first.
   perform 1 from public.households where id = old.household_id for update;
 
   update public.chore_assignments
