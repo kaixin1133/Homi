@@ -187,3 +187,64 @@ describe('operations — lifestyle mode requests', () => {
     expect(blocked.ok).toBe(false)
   })
 })
+
+// Developer 01 review register items T2 and T3 (regression coverage only).
+describe('Lifestyle Mode regressions (review T2, T3)', () => {
+  const allocate = (alexPeriods: ChoreAvailability[], bayuCompleted = 100) =>
+    allocateChore({
+      choreId: 'chore-dishes',
+      workloadPoints: 10,
+      dueDate: DUE,
+      allocationDate: ALLOC_DATE,
+      members: [member('alex', { availability: alexPeriods }), member('bayu', { completedPoints: bayuCompleted })],
+    })
+
+  it('T2: excludes a member on an approved Other mode from allocation', () => {
+    // Alex has the lowest score (0 vs 100) but is excluded by Other.
+    const result = allocate([period('other', { reason: 'Family matter' })])
+    expect(result.assignedMemberId).toBe('bayu')
+    expect(result.explanation!.eligibleMemberCount).toBe(1)
+  })
+
+  it('T2: blocks manual assignment during an approved Other mode', () => {
+    const state: ops.ChoresState = {
+      members: [{ id: 'u1', name: 'Alex' }],
+      chores: [{ id: 'c1', title: 'Dishes', workloadPoints: 10, startDate: '2026-12-01', recurrence: { pattern: 'daily' }, archivedAt: null }],
+      assignments: [],
+      availability: [{ ...period('other', { reason: 'Family matter' }), memberId: 'u1' }],
+      exchanges: [],
+      currentUserId: 'u1',
+      currentDate: ALLOC_DATE,
+    }
+    expect(ops.applyAssignmentToState(state, 'c1', 'u1', DUE, 'as-1').ok).toBe(false)
+  })
+
+  it('T3: exclusion wins when an excluded and a reduced period overlap on the due date', () => {
+    const periods = [period('exam'), period('away', { startDate: '2026-12-09', endDate: '2026-12-11' })]
+    expect(isExcludedOn(periods, DUE)).toBe(true)
+    const result = allocate(periods)
+    expect(result.assignedMemberId).toBe('bayu')
+    expect(result.explanation!.eligibleMemberCount).toBe(1)
+  })
+
+  it('T3: only the reduced period applies on dates the excluded period does not cover', () => {
+    // Away covers 9–11 Dec only; on 14 Dec only Exam (8–15 Dec) applies.
+    const periods = [period('exam'), period('away', { startDate: '2026-12-09', endDate: '2026-12-11' })]
+    const result = allocateChore({
+      choreId: 'chore-dishes',
+      workloadPoints: 10,
+      dueDate: '2026-12-14',
+      allocationDate: ALLOC_DATE,
+      members: [member('alex', { availability: periods }), member('bayu', { completedPoints: 100 })],
+    })
+    expect(result.assignedMemberId).toBe('alex')
+    expect(result.explanation!.lifestylePenalty).toBe(DEFAULT_ALLOCATION_CONFIG.reducedLoadPenaltyPoints)
+  })
+
+  it('T3: overlapping reduced periods add the +30 penalty once, not per period', () => {
+    const result = allocate([period('exam'), period('assignment')])
+    expect(result.assignedMemberId).toBe('alex')
+    expect(result.explanation!.lifestylePenalty).toBe(30)
+    expect(result.explanation!.loadScore).toBe(30)
+  })
+})
