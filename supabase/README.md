@@ -56,6 +56,12 @@ Finance schema changes are present in the generated fresh-install bundle and man
 
 The Finance proposal is not approved for deployment. Before any hosted execution, run the complete local PostgreSQL validation against a disposable cluster, including payment impersonation denial, overpayment races, allocation reconciliation, payment deletion/status recalculation, and RLS checks for two unrelated households. Do not run the fresh-install bundle on the existing managed Supabase project.
 
+## Hosted migration-history reconciliation — updated 2026-12-08
+
+A new read-only inspection found that the hosted project contains all seven Finance relations and non-zero Finance data, although migrations 00010–00013 remain listed as not reconciled in the repository manifest. The hosted `record_finance_payment` function has an eight-argument identity signature including `p_idempotency_key uuid`, while the current 00013 source defines seven arguments. The application migration ledger is absent and the Supabase migration-list API is empty.
+
+Therefore, the manifest's `notDeployed` list must not be interpreted as proof that these hosted Finance objects are absent. Their origin and source parity are unknown. Preserve their data; do not replay Finance migrations, drop/alter Finance objects, or repair migration metadata until the hosted schema and data have been reconciled against reviewed immutable source. See [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md) for the full read-only findings and stop conditions. Chores 00020–00024 remain absent and are not authorised for deployment.
+
 ## Chores migrations 00020–00024 — authored for review, NOT deployed
 
 Developer 03 authored 00020–00023 from the approved Chores design (Revision 2 final, decisions D1–D3 approved by Developer 01), and 00024 from the approved Chore Exchange design (C4 revision 3, decisions E1–E6 approved by Developer 01). **None of them has been executed on Supabase, and none is authorised for deployment.** The 00020 header's statement that Chore Exchange is not part of 00020–00029 is historical; decision E1 places it in 00024. 00025–00029 stay reserved. Everything above this section describes the deployed Core (00001–00007) and is unchanged.
