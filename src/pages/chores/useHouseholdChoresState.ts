@@ -5,8 +5,8 @@ import type { SharedHouseholdMember } from '../../types/database'
 import type { AllocationResult, Chore, ChoreAssignment, ChoreExchange, ChoreMemberInput } from '../../types/chores'
 import type { ChoreCardData, ChoreHistoryEntry, DemoAvailability, DemoMember } from '../../types/chores-ui'
 import type { ChoreDraft, CompleteChoreResult, MutationResult, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
-import { createSessionLocalChoresRepository } from '../../chores/sessionLocalChoresRepository'
-import { runRepositoryMutation, type ChoresMemberView, type ChoresScope } from '../../chores/repository-types'
+import { createChoresRepositoryForEnvironment } from '../../chores/repositorySelection'
+import { runRepositoryMutation, type ChoresMemberView, type ChoresRepository, type ChoresScope } from '../../chores/repository-types'
 import * as ops from '../../chores/operations'
 import { todayMYT } from '../../chores/today'
 import { nextDemoId } from '../../utils/chores/demo-data'
@@ -21,10 +21,11 @@ import { nextDemoId } from '../../utils/chores/demo-data'
  * useAuth().currentUser.id, and every operation runs inside the scope
  * (currentUserId, activeHouseholdId, today-MYT).
  *
- * The repository is currently the SESSION-LOCAL implementation — no approved
- * chores schema exists (00020–00029 reserved), so nothing is persisted; a
- * future Supabase-backed repository replaces createSessionLocal… without
- * touching this adapter, the business operations or the UI.
+ * Production selects the SESSION-LOCAL repository until migrations
+ * 00020–00024 are deployed and activation is separately approved. A
+ * development-only opt-in can select the Supabase-backed repository for
+ * controlled integration testing. Both implementations use this adapter,
+ * the same business operations and the same UI.
  *
  * Isolation: a scope key (user+household) synchronously resets the view state
  * when the household or identity changes, and every mutation is re-validated
@@ -64,9 +65,17 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
 
   // One repository per adapter instance. It enforces scope validation on
   // every write; the adapter additionally guards its own React state.
-  const repositoryRef = useRef<ReturnType<typeof createSessionLocalChoresRepository> | null>(null)
+  //
+  // PRODUCTION stays on the SESSION-LOCAL repository (the database deployment
+  // gate for migrations 00020–00024 is not cleared). The Supabase repository
+  // can be exercised in development ONLY by setting
+  // VITE_CHORES_SUPABASE_ADAPTER=1 in the local .env (git-ignored); it then
+  // requires the same configured Supabase client as the rest of the app.
+  // The gate flip itself (defaulting to Supabase) is a separate, explicitly
+  // approved change.
+  const repositoryRef = useRef<ChoresRepository | null>(null)
   if (repositoryRef.current === null) {
-    repositoryRef.current = createSessionLocalChoresRepository()
+    repositoryRef.current = createChoresRepositoryForEnvironment()
   }
   const repository = repositoryRef.current
 
@@ -75,6 +84,12 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     currentUserId: '',
     currentDate: '',
   }))
+  /** Visible repository-load phase: loading, ready, or failed with retry. */
+  const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'error'>('loading')
+  /** Authoritative all-time totals (former members included); null until loaded. */
+  const [totals, setTotals] = useState<UseChoresDemoStateReturn['authoritativeTotals']>(undefined)
+  /** Retry counter: incrementing re-runs the scope-load effect for the CURRENT scope. */
+  const [retryTick, setRetryTick] = useState(0)
 
   // Generation guard: bumped on every scope change so a late async response
   // from a previous household/user can never update the new view.
@@ -86,6 +101,24 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
   // applying it would clobber the newer local state, so the load is applied
   // only while no mutation has landed since it was issued.
   const localRevision = useRef(0)
+
+  /**
+   * Loads the repository-authoritative contribution totals (former members
+   * included). Totals are BESIDE the snapshot, never blocking it: a totals
+   * failure leaves the derived per-member view intact and only drops the
+   * authoritative overlay.
+   */
+  const refreshTotalsIfCurrent = useCallback(async (scope: ChoresScope, generationAtSwitch: number): Promise<void> => {
+    if (repository.contributionTotals === undefined) return
+    try {
+      const result = await repository.contributionTotals(scope)
+      if (generation.current !== generationAtSwitch) return // superseded scope
+      if (!Array.isArray(result)) return // keep the last good totals on error
+      setTotals(result)
+    } catch {
+      // Totals stay at their previous value; the derived view remains shown.
+    }
+  }, [repository])
 
   // Reset + enter a new scope when the validated household or the identity
   // changes. Members are merged synchronously with the scope switch so one
@@ -99,10 +132,12 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
       // deferred reset could transiently render a previous household's data.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setState(ops.emptyChoresState({ householdId: '', currentUserId, currentDate: '' }))
+      setLoadPhase('loading')
+      setTotals(undefined)
       return
     }
-    if (scopeKeyRef.current === scopeKey) return
-    scopeKeyRef.current = scopeKey
+    if (scopeKeyRef.current === scopeKey && retryTick === 0) return
+    if (scopeKeyRef.current !== scopeKey) scopeKeyRef.current = scopeKey
     const generationAtSwitch = generation.current + 1
     generation.current = generationAtSwitch
     const revisionAtLoad = localRevision.current
@@ -116,17 +151,29 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     // scope; a late response for the previous scope is discarded, and a
     // response superseded by a local mutation does not clobber it.
     setState({ ...ops.emptyChoresState(scope), members: scopedMembers })
+    setLoadPhase('loading')
+    setTotals(undefined)
     void (async () => {
-      const snapshot = await repository.load(scope, memberViews)
-      if (generation.current !== generationAtSwitch) return // superseded scope
-      if (localRevision.current !== revisionAtLoad) return // superseded by a local mutation
-      setState((prev) => ({ ...prev, ...snapshot }))
+      try {
+        const snapshot = await repository.load(scope, memberViews)
+        if (generation.current !== generationAtSwitch) return // superseded scope
+        if (localRevision.current !== revisionAtLoad) return // superseded by a local mutation
+        setState((prev) => ({ ...prev, ...snapshot }))
+        setLoadPhase('ready')
+        await refreshTotalsIfCurrent(scope, generationAtSwitch)
+      } catch {
+        // Fail closed; a failed initial load must not produce an unhandled rejection.
+        if (generation.current !== generationAtSwitch) return
+        if (localRevision.current !== revisionAtLoad) return
+        setState({ ...ops.emptyChoresState(scope), members: scopedMembers })
+        setLoadPhase('error')
+      }
     })()
     // scopedMembers intentionally not a dependency: this effect must re-run
     // only on identity/household change; member list refreshes are handled
     // by the separate effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopeKey, currentUserId])
+  }, [scopeKey, currentUserId, retryTick])
 
   // Keep the member list in sync with the provider while the scope is stable
   // (e.g. refreshMembers or a role change). Never during a scope switch.
@@ -174,6 +221,14 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     return { householdId: householdId!, currentUserId: userId!, currentDate: state.currentDate, canManage: role === 'owner' || role === 'admin' }
   }, [scopeKey, state.currentDate, role])
 
+  /** User-facing retry of a failed repository load. */
+  const retryLoad = useCallback((): void => {
+    // Bumping retryTick re-runs the scope-load effect for the CURRENT scope
+    // (its guard allows a re-run when retryTick changes) without waiting for
+    // an identity/household change.
+    setRetryTick((t) => t + 1)
+  }, [])
+
   const reconcileIfCurrent = useCallback(async (scope: ChoresScope): Promise<boolean> => {
     let snapshot
     try {
@@ -184,8 +239,9 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     if (scopeKeyRef.current !== scopeKey || !repository.matchesScope(scope)) return false
     localRevision.current += 1
     setState(ops.stateFromSnapshot(scope, snapshot, memberViews))
+    void refreshTotalsIfCurrent(scope, generation.current)
     return true
-  }, [repository, memberViews, scopeKey])
+  }, [repository, memberViews, scopeKey, refreshTotalsIfCurrent])
 
   const persistMutation = useCallback(async <Result extends { ok: true } | { ok: false; message: string }>(
     scope: ChoresScope,
@@ -195,7 +251,14 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     const result = await runRepositoryMutation(operation, failureMessage)
     if (!result.ok) return result
     if (!await reconcileIfCurrent(scope)) {
-      return { ok: false, message: 'Your household changed or chores could not refresh — this view is no longer active.' }
+      // The MUTATION ITSELF SUCCEEDED (the repository returned ok); only the
+      // confirming refresh failed. The honest message says the change was
+      // saved but this view could not confirm it — never "failed", which
+      // would invite a duplicate retry of an already-applied write.
+      return {
+        ok: false,
+        message: 'Your change was saved, but this view could not refresh to show it. Reload the page to see the current state.',
+      }
     }
     return result
   }, [reconcileIfCurrent])
@@ -211,8 +274,8 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
         'Could not save chore completion. Please try again.',
       )
       if (!result.ok) return result
-      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your household changed or chores could not refresh — this view is no longer active.' }
-      return { ok: true, awardedPoints: outcome.awardedPoints }
+      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your change was saved, but this view could not refresh to show it. Reload the page to see the current state.' }
+      return { ok: true, awardedPoints: result.awardedPoints }
     },
     [state, currentScope, repository, reconcileIfCurrent],
   )
@@ -229,24 +292,30 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
         'Could not create chore. Please try again.',
       )
       if (!result.ok) return result
-      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your household changed or chores could not refresh — this view is no longer active.' }
+      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your change was saved, but this view could not refresh to show it. Reload the page to see the current state.' }
       return { ok: true }
     },
     [state, currentScope, repository, memberViews, reconcileIfCurrent],
   )
 
   const editChore = useCallback(
-    async (choreId: string, draft: ChoreDraft): Promise<MutationResult> => {
+    async (choreId: string, draft: ChoreDraft, observedVersion?: string): Promise<MutationResult> => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
       const outcome = ops.updateChore({ ...state, canManageChores: scope.canManage === true }, choreId, draft)
       if (!outcome.ok) return outcome
+      // The optimistic-concurrency token: the version captured when the edit
+      // form OPENED (preferred — exactly what the user based their edit on),
+      // else the loaded snapshot's version. Never a fresh reread: a
+      // concurrent edit by another member must surface as a stale-write
+      // rejection instead of being silently accepted.
+      const version = observedVersion ?? state.chores.find((c) => c.id === choreId)?.expectedUpdatedAt
       const result = await runRepositoryMutation(
-        () => repository.updateChore(scope, choreId, draft, memberViews),
+        () => repository.updateChore(scope, choreId, draft, memberViews, version),
         'Could not update chore. Please try again.',
       )
       if (!result.ok) return result
-      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your household changed or chores could not refresh — this view is no longer active.' }
+      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your change was saved, but this view could not refresh to show it. Reload the page to see the current state.' }
       return { ok: true }
     },
     [state, currentScope, repository, memberViews, reconcileIfCurrent],
@@ -264,7 +333,7 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
         'Could not archive chore. Please try again.',
       )
       if (!result.ok) return result
-      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your household changed or chores could not refresh — this view is no longer active.' }
+      if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your change was saved, but this view could not refresh to show it. Reload the page to see the current state.' }
       return { ok: true }
     },
     [state, currentScope, repository, role, reconcileIfCurrent],
@@ -333,9 +402,25 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
       const outcome = ops.acceptExchange(state, exchangeId)
       if (!outcome.ok) return outcome
-      return persistMutation(scope, () => repository.acceptExchange(scope, exchangeId), 'Could not accept chore exchange. Please try again.')
+      // Expiry feedback (E3): accept_chore_exchange returns 'expired' when a
+      // captured fact changed — nothing moved and the offer was closed. The
+      // user must hear the offer expired, not that acceptance succeeded.
+      const result = await runRepositoryMutation(
+        () => repository.acceptExchange(scope, exchangeId),
+        'Could not accept chore exchange. Please try again.',
+      )
+      if (!result.ok) return result
+      const rpcOutcome = (result as { outcome?: string }).outcome
+      const reconciled = await reconcileIfCurrent(scope)
+      if (rpcOutcome === 'expired') {
+        return reconciled
+          ? { ok: false, message: 'This exchange offer expired — a chore changed before it was accepted, so nothing moved.' }
+          : { ok: false, message: 'Your change was saved, but this view could not refresh to show it. Reload the page to see the current state.' }
+      }
+      if (!reconciled) return { ok: false, message: 'Your change was saved, but this view could not refresh to show it. Reload the page to see the current state.' }
+      return { ok: true }
     },
-    [state, currentScope, repository, persistMutation],
+    [state, currentScope, repository, reconcileIfCurrent],
   )
 
   const rejectExchange = useCallback(
@@ -451,6 +536,19 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     buildMemberInputs,
     suggestAllocation,
     applyAllocation,
+    // --- Integration surface (gate 4 preparation) ---------------------------
+    /** Visible repository-load phase for loading/error/retry UI. */
+    loadPhase,
+    /** Retries a failed repository load for the current scope. */
+    retryLoad,
+    /** Repository-authoritative totals; undefined while unavailable. */
+    authoritativeTotals: totals,
+    /**
+     * Display names for former members appearing in the authoritative totals
+     * but absent from the household (Core RLS hides their profiles, so no
+     * name is fabricatable — they are labelled generically).
+     */
+    formerMemberNames: undefined as Record<string, string> | undefined,
   }
 }
 

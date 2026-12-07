@@ -45,7 +45,12 @@ export interface UseChoresDemoStateReturn {
   availabilityFor: (memberId: string) => DemoAvailability[]
   completeChore: (assignmentId: string) => CompleteChoreResult | Promise<CompleteChoreResult>
   addChore: (draft: ChoreDraft) => MutationResult | Promise<MutationResult>
-  editChore: (choreId: string, draft: ChoreDraft) => MutationResult | Promise<MutationResult>
+  /**
+   * Edits a chore. `observedVersion` is the chore row version captured when
+   * the edit form OPENED — the optimistic-concurrency token the server
+   * compares against (undefined for session-local state).
+   */
+  editChore: (choreId: string, draft: ChoreDraft, observedVersion?: string) => MutationResult | Promise<MutationResult>
   /** Archives a chore: retires open assignments, preserves completed history. */
   archiveChore: (choreId: string) => MutationResult | Promise<MutationResult>
   /**
@@ -84,6 +89,33 @@ export interface UseChoresDemoStateReturn {
   buildMemberInputs: () => ChoreMemberInput[]
   suggestAllocation: (choreId: string, dueDate: string) => AllocationResult
   applyAllocation: (result: AllocationResult, dueDate: string, expectedAssigneeId?: string | null) => MaybePromise<MutationResult>
+  /**
+   * Repository-authoritative all-time contribution totals, including FORMER
+   * members' completed history (supabaseChoresRepository: the
+   * get_chore_contribution_totals RPC; session-local: derived from state).
+   * Undefined while not loaded or when the repository reports an error; the
+   * derived per-member summaries above remain the fallback view.
+   */
+  authoritativeTotals?: Array<{
+    memberId: string
+    completedCount: number
+    completedPoints: number
+    outstandingPoints: number
+  }>
+  /**
+   * Display names for authoritativeTotals member ids that are no longer in
+   * the household (former members) — undefined when totals are unavailable.
+   */
+  formerMemberNames?: Record<string, string>
+  /**
+   * Visible repository-load phase for the production adapter's
+   * loading/error/retry UI ('loading' until the first snapshot lands,
+   * 'ready' after, 'error' after a failed load). The demo hook reports
+   * 'ready' (its state is local and synchronous).
+   */
+  loadPhase?: 'loading' | 'ready' | 'error'
+  /** Retries a failed repository load for the current scope. */
+  retryLoad?: () => void
 }
 
 export function useChoresDemoState(): UseChoresDemoStateReturn {
@@ -136,8 +168,10 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
   )
 
   const editChore = useCallback(
-    (choreId: string, draft: ChoreDraft): MutationResult => {
-      // DEMO: no real roles, every member has owner/admin authority (labelled demo).
+    (choreId: string, draft: ChoreDraft, _observedVersion?: string): MutationResult => {
+      // DEMO: no real roles, every member has owner/admin authority (labelled
+      // demo); no server rows, so the observed-version token is unused here.
+      void _observedVersion
       const outcome = ops.updateChore({ ...state, canManageChores: true }, choreId, draft)
       if (!outcome.ok) return outcome
       setState(outcome.next)

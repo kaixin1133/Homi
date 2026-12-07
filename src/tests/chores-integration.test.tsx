@@ -56,7 +56,9 @@ async function renderAt(path: string) {
 /** Opens the create-chore sheet and adds a chore assigned to a member. */
 async function addChoreViaForm(assigneeName: string, title = 'Wash the dishes') {
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Add chore' }))
+  const addButton = screen.getByRole('button', { name: 'Add chore' })
+  await waitFor(() => expect(addButton).toBeEnabled())
+  await user.click(addButton)
   await user.type(await screen.findByLabelText(/chore title/i), title)
   await user.selectOptions(await screen.findByLabelText(/assigned member/i), screen.getByRole('option', { name: assigneeName }))
   await user.type(await screen.findByLabelText(/due date/i), '2026-12-30')
@@ -123,12 +125,13 @@ describe('production /chores — ready-state gating', () => {
     seedHousehold(USER_A, HH_1, 'Rumah A', { id: 'user-bob', name: 'Bob' })
     await renderAt('/chores')
     expect(await screen.findByRole('tab', { name: 'To do' })).toBeInTheDocument()
-    // Session-local state starts with no chores — nothing is fabricated.
-    expect(screen.getByText(/all caught up/i)).toBeInTheDocument()
+    // Session-local state starts empty after its asynchronous repository load.
+    // Wait for the ready-state empty message rather than racing the loading UI.
+    expect(await screen.findByText(/all caught up/i)).toBeInTheDocument()
     // The household footer replaces the demo banner.
     expect(screen.getAllByText('Rumah A').length).toBeGreaterThan(0)
     expect(screen.queryByText('Demo household')).not.toBeInTheDocument()
-    expect(screen.getByRole('tooltip')).toHaveTextContent(/chore saving is not available yet/i)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/production chores remain session-local/i)
   })
 })
 
@@ -196,7 +199,8 @@ describe('production /chores — household switching and isolation', () => {
     )
     // The previous household's chore must NOT leak into the new household view.
     expect(screen.queryByText('Rumah A chore')).not.toBeInTheDocument()
-    expect(screen.getByText(/all caught up/i)).toBeInTheDocument()
+    // The new household's session-local repository loads asynchronously too.
+    expect(await screen.findByText(/all caught up/i)).toBeInTheDocument()
   })
 
   it('a stale mutation from the previous household cannot write into the current state', async () => {

@@ -5,6 +5,7 @@ import { LoadingIndicator } from '../../components/ui'
 import { ChoresOverviewInner } from './ChoresOverviewPage'
 import { ChoresPageProvider } from './ChoresPageProvider'
 import { useHouseholdChoresState } from './useHouseholdChoresState'
+import { isChoresSupabaseAdapterEnabled } from '../../chores/repositorySelection'
 
 /**
  * Production /chores page (Stage 2).
@@ -17,9 +18,10 @@ import { useHouseholdChoresState } from './useHouseholdChoresState'
  * and error / invalidated are surfaced as errors with a retry — never
  * treated as an empty household.
  *
- * Persistence is NOT implemented: no approved chores schema exists
- * (00020–00029 reserved), so the adapter keeps session-local state scoped to
- * (currentUser.id, activeHouseholdId) and the footer labels it as unsaved.
+ * Production persistence remains session-local. Migrations 00020–00024 are
+ * present in the repository but have not been deployed to the hosted project.
+ * A development-only opt-in can select the Supabase repository for controlled
+ * integration testing after those migrations are deployed and verified.
  */
 export function ChoresPage() {
   const { authLoading, configMissing } = useAuth()
@@ -95,7 +97,9 @@ function HouseholdFooter({ householdName, role }: { householdName: string | null
         <Info size={14} aria-hidden="true" />
       </button>
       <span className="chore-info-tip__bubble" role="tooltip">
-        Chore saving is not available yet — changes are held in memory and will be lost when you leave or refresh this page.
+        {isChoresSupabaseAdapterEnabled
+          ? 'Development-only Supabase adapter selected. Chore persistence works only when migrations 00020–00024 are deployed and the configured Supabase project is reachable.'
+          : 'Production Chores remain session-local for now — changes are held in memory and will be lost when you leave or refresh this page.'}
       </span>
     </p>
   )
