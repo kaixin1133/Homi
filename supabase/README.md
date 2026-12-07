@@ -62,6 +62,9 @@ The Finance proposal is not approved for deployment. Before any hosted execution
 
 The hosted Finance schema is not a verified match for migrations 00010–00013: `finance_expenses.paid_by_user_id` is absent; the payment idempotency uniqueness design differs; and hosted `record_finance_payment` is an eight-argument SECURITY DEFINER implementation rather than the seven-argument source function. Some hosted SECURITY DEFINER functions also use a non-empty search path, unlike the current source. Preserve hosted data and reconcile through a forward-only, reviewed change after schema export; do not edit historical migrations or replay them. Full details are in [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md).
 
+
+Unexecuted SQL review candidate: [`supabase/ops/finance_acl_hardening_proposal.sql`](ops/finance_acl_hardening_proposal.sql). It is an operator proposal, not a migration; it is excluded from the manifest and fresh-install bundle and must not be run without backup, review and explicit approval.
+
 ### Additional hosted Finance ACL finding — 8 December 2026
 
 Read-only PostgreSQL privilege inspection found `TRUNCATE`, `REFERENCES`, `TRIGGER` and PostgreSQL 17 `MAINTAIN` granted to `anon`, `authenticated` and `service_role` on all seven hosted Finance tables. RLS does not constrain TRUNCATE. These are excessive privileges; do not attempt destructive validation. No hosted privileges were changed. A narrowly scoped remediation proposal and source-comparison caveats are recorded in [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md). Keep the hosted project unchanged until backup, schema provenance review, independent review and explicit approval are complete.
