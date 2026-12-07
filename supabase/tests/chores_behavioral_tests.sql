@@ -1,6 +1,6 @@
 -- LOCAL DISPOSABLE PostgreSQL ONLY. Never run on the managed Supabase project.
 -- Behavioural checks for Chores migrations 00020-00023. Run after
--- supabase/tests/local_bootstrap.sql and ALL migrations (00001-00023) in a
+-- supabase/tests/local_bootstrap.sql and ALL migrations (00001-00024) in a
 -- dedicated, empty test database. Everything runs in one transaction and is
 -- rolled back. Single-session only: true multi-session concurrency is NOT
 -- exercised here.
@@ -364,8 +364,15 @@ do $$ begin
   if not has_function_privilege('authenticated', 'public.archive_chore(uuid)', 'EXECUTE') then
     raise exception 'MISSING_CHORES_RPC_GRANT';
   end if;
-  if exists (select 1 from pg_class where relname like 'chore\_exchange%') then
-    raise exception 'EXCHANGE_TABLE_MUST_NOT_EXIST';
+  -- Chore Exchange is created only by 00024 (approved decision E1); the static
+  -- test keeps it out of 00020-00023. Here: it must be RLS-protected and
+  -- client-read-only. Its behaviour is in chores_exchange_behavioral_tests.sql.
+  if not exists (select 1 from pg_class where oid = 'public.chore_exchanges'::regclass and relrowsecurity)
+     or has_table_privilege('authenticated', 'public.chore_exchanges', 'INSERT')
+     or has_table_privilege('authenticated', 'public.chore_exchanges', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.chore_exchanges', 'DELETE')
+     or has_table_privilege('anon', 'public.chore_exchanges', 'SELECT') then
+    raise exception 'EXCHANGE_TABLE_NOT_PROTECTED';
   end if;
 end $$;
 
