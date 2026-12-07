@@ -5,11 +5,11 @@ import { ProtectedRoute } from './ProtectedRoute'
 import { HouseholdRequiredRoute } from './HouseholdRequiredRoute'
 import { FinancePage } from '../features/finance/FinancePage'
 import { ChoresPage } from '../pages/chores/ChoresPage'
+import { HouseholdPage } from '../features/household/HouseholdPage'
 import {
   LandingPage,
   LoginPage,
   RegisterPage,
-  ModulePlaceholderPage,
   NotFoundPage,
   HouseholdSetupPage,
   AuthCallbackPage,
@@ -69,7 +69,7 @@ export const routes: RouteObject[] = [
           { path: '/home', element: <HomePage /> },
           { path: '/finance', element: <FinancePage /> },
           { path: '/chores', element: <ChoresPage /> },
-          { path: '/household', element: <ModulePlaceholderPage module="Household" /> },
+          { path: '/household/*', element: <HouseholdPage /> },
           { path: '/household/manage', element: <HouseholdManagementPage /> },
           { path: '/household/invitations', element: <InvitationsPage /> },
         ],

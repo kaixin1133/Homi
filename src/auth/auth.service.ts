@@ -144,6 +144,21 @@ export async function signInWithPassword(input: SignInInput): Promise<SignInResu
   return { ok: true }
 }
 
+export async function signInWithGoogle(): Promise<SignInResult> {
+  const supabase = getSupabase()
+  if (!supabase) return { ok: false, error: CONFIG_MISSING_ERROR }
+  try {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: `${window.location.origin}/auth/callback?provider=google` },
+    })
+    if (error) return { ok: false, error: classifyAuthError(error) }
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: classifyAuthError(error) }
+  }
+}
+
 export async function signOutEverywhere(): Promise<void> {
   const supabase = getSupabase()
   if (!supabase) throw CONFIG_MISSING_ERROR
