@@ -157,7 +157,7 @@ function seedChoresTable() {
       completed_date: null,
       completed_at: null,
       credited_member_id: null,
-      retired_date: '2026-12-06',
+      retired_date: null,
       created_by: ALICE,
       created_at: '2026-12-01T00:00:00Z',
       updated_at: '2026-12-01T00:00:00Z',
@@ -202,6 +202,24 @@ describe('supabaseChoresRepository — configuration and scope guards', () => {
 describe('supabaseChoresRepository — load reads only the RLS-gated surfaces', () => {
   it('selects chores, chore_assignments, chore_availability_visible and chore_exchanges by household', async () => {
     seedChoresTable()
+    mock.__setTableRows('chore_assignments', [
+      {
+        id: 'asgn-1',
+        household_id: HH,
+        chore_id: 'chore-1',
+        due_date: '2026-12-07',
+        assignee_id: ALICE,
+        workload_points: 5,
+        source: 'manual',
+        completed_date: null,
+        completed_at: null,
+        credited_member_id: null,
+        retired_date: '2026-12-06',
+        created_by: ALICE,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ])
     mock.__setTableRows('chore_availability_visible', [
       {
         id: 'av-1',
