@@ -480,23 +480,6 @@ function TeamSection() {
     : ownRequests
   return (
     <div className="chores-fade space-y-4">
-      {chores.loadPhase === 'error' && (
-        <div role="alert" className="chore-panel flex flex-col items-center gap-2 py-4 text-center">
-          <p className="text-sm font-semibold text-[var(--chores-error)]">
-            Could not load your household chores.
-          </p>
-          <p className="max-w-xs text-xs text-[var(--chores-text-faint)]">
-            Your chores could not be loaded. Your changes cannot be saved until the view loads.
-          </p>
-          <button
-            type="button"
-            className="chore-btn chore-btn--primary min-h-touch px-4 py-2 text-sm"
-            onClick={() => chores.retryLoad?.()}
-          >
-            Retry loading chores
-          </button>
-        </div>
-      )}
       <ContributionSummaryBoard
         rows={chores.contributionRows}
         currentUserId={chores.state.currentUserId}
@@ -562,6 +545,28 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
           </span>
         </div>
       </header>
+      {page.chores.loadPhase === 'loading' && (
+        <div role="status" className="chore-panel mb-3 py-3 text-center text-sm text-[var(--chores-text-soft)]">
+          Loading your household chores…
+        </div>
+      )}
+      {page.chores.loadPhase === 'error' && (
+        <div role="alert" className="chore-panel mb-3 flex flex-col items-center gap-2 py-4 text-center">
+          <p className="text-sm font-semibold text-[var(--chores-error)]">
+            Could not load your household chores.
+          </p>
+          <p className="max-w-xs text-xs text-[var(--chores-text-faint)]">
+            Your chores could not be loaded. Changes are disabled until the view loads successfully.
+          </p>
+          <button
+            type="button"
+            className="chore-btn chore-btn--primary min-h-touch px-4 py-2 text-sm"
+            onClick={() => page.chores.retryLoad?.()}
+          >
+            Retry loading chores
+          </button>
+        </div>
+      )}
       <div role="tablist" aria-label="Chores sections" className="pb-3">
         <div className="chore-sections">
           {SECTIONS.map((s) => (
@@ -578,11 +583,13 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
           ))}
         </div>
       </div>
-      <div role="tabpanel" aria-label={SECTIONS.find((s) => s.id === section)!.label}>
-        {section === 'todo' && <TodoSection />}
-        {section === 'next' && <NextSection />}
-        {section === 'team' && <TeamSection />}
-      </div>
+      {page.chores.loadPhase === 'loading' || page.chores.loadPhase === 'error' ? null : (
+        <div role="tabpanel" aria-label={SECTIONS.find((s) => s.id === section)!.label}>
+          {section === 'todo' && <TodoSection />}
+          {section === 'next' && <NextSection />}
+          {section === 'team' && <TeamSection />}
+        </div>
+      )}
       {footer ?? (
         <p className="chore-info-tip mt-4 flex items-center justify-center gap-1.5">
           <span className="text-xs text-[var(--chores-text-faint)]">Demo household</span>
