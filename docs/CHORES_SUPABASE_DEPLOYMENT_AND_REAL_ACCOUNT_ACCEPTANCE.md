@@ -17,6 +17,34 @@
 
 This plan covers only Chores migrations `00020`–`00024` and the Chores adapter. It does not authorise Finance migrations `00010`–`00013`, a fresh-install bundle replay, or separate Household Resources work such as migrations `00030`–`00031` from another recovery workspace. Those are separate release scopes and must not be mixed into this deployment.
 
+## 1A. Latest read-only hosted preflight — 8 December 2026
+
+Developer 01 performed a read-only inspection of the connected Supabase project named **Homi**.
+
+Observed facts:
+
+- Project status: `ACTIVE_HEALTHY`.
+- PostgreSQL version: `17.12`.
+- Project region: `ap-northeast-1`.
+- The Supabase migration-list API returned an empty migration list.
+- `to_regclass('supabase_migrations.schema_migrations')` returned NULL: the standard migration ledger relation is absent.
+- The public schema currently contains the existing Core and Finance relations, but none of the Chores relations:
+  - `public.chores`
+  - `public.chore_assignments`
+  - `public.chore_availability`
+  - `public.chore_availability_visible`
+  - `public.chore_exchanges`
+- No SQL changes, DDL, DML, migration-ledger writes, adapter activation or account operations were performed during this inspection.
+
+Interpretation:
+
+- This is direct read-only evidence that the Chores schema is not currently present in the inspected hosted project.
+- The missing migration ledger is a separate migration-history adoption issue. It does **not** prove that all historical SQL was never applied, and it does not authorise creating ledger rows or replaying the fresh-install bundle.
+- The source files 00020–00024 still require the source-hash check, target confirmation, backup/restore-point confirmation and explicit deployment approval described in Gate 0.
+- Until migration-history handling is explicitly resolved and deployment is approved, keep the Chores Supabase adapter disabled and retain the session-local default.
+
+This observation supersedes any earlier assumption that the hosted Chores objects may already exist, but it does not waive any deployment gate.
+
 ## 2. Owners and gates
 
 | Gate | Owner | Required result |
