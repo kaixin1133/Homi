@@ -8,7 +8,7 @@
  */
 import { getFinanceSupabase } from './financeClient'
 import { classifyFinanceError, type FinanceServiceError } from '../serviceErrors'
-import type { FinanceExpenseRow, FinanceExpenseAllocationRow, FinanceUtilityBillRow } from '../financeDatabase.types'
+import type { FinanceExpenseAllocationRow } from '../financeDatabase.types'
 import type { ExpenseRow } from './expenseService'
 import type { UtilityBillRow } from './billBudgetService'
 import type { ExpenseCategory } from '../domain.types'
