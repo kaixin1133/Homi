@@ -24,6 +24,10 @@ afterEach(() => {
 
 async function renderHouseholdPreview(path = '/dev/household') {
   const { routes } = await import('../routes/routes')
+  // Await compilation of the lazy graph before the DOM assertion timeout.
+  // Rendering still uses the real DEV-gated router and Suspense boundary.
+  await import('../dev/devRoutes')
+  await import('../dev/previews/HouseholdPreview')
   const router = createMemoryRouter(routes, { initialEntries: [path] })
   render(<RouterProvider router={router} />)
   return router

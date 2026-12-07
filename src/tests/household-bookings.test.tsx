@@ -32,6 +32,21 @@ function book(dryer = false) {
 }
 
 describe('demo reducer — facility bookings (H-07)', () => {
+  it('saves description-only facility edits without changing the name', () => {
+    const state = createInitialDemoState()
+    const facility = state.facilities[0]
+    const next = reducer(state, { type: 'facility_updated', facilityId: facility.id, name: facility.name, description: 'Updated description', actorId: owner })
+    expect(next.facilities.find(entry => entry.id === facility.id)?.description).toBe('Updated description')
+    expect(next.activity[0].type).toBe('facility_updated')
+    expect(state.facilities[0].description).toBe(facility.description)
+  })
+
+  it('keeps unchanged facility edits idempotent', () => {
+    const state = createInitialDemoState()
+    const facility = state.facilities[0]
+    expect(reducer(state, { type: 'facility_updated', facilityId: facility.id, name: facility.name, description: facility.description, actorId: owner })).toBe(state)
+  })
+
   it('creates an upcoming booking with attribution and activity', () => {
     const { withBooking, bookingId, facilityId } = book()
     const booking = withBooking.facilityBookings.find((entry) => entry.id === bookingId)!

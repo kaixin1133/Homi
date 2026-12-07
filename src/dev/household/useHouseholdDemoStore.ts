@@ -436,7 +436,8 @@ export function reducer(state: DemoState, action: DemoAction): DemoState {
       const { facilityId, name, description, actorId } = action
       const previous = state.facilities.find((entry) => entry.id === facilityId)
       const trimmed = name.trim()
-      if (!previous || !trimmed || trimmed === previous.name) return state
+      if (!previous || !trimmed) return state
+      if (trimmed === previous.name && description.trim() === previous.description) return state
       const facilities = state.facilities.map((entry) => (entry.id === facilityId ? { ...entry, name: trimmed, description: description.trim() } : entry))
       return { ...state, facilities, activity: pushActivity(state, { type: 'facility_updated', message: `${demoMemberName(actorId)} updated facility "${previous.name}" (now "${trimmed}").`, actorId, refId: facilityId }) }
     }

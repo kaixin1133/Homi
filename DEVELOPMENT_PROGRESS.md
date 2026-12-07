@@ -1,5 +1,11 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Household preview review remediation (2026-12-07)
+
+Description-only facility updates are saved; no-op edits remain idempotent. The route test helper awaits lazy-module compilation before starting DOM assertion timeouts while retaining the real router and network prohibition.
+
+Original developer branches and worktrees are preserved. Corrections are isolated on fix/review-household. Regression and release verification is in progress; no merge/deployment is claimed.
+
 Last updated: 5 December 2026 — Core integration release readiness review (Prompts 03–05).
 
 ## Release readiness review (2026-12-05, this session)
