@@ -531,6 +531,17 @@ export function updateChore(
   // A one-time task has only one occurrence, so changing its date moves its
   // open assignment with it. Completed history is immutable.
   const rescheduleOneTime = chore.recurrence.pattern === 'one-time' && draft.recurrencePattern === 'one-time'
+  // Editing is also an assignment operation. Validate every retained open
+  // occurrence, including dates that differ from the definition's start.
+  if (draft.assigneeId !== null && state.assignments.some((assignment) =>
+    assignment.choreId === choreId && assignment.completedDate === null &&
+    state.availability.some((period) => period.memberId === draft.assigneeId &&
+      period.approved && period.status !== 'revoked' &&
+      period.startDate <= (rescheduleOneTime ? draft.dueDate : assignment.dueDate) &&
+      (rescheduleOneTime ? draft.dueDate : assignment.dueDate) <= period.endDate),
+  )) {
+    return { ok: false, message: 'That member is unavailable on an assignment date.' }
+  }
   const assignments = state.assignments.map((a) =>
     a.choreId === choreId && a.completedDate === null
       ? {

@@ -1,5 +1,11 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Chores frontend review remediation (2026-12-07)
+
+Chore edits validate approved availability across all affected open occurrences, including retained recurring dates and rescheduled one-time dates. Completed history remains unchanged.
+
+Original developer branches and worktrees are preserved. Corrections are isolated on fix/review-chores. Regression and release verification is in progress; no merge/deployment is claimed.
+
 ## Chores audit remediation review (2026-12-06)
 
 - Hardened the shared Chores operations: completed occurrences cannot be reassigned; production completion requires the assigned user; completion records an immutable contribution beneficiary; archive requires owner/admin authority at both operation and repository boundaries and fails closed when authority is omitted; assignment validates real recurrence dates, open occurrence status, current membership, and approved availability; stale exchange requests are rejected when assignment facts changed.
