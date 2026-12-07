@@ -1,5 +1,9 @@
 # Homi database foundation — final deployed core
 
+## Resources recovery acceptance (8 December 2026)
+
+Local, NOT DEPLOYED migrations 00030/00031 include explicit insufficient-stock errors; admin-only physical return/loss reconciliation after departure; retained bookings during facility downtime; immutable previous purchase attribution on reopening; and idempotent rule acknowledgement with no replay history. These corrections do not change 00001–00024. See [the final recovery verification](../docs/CORE_RECOVERY_FINAL_VERIFICATION.md). Never replay the fresh bundle on an existing hosted database. Production adapter activation and hosted migration deployment remain separately gated.
+
 Seven initial migrations were manually deployed and subsequently exercised by genuine A/B/C sequential Supabase sessions. **Never replay the initial migrations or generated fresh-install bundle on the intended project.** Applied SQL is immutable; current source hashes are in [the manifest](../docs/DATABASE_MIGRATION_MANIFEST.json). This document describes the final cumulative result through 00007, not intermediate historical grants in 00003/00005.
 
 ## Schema and identities

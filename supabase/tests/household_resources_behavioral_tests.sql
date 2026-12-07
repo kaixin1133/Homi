@@ -53,6 +53,7 @@ select set_config('request.jwt.claims',json_build_object('sub',current_setting('
 select public.household_resource_action(current_setting('r.house')::uuid,'rule.acknowledge',jsonb_build_object('id',current_setting('r.rule'),'revision',1));
 select pg_temp.resource_check((select count(*)=1 from public.household_rule_acknowledgements where rule_id=current_setting('r.rule')::uuid),'first acknowledgement creates one row');
 select pg_temp.resource_check((select count(*)=1 from public.household_resource_activity where action='rule.acknowledge' and entity_id=current_setting('r.rule')::uuid and actor_id=current_setting('r.member')::uuid),'first acknowledgement creates one history entry');
+select set_config('r.ack_history',(select to_jsonb(a)::text from public.household_resource_activity a where action='rule.acknowledge' and entity_id=current_setting('r.rule')::uuid and actor_id=current_setting('r.member')::uuid),true);
 select public.household_resource_action(current_setting('r.house')::uuid,'rule.acknowledge',jsonb_build_object('id',current_setting('r.rule'),'revision',1));
 select pg_temp.resource_check((select count(*)=1 from public.household_rule_acknowledgements where rule_id=current_setting('r.rule')::uuid),'acknowledgement is idempotent');
 -- Idempotent replay must not create a duplicate acknowledgement NOR a
@@ -63,6 +64,7 @@ select pg_temp.resource_check(
     where action='rule.acknowledge' and entity_id=current_setting('r.rule')::uuid
       and actor_id=current_setting('r.member')::uuid),
   'repeated acknowledgement writes exactly one history entry');
+select pg_temp.resource_check((select to_jsonb(a)=current_setting('r.ack_history')::jsonb from public.household_resource_activity a where action='rule.acknowledge' and entity_id=current_setting('r.rule')::uuid and actor_id=current_setting('r.member')::uuid),'replay leaves the original acknowledgement history unchanged');
 select set_config('request.jwt.claims',json_build_object('sub',current_setting('r.owner'),'role','authenticated')::text,true);
 select public.household_resource_action(current_setting('r.house')::uuid,'rule.update',jsonb_build_object('id',current_setting('r.rule'),'expectedUpdatedAt',(select updated_at from public.household_rules where id=current_setting('r.rule')::uuid),'title','Quiet time','body','After 11pm','category','Noise and quiet hours','priority','normal','effectiveDate','2026-12-07'));
 select pg_temp.resource_check((select count(*)=2 from public.household_rule_revisions where rule_id=current_setting('r.rule')::uuid),'rule revisions preserved');
@@ -127,6 +129,7 @@ select pg_temp.resource_check(not exists(select 1 from public.household_members 
 select public.household_resource_action(current_setting('r.house')::uuid,'member.recover',jsonb_build_object('userId',current_setting('r.member')));
 select pg_temp.resource_check((select available_quantity=0 and quantity=2 from public.household_items where id=current_setting('r.depart_item')::uuid),'A2 cleanup does not invent returned stock');
 select pg_temp.resource_check((select count(*)=2 from public.item_requests where id in (current_setting('r.depart_return')::uuid,current_setting('r.depart_lost')::uuid) and status='borrowed' and requested_by=current_setting('r.member')::uuid),'A2 loans remain outstanding with original borrower');
+select pg_temp.resource_error(format('select public.household_resource_action(%L::uuid,''request.status'',%L::jsonb)',current_setting('r.house'),jsonb_build_object('id',current_setting('r.depart_return'),'status','returned')),'55000','USE_DEPARTURE_RECONCILIATION');
 select pg_temp.resource_error(format('select public.household_resource_action(%L::uuid,''request.reconcile'',%L::jsonb)',current_setting('r.house'),jsonb_build_object('id',current_setting('r.depart_return'),'resolution','returned')),'22023','RECONCILIATION_DETAILS_REQUIRED');
 select public.household_resource_action(current_setting('r.house')::uuid,'request.reconcile',jsonb_build_object('id',current_setting('r.depart_return'),'resolution','returned','note','Physical tool received'));
 select public.household_resource_action(current_setting('r.house')::uuid,'request.reconcile',jsonb_build_object('id',current_setting('r.depart_lost'),'resolution','lost','note','Confirmed lost by owner'));

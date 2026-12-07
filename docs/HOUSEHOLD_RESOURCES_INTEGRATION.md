@@ -1,5 +1,7 @@
 # Household Resources integration — 7 December 2026
 
+**Current recovery status (8 December):** the historical runs below are preserved. The A1–A5 corrections and authoritative final verification are recorded in [Core recovery finalisation](CORE_RECOVERY_FINAL_VERIFICATION.md). Departure cleanup no longer returns physical assets: borrowed items stay outstanding until an admin records confirmed physical recovery or loss with evidence. Unavailable facilities retain bookings and allow cancellation, but reject new bookings/rescheduling. Reopened purchases preserve prior attribution in client-immutable activity. Rule acknowledgement replay intentionally creates no new acknowledgement or activity row.
+
 The production `/household/*` page adapts Developer 04's nine existing Household preview sections. Original files under `src/dev/household/` and the preview entry remain unchanged. Production copies live in `src/features/household/sections/`; data and asynchronous action boundaries are adapted for Supabase. This is not an independent visual design.
 
 Core authentication, active-household context and membership administration remain authoritative. Production uses real members and repository snapshots, with no demo fixture fallback. Legacy `Demo*` type names are presentation compatibility names only. Type-only preview imports are erased; production preview exclusion was executed successfully.
