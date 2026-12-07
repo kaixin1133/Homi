@@ -93,6 +93,16 @@ begin
     end if;
   end loop;
 
+  -- The reason-masked availability view is a read surface only as well.
+  foreach v_priv in array array[
+    'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'
+  ] loop
+    if has_table_privilege('anon', 'public.chore_availability_visible', v_priv)
+       or has_table_privilege('authenticated', 'public.chore_availability_visible', v_priv) then
+      raise exception 'CHORES_VERIFY_VIEW_WRITE_PRIVILEGE: public.chore_availability_visible.%', v_priv;
+    end if;
+  end loop;
+
   -- Authenticated users read the two ordinary tables, exchange rows under RLS,
   -- and the safe availability view; they cannot read the base availability table.
   if not has_table_privilege('authenticated', 'public.chores', 'SELECT')
