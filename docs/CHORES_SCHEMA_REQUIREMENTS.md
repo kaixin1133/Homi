@@ -1,9 +1,19 @@
 # Chores data requirements for the future Supabase schema
 
-Status: **historical requirements.** The approved subset is implemented as migrations
-00020–00023 (in `main`, not deployed); see `docs/CHORES_CURRENT_DATABASE_CONTRACT.md`,
-which is authoritative. Lifestyle mode and Chore Exchange are not yet in the schema.
-Reserved migration range: **00020–00029** (see docs/SHARED_CONTRACTS.md).
+Status: **historical requirements (Revision 1).** The current schema is defined by migrations
+00020–00023 and [CHORES_CURRENT_DATABASE_CONTRACT.md](CHORES_CURRENT_DATABASE_CONTRACT.md),
+which take precedence over this document wherever they differ:
+- **Lifestyle Mode schema is already authored in migration 00020.** `chore_availability.mode`
+  allows `exam`, `assignment`, `semester-break`, `away` and `other` (NULL = legacy period); a
+  reason of at most 120 characters is required for `other`. No further Lifestyle Mode
+  migration is needed.
+- **Migrations 00020–00023 have not been deployed** to the hosted Supabase project.
+  Deployment requires separate authorisation from Developer 01.
+- **Chore Exchange persistence is outside the current schema.** It requires a separate proposal:
+  [CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md](CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md).
+
+Reserved migration range: **00020–00029** (see docs/SHARED_CONTRACTS.md). Creating migrations,
+tables, RPCs or RLS policies requires Developer 01's approval.
 
 This revision applies Developer 01's schema review (2026-12-06). It lists what the Chores
 module (Developer 03) requires from the database. The concrete design that satisfies these
@@ -114,8 +124,10 @@ below is already implemented in:
 
 ## 10. Explicitly excluded
 
-- Chore Exchange (Module 09): no table, RPC or migration in 00020–00029. It stays
-  session-local in the client, and a separate proposal will follow.
 - A server-side allocation engine. Suggestions stay client-side, and only the applied
   assignment is validated server-side.
 - `approval_status` on assignments (dropped).
+- Chore Exchange (Module 09) was originally excluded from 00020–00029 (session-local only);
+  it is now proposed and authored as migration 00024 (not deployed) under the approved
+  decision E1 — see
+  [CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md](CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md).

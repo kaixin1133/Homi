@@ -18,10 +18,10 @@ const read = (path: string) =>
 
 /**
  * Local STATIC validation of the migration files. These tests do NOT run
- * the SQL against a live database: no local PostgreSQL-compatible engine
- * (postgres, docker, podman, WSL) exists on this machine, and installing
- * one is outside this task's scope. Deployment status and live verification
- * requirements are tracked in supabase/README.md.
+ * the SQL against a live database: behavioural and concurrency coverage
+ * (including a local disposable PostgreSQL when available) belongs to
+ * scripts/validate-postgresql.mjs, not to this suite. Deployment status
+ * and live verification requirements are tracked in supabase/README.md.
  */
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
@@ -43,6 +43,7 @@ describe('SQL migration files', () => {
       '00021_chores_rpc_core.sql',
       '00022_chores_rpc_availability.sql',
       '00023_chores_archive.sql',
+      '00024_chores_exchange.sql',
     ])
   })
 
@@ -639,6 +640,7 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00021_chores_rpc_core.sql',
       'supabase/migrations/00022_chores_rpc_availability.sql',
       'supabase/migrations/00023_chores_archive.sql',
+      'supabase/migrations/00024_chores_exchange.sql',
     ])
     expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
   })
@@ -799,7 +801,141 @@ describe('Chores migrations 00020-00023 (static)', () => {
     ])
   })
 
-  it('keeps Chore Exchange out of 00020-00029', () => {
+  it('keeps Chore Exchange out of 00020-00023 (E1 places it in 00024 only)', () => {
     expect(all).not.toMatch(/create (table|function) public\.\w*exchange/i)
+  })
+})
+
+describe('Chores migration 00024 Chore Exchange (static, S01-S14)', () => {
+  const x = read('00024_chores_exchange.sql')
+  const earlier = ['00020_chores_schema.sql', '00021_chores_rpc_core.sql', '00022_chores_rpc_availability.sql', '00023_chores_archive.sql']
+    .map((f) => read(f))
+    .join('\n')
+  const blocks = x.split(/(?=create function )/).filter((b) => b.startsWith('create function '))
+  const fn = (name: string) => blocks.find((b) => b.startsWith(`create function public.${name}(`))!
+  const rpcs = ['request_chore_exchange', 'accept_chore_exchange', 'reject_chore_exchange', 'cancel_chore_exchange']
+
+  it('S01 is listed as not deployed and records that E1 supersedes the 00020 statement', () => {
+    const manifest = JSON.parse(readFileSync(join(process.cwd(), 'docs', 'DATABASE_MIGRATION_MANIFEST.json'), 'utf8')) as {
+      notDeployed?: string[]
+    }
+    expect(manifest.notDeployed).toContain('supabase/migrations/00024_chores_exchange.sql')
+    for (const f of ['00020_chores_schema', '00021_chores_rpc_core', '00022_chores_rpc_availability', '00023_chores_archive']) {
+      expect(manifest.notDeployed).toContain(`supabase/migrations/${f}.sql`)
+    }
+    expect(x).toContain("decision E1 authorises Chore Exchange in this migration (00024) and\n-- supersedes it.")
+    expect(read('00020_chores_schema.sql')).toContain('Chore Exchange is deliberately NOT part of 00020-00029.')
+  })
+
+  it('S02 creates the table and enables RLS in the same migration', () => {
+    expect(x).toContain('create table public.chore_exchanges (')
+    expect(x).toContain('alter table public.chore_exchanges enable row level security;')
+  })
+
+  it('S03 limits reads to participants who are current members (E2)', () => {
+    expect(x).toContain(
+      'create policy "chore_exchanges_select_participant" on public.chore_exchanges\n  for select to authenticated\n' +
+      '  using (public.is_household_member(household_id)\n         and (requester_id = auth.uid() or target_member_id = auth.uid()));')
+    expect((x.match(/create policy /g) ?? []).length).toBe(1)
+  })
+
+  it('S04 grants SELECT only and no client writes on any Chores table', () => {
+    expect(x).toContain('revoke all on public.chore_exchanges from public, anon, authenticated;')
+    expect(x).toContain('grant select on public.chore_exchanges to authenticated;')
+    expect(`${earlier}\n${x}`).not.toMatch(/grant (insert|update|delete)[^;]*on public\.chore/)
+  })
+
+  it('S05 uses composite household foreign keys backed by the E1 unique key', () => {
+    expect(x).toContain('alter table public.chore_assignments\n  add constraint chore_assignments_id_household_uq unique (id, household_id);')
+    expect(x).toContain('constraint chore_exchanges_offered_fk foreign key (offered_assignment_id, household_id)\n    references public.chore_assignments (id, household_id)')
+    expect(x).toContain('constraint chore_exchanges_wanted_fk foreign key (wanted_assignment_id, household_id)\n    references public.chore_assignments (id, household_id)')
+    expect(x).not.toMatch(/references public\.(profiles|household_members)/)
+    expect(x).not.toContain('on delete cascade')
+  })
+
+  it('S06 backs same-side duplicate prevention with partial unique indexes', () => {
+    expect(x).toContain("create unique index chore_exchanges_offered_pending_uq\n  on public.chore_exchanges (offered_assignment_id) where status = 'pending';")
+    expect(x).toContain("create unique index chore_exchanges_wanted_pending_uq\n  on public.chore_exchanges (wanted_assignment_id) where status = 'pending';")
+  })
+
+  it('S07 pins an empty search path everywhere; RPCs and departure trigger are security definer, the guard is not', () => {
+    expect(blocks.length).toBe(6)
+    for (const block of blocks) expect(block).toMatch(/set search_path = ''/)
+    for (const name of [...rpcs, 'chores_expire_departed_member_exchanges']) {
+      expect(fn(name)).toMatch(/language plpgsql security definer set search_path = ''/)
+    }
+    expect(fn('chore_exchanges_guard')).toContain("returns trigger language plpgsql set search_path = '' as")
+    expect(fn('chore_exchanges_guard')).not.toContain('security definer')
+  })
+
+  it('S08 takes the household lock before any row lock in every exchange RPC', () => {
+    for (const name of rpcs) {
+      const block = fn(name)
+      expect(block).toContain("if auth.uid() is null then\n    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';")
+      const lock = block.indexOf('perform public.chores_lock_household(v_household);')
+      expect(lock).toBeGreaterThan(0)
+      expect(lock).toBeLessThan(block.indexOf('for update'))
+    }
+    const departure = fn('chores_expire_departed_member_exchanges')
+    expect(departure.indexOf('from public.households where id = old.household_id for update'))
+      .toBeLessThan(departure.indexOf('update public.chore_exchanges'))
+  })
+
+  it('S09 checks the wanted occurrence household before locking any occurrence row', () => {
+    const request = fn('request_chore_exchange')
+    const check = request.indexOf('if v_wanted_household is null or v_wanted_household <> v_household then')
+    expect(check).toBeGreaterThan(0)
+    expect(check).toBeLessThan(request.indexOf('for update'))
+    expect(request).toContain('order by due_date, id\n     for update')
+  })
+
+  it('S10 moves the offered occurrence before the wanted one and returns expired instead of raising', () => {
+    const accept = fn('accept_chore_exchange')
+    const offered = accept.indexOf('set assignee_id = v_exchange.target_member_id')
+    const wanted = accept.indexOf('set assignee_id = v_exchange.requester_id')
+    expect(offered).toBeGreaterThan(0)
+    expect(offered).toBeLessThan(wanted)
+    expect(accept).toContain("return 'expired';")
+    expect(accept).toContain("return 'accepted';")
+    expect(accept).not.toMatch(/raise exception '[A-Z_]*EXPIRED/)
+    // Exclusion is checked before either occurrence update (E5).
+    expect(accept.indexOf("raise exception 'ASSIGNEE_UNAVAILABLE'")).toBeLessThan(offered)
+  })
+
+  it('S11 grants EXECUTE on exactly the four RPCs and never on trigger functions', () => {
+    for (const name of rpcs) {
+      expect(x).toMatch(new RegExp(`revoke all on function public\\.${name}\\([^)]*\\) from public, anon, authenticated;`))
+    }
+    const granted = [...x.matchAll(/grant execute on function([\s\S]*?)to authenticated;/g)]
+      .flatMap((m) => [...m[1].matchAll(/public\.(\w+)\(/g)].map((g) => g[1]))
+      .sort()
+    expect(granted).toEqual([...rpcs].sort())
+    expect(x).toContain('revoke all on function public.chore_exchanges_guard() from public, anon, authenticated;')
+    expect(x).toContain('revoke all on function public.chores_expire_departed_member_exchanges() from public, anon, authenticated;')
+  })
+
+  it('S12 names triggers so the guard precedes updated_at and expiry precedes D1 release', () => {
+    expect(x).toContain('create trigger chore_exchanges_guard_row\n  before update or delete on public.chore_exchanges')
+    expect(x).toContain('create trigger chore_exchanges_set_updated_at\n  before update on public.chore_exchanges\n  for each row execute function public.set_updated_at();')
+    expect(x).toContain('create trigger household_members_expire_chore_exchanges\n  after delete on public.household_members')
+    expect('chore_exchanges_guard_row' < 'chore_exchanges_set_updated_at').toBe(true)
+    expect('household_members_expire_chore_exchanges' < 'household_members_release_chores').toBe(true)
+  })
+
+  it('S13 is purely additive: no replace, drop or change of 00001-00023 objects', () => {
+    expect(x).not.toMatch(/create or replace/)
+    expect(x).not.toMatch(/\bdrop\b/)
+    expect([...x.matchAll(/alter table (public\.\w+)/g)].map((m) => m[1]).sort())
+      .toEqual(['public.chore_assignments', 'public.chore_exchanges'])
+    expect(x).not.toMatch(/create (table|function) public\.(chores|chore_assignments|chore_availability|chores_lock_household|chores_member_excluded_on|chores_today_myt)\b/)
+  })
+
+  it('S14 is included in the generated bundle after 00023', () => {
+    const bundle = readFileSync(join(process.cwd(), 'supabase', 'deploy_fresh_database.sql'), 'utf8').replace(/\r\n/g, '\n')
+    const at23 = bundle.indexOf('-- MIGRATION 00023_chores_archive.sql')
+    const at24 = bundle.indexOf('-- MIGRATION 00024_chores_exchange.sql')
+    expect(at23).toBeGreaterThan(0)
+    expect(at24).toBeGreaterThan(at23)
+    expect(bundle.slice(at24)).toContain(x.trimEnd())
   })
 })
