@@ -70,6 +70,12 @@ Unexecuted SQL review candidate: [`supabase/ops/finance_acl_hardening_proposal.s
 Read-only PostgreSQL privilege inspection found `TRUNCATE`, `REFERENCES`, `TRIGGER` and PostgreSQL 17 `MAINTAIN` granted to `anon`, `authenticated` and `service_role` on all seven hosted Finance tables. RLS does not constrain TRUNCATE. These are excessive privileges; do not attempt destructive validation. No hosted privileges were changed. A narrowly scoped remediation proposal and source-comparison caveats are recorded in [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md). Keep the hosted project unchanged until backup, schema provenance review, independent review and explicit approval are complete.
 
 
+
+### Backup prerequisite for migration reconciliation
+
+The Homi Supabase organization is on the Free plan, so do not assume automatic daily backups are available. Obtain a private local logical export of roles, the public schema and public data using the pinned Supabase CLI `db dump` workflow before any ledger repair, ACL change or Chores DDL. Keep exports out of Git and do not share connection strings or data dumps. See [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md) and the [Supabase backup documentation](https://supabase.com/docs/guides/platform/backups).
+
+
 ### Supabase advisor warnings to review
 
 The 8 December 2026 warning-level project check reported leaked-password protection disabled, 15 authenticated-executable SECURITY DEFINER functions, five RLS init-plan performance findings, and two overlapping permissive SELECT-policy findings on Finance/Core tables. These are review items, not proof of exploitable vulnerabilities; many SECURITY DEFINER RPCs are intentional application APIs and must be assessed individually. No Auth settings, functions, policies or database objects were changed. See [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md).
