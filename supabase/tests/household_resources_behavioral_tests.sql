@@ -53,6 +53,14 @@ select set_config('request.jwt.claims',json_build_object('sub',current_setting('
 select public.household_resource_action(current_setting('r.house')::uuid,'rule.acknowledge',jsonb_build_object('id',current_setting('r.rule'),'revision',1));
 select public.household_resource_action(current_setting('r.house')::uuid,'rule.acknowledge',jsonb_build_object('id',current_setting('r.rule'),'revision',1));
 select pg_temp.resource_check((select count(*)=1 from public.household_rule_acknowledgements where rule_id=current_setting('r.rule')::uuid),'acknowledgement is idempotent');
+-- Idempotent replay must not create a duplicate acknowledgement NOR a
+-- duplicate/misleading activity-history entry (intended behaviour, kept):
+-- the second call writes no history row for the same actor+action+entity.
+select pg_temp.resource_check(
+  (select count(*)=1 from public.household_resource_activity
+    where action='rule.acknowledge' and entity_id=current_setting('r.rule')::uuid
+      and actor_id=current_setting('r.member')::uuid),
+  'repeated acknowledgement writes exactly one history entry');
 select set_config('request.jwt.claims',json_build_object('sub',current_setting('r.owner'),'role','authenticated')::text,true);
 select public.household_resource_action(current_setting('r.house')::uuid,'rule.update',jsonb_build_object('id',current_setting('r.rule'),'expectedUpdatedAt',(select updated_at from public.household_rules where id=current_setting('r.rule')::uuid),'title','Quiet time','body','After 11pm','category','Noise and quiet hours','priority','normal','effectiveDate','2026-12-07'));
 select pg_temp.resource_check((select count(*)=2 from public.household_rule_revisions where rule_id=current_setting('r.rule')::uuid),'rule revisions preserved');

@@ -125,9 +125,11 @@ describe('Core navigation integration (mocked Supabase)', () => {
     for (const path of ['/finance', '/chores', '/household']) {
       const router = await renderAt(path)
       await waitFor(() => expect(router.state.location.pathname).toBe(path))
-    }    // The management page is Core's, distinct from the /household tab.
+    }    // /household is the real Household Resources page (recovery work),
+    // not a placeholder: it loads the household's resources and renders its
+    // own heading, distinct from Core's /household/manage administration.
     await renderAt('/household')
-    expect(await screen.findAllByText(/household module/i)).not.toHaveLength(0)
+    expect(await screen.findAllByText(/household resources/i)).not.toHaveLength(0)
   })
 
   it('navigates between tabs without redirect loops', async () => {
