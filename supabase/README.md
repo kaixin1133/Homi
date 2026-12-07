@@ -56,6 +56,11 @@ Finance schema changes are present in the generated fresh-install bundle and man
 
 The Finance proposal is not approved for deployment. Before any hosted execution, run the complete local PostgreSQL validation against a disposable cluster, including payment impersonation denial, overpayment races, allocation reconciliation, payment deletion/status recalculation, and RLS checks for two unrelated households. Do not run the fresh-install bundle on the existing managed Supabase project.
 
+
+### Additional hosted Finance ACL finding — 8 December 2026
+
+Read-only PostgreSQL privilege inspection found `TRUNCATE`, `REFERENCES`, `TRIGGER` and PostgreSQL 17 `MAINTAIN` granted to `anon`, `authenticated` and `service_role` on all seven hosted Finance tables. RLS does not constrain TRUNCATE. These are excessive privileges; do not attempt destructive validation. No hosted privileges were changed. A narrowly scoped remediation proposal and source-comparison caveats are recorded in [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md). Keep the hosted project unchanged until backup, schema provenance review, independent review and explicit approval are complete.
+
 ## Hosted migration-history reconciliation — updated 2026-12-08
 
 A new read-only inspection found that the hosted project contains all seven Finance relations and non-zero Finance data, although migrations 00010–00013 remain listed as not reconciled in the repository manifest. The hosted `record_finance_payment` function has an eight-argument identity signature including `p_idempotency_key uuid`, while the current 00013 source defines seven arguments. The application migration ledger is absent and the Supabase migration-list API is empty.
