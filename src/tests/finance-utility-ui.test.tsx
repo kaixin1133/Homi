@@ -49,7 +49,7 @@ describe('UtilityBillList', () => {
     expect(screen.getByText('TNB — December')).toBeInTheDocument()
     expect(screen.getByText('RM 240.00')).toBeInTheDocument()
     expect(screen.getByText((_, el) => el?.textContent === 'Electricity · Amy · 1 Dec 2026–31 Dec 2026 · equal split')).toBeInTheDocument()
-    
+
     expect(screen.getByText('Pending')).toBeInTheDocument()
     expect(screen.getByText(/Due in/)).toBeInTheDocument()
   })

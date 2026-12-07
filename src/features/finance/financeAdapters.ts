@@ -80,4 +80,3 @@ export function toDomainBill(row: UtilityBillRow, paidSen: number): UtilityBill 
     ...({ paidSen } as object),
   } as UtilityBill
 }
-
