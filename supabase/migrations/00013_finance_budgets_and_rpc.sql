@@ -35,7 +35,7 @@ create or replace function public.is_finance_household_member(target_household_i
 returns boolean
 language sql
 security definer
-set search_path = public
+set search_path = ''
 stable
 as $$
   select exists (
@@ -132,14 +132,9 @@ create policy finance_payments_insert on public.finance_payments
     and payer_user_id = auth.uid()
   );
 
-create policy finance_payments_update on public.finance_payments
-  for update to authenticated
-  using (public.is_finance_household_member(household_id))
-  with check (public.is_finance_household_member(household_id));
-
-create policy finance_payments_delete on public.finance_payments
-  for delete to authenticated
-  using (public.is_finance_household_member(household_id));
+-- Payment rows are immutable to direct client DML. Authenticated users read
+-- them and use SECURITY DEFINER RPCs for recording/deleting so settlement
+-- status and ownership checks remain transactionally consistent.
 
 create policy finance_budgets_select on public.finance_budgets
   for select to authenticated
@@ -175,7 +170,7 @@ create or replace function public.record_finance_payment(
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_household_id uuid;
@@ -188,12 +183,13 @@ begin
       using errcode = '22023';
   end if;
 
-  -- Resolve the obligation and its household.
+  -- Read the household id first, then serialize Finance mutations for this
+  -- household before rechecking membership and locking the obligation row.
   if p_obligation_type = 'expense' then
-    select household_id, total_sen into v_household_id, v_total_sen
+    select household_id into v_household_id
       from public.finance_expenses where id = p_obligation_id;
   elsif p_obligation_type = 'utility_bill' then
-    select household_id, total_sen into v_household_id, v_total_sen
+    select household_id into v_household_id
       from public.finance_utility_bills where id = p_obligation_id;
   else
     raise exception 'FINANCE_INVALID_TYPE: unknown obligation type %', p_obligation_type
@@ -205,10 +201,60 @@ begin
       using errcode = 'P0002';
   end if;
 
-  -- Authoritative membership check inside the RPC.
+  perform 1 from public.households where id = v_household_id for update;
+  if not found then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such household'
+      using errcode = 'P0002';
+  end if;
+
+  -- Membership is checked after the household lock to avoid a stale-membership
+  -- race with the Core membership-management RPCs.
   if not public.is_finance_household_member(v_household_id) then
     raise exception 'FINANCE_NOT_AUTHORISED: caller is not a member of this household'
       using errcode = '42501';
+  end if;
+
+  if p_payer_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: payer must be the authenticated caller'
+      using errcode = '42501';
+  end if;
+
+  -- Lock the obligation before summing payments. Concurrent payments against
+  -- the same obligation now serialize and cannot both spend the same balance.
+  if p_obligation_type = 'expense' then
+    select total_sen into v_total_sen
+      from public.finance_expenses
+      where id = p_obligation_id and household_id = v_household_id
+      for update;
+    if not found then
+      raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such expense'
+        using errcode = 'P0002';
+    end if;
+    if not exists (
+      select 1 from public.finance_expense_allocations
+      where expense_id = p_obligation_id and household_id = v_household_id
+        and user_id = auth.uid()
+    ) then
+      raise exception 'FINANCE_NOT_AUTHORISED: payer is not an expense participant'
+        using errcode = '42501';
+    end if;
+  else
+    select total_sen into v_total_sen
+      from public.finance_utility_bills
+      where id = p_obligation_id and household_id = v_household_id
+      for update;
+    if not found then
+      raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such utility bill'
+        using errcode = 'P0002';
+    end if;
+    if not exists (
+      select 1 from public.finance_utility_bill_participants
+      where bill_id = p_obligation_id and household_id = v_household_id
+        and user_id = auth.uid()
+    ) then
+      raise exception 'FINANCE_NOT_AUTHORISED: payer is not a utility-bill participant'
+        using errcode = '42501';
+    end if;
   end if;
 
   -- Overpayment guard against current recorded payments.
@@ -260,7 +306,95 @@ $$;
 revoke all on function public.record_finance_payment(text, uuid, integer, date, uuid, text, text) from public, anon;
 grant execute on function public.record_finance_payment(text, uuid, integer, date, uuid, text, text) to authenticated;
 
--- SECURITY DEFINER function hardening (Core 00005 convention): functions
--- declared SECURITY DEFINER must not be executable by anon/PUBLIC; RLS
--- helpers are internal predicates, never client APIs.
+-- Delete a payment and recompute a utility bill's persisted settlement status
+-- in one transaction. Only the authenticated original payer may delete it.
+create or replace function public.delete_finance_payment(
+  p_payment_id uuid,
+  p_household_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_household_id uuid;
+  v_obligation_type text;
+  v_obligation_id uuid;
+  v_payer_user_id uuid;
+  v_total_sen integer;
+  v_paid_sen bigint;
+begin
+  select household_id into v_household_id
+    from public.finance_payments
+    where id = p_payment_id;
+
+  if v_household_id is null or v_household_id is distinct from p_household_id then
+    raise exception 'FINANCE_PAYMENT_NOT_FOUND: no such payment'
+      using errcode = 'P0002';
+  end if;
+
+  perform 1 from public.households where id = v_household_id for update;
+  if not found then
+    raise exception 'FINANCE_PAYMENT_NOT_FOUND: no such household'
+      using errcode = 'P0002';
+  end if;
+
+  if not public.is_finance_household_member(v_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  select obligation_type, coalesce(expense_id, bill_id), payer_user_id
+    into v_obligation_type, v_obligation_id, v_payer_user_id
+    from public.finance_payments
+    where id = p_payment_id and household_id = v_household_id
+    for update;
+
+  if not found then
+    raise exception 'FINANCE_PAYMENT_NOT_FOUND: no such payment'
+      using errcode = 'P0002';
+  end if;
+
+  if v_payer_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: only the original payer may delete this payment'
+      using errcode = '42501';
+  end if;
+
+  delete from public.finance_payments
+    where id = p_payment_id and household_id = v_household_id;
+
+  if v_obligation_type = 'utility_bill' then
+    select total_sen into v_total_sen
+      from public.finance_utility_bills
+      where id = v_obligation_id and household_id = v_household_id
+      for update;
+
+    if found then
+      select coalesce(sum(amount_sen), 0) into v_paid_sen
+        from public.finance_payments
+        where household_id = v_household_id and bill_id = v_obligation_id;
+
+      update public.finance_utility_bills
+        set status = case
+              when v_paid_sen >= v_total_sen then 'settled'
+              when v_paid_sen > 0 then 'partially_settled'
+              else 'pending'
+            end,
+            updated_at = now()
+        where id = v_obligation_id and household_id = v_household_id;
+    end if;
+  end if;
+end;
+$$;
+
+revoke all on function public.delete_finance_payment(uuid, uuid) from public, anon;
+grant execute on function public.delete_finance_payment(uuid, uuid) to authenticated;
+
+-- SECURITY DEFINER function hardening (Core 00005 convention).
 revoke all on function public.is_finance_household_member(uuid) from public, anon;
+grant execute on function public.is_finance_household_member(uuid) to authenticated;
+
+-- Client reads are allowed; all payment writes must go through the atomic RPCs.
+revoke insert, update, delete on table public.finance_payments from public, anon, authenticated;
+grant select on table public.finance_payments to authenticated;

@@ -22,12 +22,20 @@ create table public.finance_payments (
   method text check (method is null or char_length(method) <= 40),
   note text check (note is null or char_length(note) <= 200),
   status text not null default 'confirmed' check (status = 'confirmed'),
-  idempotency_key uuid not null default gen_random_uuid(),
+  idempotency_key uuid not null default gen_random_uuid() unique,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  -- Duplicate prevention: identical semantic payment cannot repeat.
-  unique (household_id, obligation_type, expense_id, bill_id, payer_user_id, amount_sen, payment_date)
+  updated_at timestamptz not null default now()
 );
+
+-- NULLS in the non-applicable obligation column must not weaken duplicate
+-- prevention. Separate partial indexes make the semantic key fully unique.
+create unique index finance_payments_expense_semantic_unique
+  on public.finance_payments (household_id, expense_id, payer_user_id, amount_sen, payment_date)
+  where obligation_type = 'expense';
+
+create unique index finance_payments_bill_semantic_unique
+  on public.finance_payments (household_id, bill_id, payer_user_id, amount_sen, payment_date)
+  where obligation_type = 'utility_bill';
 
 comment on table public.finance_payments is
   'Recorded payments toward finance obligations. Authoritative for settlement status (PROPOSED, not deployed).';

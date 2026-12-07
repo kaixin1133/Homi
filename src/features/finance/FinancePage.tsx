@@ -59,10 +59,9 @@ export function FinancePage() {
 
   useEffect(() => {
     const token = identityToken(readiness.userId, readiness.activeHouseholdId)
-    const identityChanged = token !== identityRef.current
     identityRef.current = token
-    if (!readiness.isReady || identityChanged) {
-      // Account/household switch: clear previous household state immediately.
+    if (!readiness.isReady) {
+      // Hide the previous household's data as soon as readiness is lost.
       setLoadState({ kind: 'idle' })
       return
     }

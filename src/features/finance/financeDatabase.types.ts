@@ -133,6 +133,13 @@ type FinanceFunctions = {
     }
     Returns: string
   }
+  delete_finance_payment: {
+    Args: {
+      p_payment_id: string
+      p_household_id: string
+    }
+    Returns: undefined
+  }
 }
 
 /**

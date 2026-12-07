@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { classifyFinanceError, FinanceServiceFailure } from '../features/finance/serviceErrors'
 import { identityToken, toFinanceMember, participantIdsFromMembers } from '../features/finance/financeContext'
@@ -148,25 +148,29 @@ describe('FinancePage readiness gating (Phase A)', () => {
     expect(screen.queryByText('Demo')).not.toBeInTheDocument()
   })
 
-  it('clears state on household switch and discards stale responses', async () => {
+  it('reloads data on a ready household switch using the same mounted page', async () => {
     setReady()
-    // First load: resolves immediately.
     listExpensesMock.mockResolvedValue({ expenses: [] })
     listPaymentsMock.mockResolvedValue({ payments: [] })
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
-    await renderFinancePage()
-    await screen.findByText('Nothing here yet')
+    const { FinancePage } = await import('../features/finance/FinancePage')
+    const view = render(<MemoryRouter><FinancePage /></MemoryRouter>)
+    expect(await screen.findByText('Nothing here yet')).toBeInTheDocument()
+    expect(listExpensesMock).toHaveBeenLastCalledWith('house-1')
 
-    // Household switch: readiness moves to the new household id.
     householdState.activeHouseholdId = 'house-2'
     householdState.activeHousehold = { id: 'house-2', name: 'Second household' }
-    householdState.currentMembership = { ...householdState.currentMembership!, householdId: 'house-2', membershipId: 'mem-2' }
-    // A stale response for the OLD household arrives late (never resolves).
-    listExpensesMock.mockImplementation(() => new Promise(() => {})) // never resolves for house-2
-    await renderFinancePage()
-    // The new household's load begins — proving the switch cleared old state
-    // and re-queried with the NEW household id, never the previous one.
-    expect(listExpensesMock).toHaveBeenLastCalledWith('house-2')
+    householdState.currentMembership = {
+      ...householdState.currentMembership!,
+      householdId: 'house-2',
+      membershipId: 'mem-2',
+    }
+    view.rerender(<MemoryRouter><FinancePage /></MemoryRouter>)
+
+    // The same mounted page must issue a fresh query for the new household.
+    await waitFor(() => expect(listExpensesMock).toHaveBeenLastCalledWith('house-2'))
+    expect(listPaymentsMock).toHaveBeenLastCalledWith('house-2')
+    expect(listUtilityBillsMock).toHaveBeenLastCalledWith('house-2')
   })
 
   it('clears state on account switch (unauthenticated after being ready)', async () => {

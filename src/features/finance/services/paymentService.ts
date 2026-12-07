@@ -100,18 +100,17 @@ export async function listPayments(
   }
 }
 
-/** Deletes a payment household-scoped; obligation status re-derives from the remaining payments. */
+/** Deletes a payment through the atomic RPC, which also refreshes bill status. */
 export async function deletePayment(
   householdId: string,
   paymentId: string,
 ): Promise<{ ok: true } | { error: FinanceServiceError }> {
   try {
     const client = requireClient()
-    const { error } = await client
-      .from('finance_payments')
-      .delete()
-      .eq('id', paymentId)
-      .eq('household_id', householdId)
+    const { error } = await client.rpc('delete_finance_payment', {
+      p_payment_id: paymentId,
+      p_household_id: householdId,
+    })
     if (error) throw error
     return { ok: true }
   } catch (error) {
