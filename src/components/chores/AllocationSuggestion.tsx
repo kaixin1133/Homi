@@ -5,7 +5,7 @@ import type { DemoMember } from '../../types/chores-ui'
 import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
 import { ChoreAvatar, ChoreButton, ChoreEmpty, ChorePanel, ChorePill, ChoreSelect, ChoreField } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
-import { isDateInRange } from '../../utils/chores/dates'
+import { isExcludedOn, isReducedOn } from '../../utils/chores/lifestyle'
 
 export interface AllocationSuggestionProps {
   chores: Chore[]
@@ -15,7 +15,9 @@ export interface AllocationSuggestionProps {
   memberName: (memberId: string) => string
   currentDate: string
   onSuggest: (choreId: string, dueDate: string) => AllocationResult
-  onApply: (result: AllocationResult, dueDate: string) => MaybePromise<MutationResult>
+  /** Open assignee of the occurrence right now (null = none), captured at suggestion time. */
+  getOpenAssigneeId?: (choreId: string, dueDate: string) => string | null
+  onApply: (result: AllocationResult, dueDate: string, expectedAssigneeId?: string | null) => MaybePromise<MutationResult>
 }
 
 /**
@@ -31,6 +33,7 @@ export function AllocationSuggestion({
   memberName,
   currentDate,
   onSuggest,
+  getOpenAssigneeId,
   onApply,
 }: AllocationSuggestionProps) {
   const [choreId, setChoreId] = useState('')
@@ -38,6 +41,8 @@ export function AllocationSuggestion({
   const [result, setResult] = useState<AllocationResult | null>(null)
   const [applied, setApplied] = useState<string | null>(null)
   const [applyError, setApplyError] = useState<string | null>(null)
+  // Who held the occurrence when the suggestion was made (stale-write guard).
+  const [seenAssigneeId, setSeenAssigneeId] = useState<string | null | undefined>(undefined)
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
@@ -45,11 +50,12 @@ export function AllocationSuggestion({
     setApplyError(null)
     if (choreId === '') return
     setResult(onSuggest(choreId, dueDate))
+    setSeenAssigneeId(getOpenAssigneeId?.(choreId, dueDate))
   }
 
   const handleApply = async (): Promise<void> => {
     if (result === null) return
-    const outcome = await onApply(result, dueDate)
+    const outcome = await onApply(result, dueDate, seenAssigneeId)
     if (outcome.ok) {
       setApplied(result.assignedMemberId!)
       setApplyError(null)
@@ -162,9 +168,8 @@ export function AllocationSuggestion({
       <ChorePanel label="Everyone's load">
         <ul className="space-y-3">
           {memberInputs.map((input) => {
-            const unavailable = input.availability.some(
-              (av) => av.approved && isDateInRange(dueDate, av.startDate, av.endDate),
-            )
+            const unavailable = isExcludedOn(input.availability, dueDate)
+            const lighterLoad = !unavailable && isReducedOn(input.availability, dueDate)
             return (
               <li key={input.memberId} className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -184,6 +189,7 @@ export function AllocationSuggestion({
                     {input.completedPoints + input.outstandingPoints} load
                   </span>
                   {unavailable && <ChorePill variant="away">Away</ChorePill>}
+                  {lighterLoad && <ChorePill variant="attention">Lighter load</ChorePill>}
                 </div>
               </li>
             )

@@ -171,8 +171,8 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     // mutation is rejected instead of writing into a new household's view.
     if (scopeKey === null || scopeKeyRef.current !== scopeKey) return null
     const [userId, householdId] = scopeKeyRef.current.split('|')
-    return { householdId: householdId!, currentUserId: userId!, currentDate: state.currentDate }
-  }, [scopeKey, state.currentDate])
+    return { householdId: householdId!, currentUserId: userId!, currentDate: state.currentDate, canManage: role === 'owner' || role === 'admin' }
+  }, [scopeKey, state.currentDate, role])
 
   const reconcileIfCurrent = useCallback(async (scope: ChoresScope): Promise<boolean> => {
     let snapshot
@@ -239,7 +239,7 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     async (choreId: string, draft: ChoreDraft): Promise<MutationResult> => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
-      const outcome = ops.updateChore(state, choreId, draft)
+      const outcome = ops.updateChore({ ...state, canManageChores: scope.canManage === true }, choreId, draft)
       if (!outcome.ok) return outcome
       const result = await runRepositoryMutation(
         () => repository.updateChore(scope, choreId, draft, memberViews),
@@ -271,13 +271,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
   )
 
   const assignOccurrence = useCallback(
-    async (choreId: string, assigneeId: string, dueDate: string): Promise<MutationResult> => {
+    async (choreId: string, assigneeId: string, dueDate: string, expectedAssigneeId?: string | null): Promise<MutationResult> => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
       const assignmentId = newLocalIds().assignmentId
-      const outcome = ops.applyAssignmentToState(state, choreId, assigneeId, dueDate, assignmentId)
+      const outcome = ops.applyAssignmentToState({ ...state, canManageChores: scope.canManage === true }, choreId, assigneeId, dueDate, assignmentId, expectedAssigneeId)
       if (!outcome.ok) return outcome
-      return persistMutation(scope, () => repository.assignOccurrence(scope, choreId, assigneeId, dueDate, memberViews, assignmentId), 'Could not assign chore. Please try again.')
+      return persistMutation(scope, () => repository.assignOccurrence(scope, choreId, assigneeId, dueDate, memberViews, assignmentId, expectedAssigneeId), 'Could not assign chore. Please try again.')
     },
     [state, currentScope, repository, memberViews, persistMutation],
   )
@@ -316,13 +316,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
   )
 
   const requestExchange = useCallback(
-    async (assignmentId: string, targetMemberId: string): Promise<MutationResult> => {
+    async (assignmentId: string, targetMemberId: string, targetAssignmentId?: string | null): Promise<MutationResult> => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
       const exchangeId = nextDemoId('exch')
-      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, exchangeId)
+      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, exchangeId, targetAssignmentId)
       if (!outcome.ok) return outcome
-      return persistMutation(scope, () => repository.requestExchange(scope, assignmentId, targetMemberId, exchangeId), 'Could not request chore exchange. Please try again.')
+      return persistMutation(scope, () => repository.requestExchange(scope, assignmentId, targetMemberId, exchangeId, targetAssignmentId), 'Could not request chore exchange. Please try again.')
     },
     [state, currentScope, repository, persistMutation],
   )
@@ -365,15 +365,31 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     [state],
   )
 
+  const swapCandidates = useCallback(
+    (targetMemberId: string): ChoreAssignment[] => ops.swapCandidates(state, targetMemberId),
+    [state],
+  )
+
+  const withdrawAvailability = useCallback(
+    async (availabilityId: string): Promise<MutationResult> => {
+      const scope = currentScope()
+      if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
+      const outcome = ops.withdrawAvailability(state, availabilityId, currentUserId)
+      if (!outcome.ok) return outcome
+      return persistMutation(scope, () => repository.withdrawAvailability(scope, availabilityId, currentUserId), 'Could not withdraw availability. Please try again.')
+    },
+    [state, currentUserId, currentScope, repository, persistMutation],
+  )
+
   const revokeAvailability = useCallback(
     async (availabilityId: string): Promise<MutationResult> => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
-      const outcome = ops.revokeAvailability(state, availabilityId, currentUserId)
+      const outcome = ops.revokeAvailability({ ...state, canManageChores: scope.canManage === true }, availabilityId)
       if (!outcome.ok) return outcome
-      return persistMutation(scope, () => repository.revokeAvailability(scope, availabilityId, currentUserId), 'Could not revoke availability. Please try again.')
+      return persistMutation(scope, () => repository.revokeAvailability(scope, availabilityId), 'Could not revoke availability. Please try again.')
     },
-    [state, currentUserId, currentScope, repository, persistMutation],
+    [state, currentScope, repository, persistMutation],
   )
 
   const getChoreById = useCallback(
@@ -394,13 +410,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
   )
 
   const applyAllocation = useCallback(
-    async (result: AllocationResult, dueDate: string): Promise<MutationResult> => {
+    async (result: AllocationResult, dueDate: string, expectedAssigneeId?: string | null): Promise<MutationResult> => {
       const scope = currentScope()
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
       const assignmentId = newLocalIds().assignmentId
-      const outcome = ops.applyAllocationToState(state, result, dueDate, assignmentId)
+      const outcome = ops.applyAllocationToState({ ...state, canManageChores: scope.canManage === true }, result, dueDate, assignmentId, expectedAssigneeId)
       if (!outcome.ok) return outcome
-      return persistMutation(scope, () => repository.applyAllocation(scope, result, dueDate, memberViews, assignmentId), 'Could not apply chore assignment. Please try again.')
+      return persistMutation(scope, () => repository.applyAllocation(scope, result, dueDate, memberViews, assignmentId, expectedAssigneeId), 'Could not apply chore assignment. Please try again.')
     },
     [state, currentScope, repository, memberViews, persistMutation],
   )
@@ -421,6 +437,7 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     assignOccurrence,
     submitAvailability,
     decideAvailability,
+    withdrawAvailability,
     revokeAvailability,
     canDecideAvailability,
     requestExchange,
@@ -428,6 +445,7 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     rejectExchange,
     cancelExchange,
     visibleExchanges,
+    swapCandidates,
     getChoreById,
     getAssignmentById,
     buildMemberInputs,

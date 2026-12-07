@@ -94,7 +94,8 @@ export function sumOutstandingPoints(assignments: ChoreAssignment[]): number {
   for (const assignment of assignments) {
     if (seen.has(assignment.id)) continue
     seen.add(assignment.id)
-    if (assignment.completedDate === null) {
+    // Retired assignments (archived chores) carry no outstanding workload.
+    if (assignment.completedDate === null && assignment.retiredDate == null) {
       assertPointValue(assignment.workloadPoints, `Assignment "${assignment.id}" workloadPoints`)
       total += assignment.workloadPoints
     }

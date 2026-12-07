@@ -1,5 +1,70 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## PR #14 review corrections (Developer 03, 2026-12-07)
+
+- **Retired assignments:** `getExchangeableAssignment()` now uses `isAssignmentOpen()`, so a retired occurrence can never be offered, requested in a swap, listed as a swap candidate or moved on acceptance (a pending offer expires), even when its chore is active again. Three regression tests.
+- **Manual assignment UI:** `AssignOccurrenceSheet` shows a "Lighter load" chip for members in an approved Exam/Assignment period (still selectable); excluded members keep the "Away" chip and stay unselectable. One UI test covering all five modes and a normal member.
+- Migrations, manifest and bundle unchanged. No Supabase persistence or deployment.
+
+## Lifestyle branch updated with main (Developer 03, 2026-12-07)
+
+Merged `origin/main` (`eb5cc6a`, PR #13 integration) into `feature/chores-lifestyle-mode`, together with the T2/T3 test-only commit `9da76c0`. Branch preparation only: draft PR, no merge into main, no Supabase persistence or deployment.
+
+- **Kept from main:** reconciled Chores implementation, C2 create/edit availability guards and their regression tests, migrations 00020–00023 and the current database contract, all unchanged.
+- **Lifestyle consistency:** the C2 guards now use `isExcludedOn`, so only excluded modes (Semester break, Internship/Away, Other, legacy periods) block create/edit; reduced-load modes (Exam, Assignment) stay eligible, as in manual assignment and allocation. Exchange request and acceptance now apply the same rule (closes C4 at session-local level).
+- **Tests:** new cross-path cases in `src/tests/chores-lifestyle.test.ts` (create/edit per mode, exchange offer, swap, accept after a later exclusion).
+- **Docs:** the Revision 2 proposal is marked historical and no longer says Chores migration files do not exist.
+
+## Developer 01 schema review changes (Developer 03, 2026-12-06)
+
+Applied Developer 01's review of the Chores database proposal. No SQL migration files were created, and Supabase integration still waits for the hardened Core baseline. Chore Exchange stays session-local and is excluded from 00020–00029.
+
+- **Code changes:**
+  - **One permanent record per occurrence:** reassignment updates the existing open record (same id). Completed and retired records cannot be reassigned.
+  - **Archive** retires open assignments (`retiredDate`) instead of deleting them.
+  - **Permissions:** members cannot reallocate another member's assignment (edit, assign or allocation); that needs owner/admin.
+  - **Stale writes:** `expectedAssigneeId` rejects them.
+  - **Availability:**
+    - States are pending/approved/rejected/withdrawn/revoked.
+    - The member can withdraw their own request.
+    - Admin can revoke an approved request.
+  - `approvalStatus` is dropped. `ChoresScope.canManage` comes from the household role.
+- **Docs:**
+  - `docs/CHORES_DATABASE_DESIGN_PROPOSAL.md` (revision 2): schema, lifecycle, RPC signatures, permission matrix, locking, and migration dependency diagram.
+  - `docs/CHORES_SCHEMA_REQUIREMENTS.md` rewritten to match.
+- **Open for approval:**
+  - the member-leave trigger on `household_members`;
+  - the Lifestyle Mode `mode` column;
+  - account-deletion behaviour.
+
+## Module 09 — Chore Exchange redesign (Developer 03, 2026-12-06)
+
+Same branch as Module 10 (`feature/chores-lifestyle-mode`). Session-local only.
+
+- **Problem found:** the seeded demo offer could be neither accepted nor passed ("This chore changed after the exchange was requested"), because it lacked the request-time facts the audit fix started checking. The UI test still passed only because Ben already had another dishes chore. Offers also showed points but no chore name, passing was blocked when a chore had changed, and decided incoming offers disappeared (no history).
+- **Two kinds of offer:** *hand-over* (the target just takes your chore) or *swap* (you also ask for one of their open chores back), chosen in the "Offer to swap" form ("In return" select). The form shows the points comparison before sending.
+- **Rules** (`src/chores/operations.ts`): an assignment can be in at most one pending exchange on either side; the requested chore must be the target's own open chore of an active chore; acceptance re-validates both sides and swaps both owners in one state transition; if anything changed the offer becomes **`expired`** (new status) and nothing moves; **Pass is always allowed**. New `swapCandidates()` lists choosable chores.
+- **UI:** incoming offers show "You take / {name} takes" with chore names, points and due dates plus "If you take it, you do N pts more/fewer"; your pending offers show "Waiting for {name} to answer" with Cancel; new **Past swaps** history (Done / Passed / Cancelled / Expired).
+- **Demo data:** the seeded offer is now a complete swap (Chloe's dishes, 10 pts ↔ Ben's fan covers, 25 pts).
+- **Schema proposal:** §2.5 records the exchange contract (kinds, statuses, uniqueness, atomic swap) for the future `chore_exchanges` proposal. Still pending Developer 01.
+- **Tests:** exchange tests updated for `expired`/always-pass; new two-way swap, stale-swap, candidate and UI swap tests. Verification: lint PASS; typecheck PASS; tests PASS (553/553); build PASS; `git diff --check` PASS. No manual browser verification yet.
+
+## Module 10 — Student Lifestyle Mode (Developer 03, 2026-12-06)
+
+Branch `feature/chores-lifestyle-mode`, based on PR #7 (`fix/chores-core-9277baf` @ `f144073`). Session-local only, like Modules 07–09: no persistence, migrations or SQL.
+
+- **Modes** (`src/utils/chores/lifestyle.ts`): Exam and Assignment = **reduced load**: the member stays eligible, but the allocation engine adds a flat integer penalty (`reducedLoadPenaltyPoints`, default 30) to their load score while an approved period covers the due date. Semester break and Internship / Away = **excluded**: not eligible, as before. **Other** (addition beyond the spec's list) covers anything else (illness, family emergency): excluded, and a **reason is required**. For the named modes the text field is an optional **Note** for the approver. "Normal" = no request. Periods without a mode (legacy) keep their old meaning (excluded).
+- **Workflow:** reuses the existing availability request flow. Member picks a mode + dates (+ optional reason), an admin/owner approves or rejects, and the member can revoke. Only approved periods have any effect.
+- **Engine** (`allocation.ts`): new `reducedLoadPenaltyPoints` config (validated as a non-negative integer); explanation exposes `lifestylePenalty` and mentions it in the message; unknown modes are rejected.
+- **Operations:** `AvailabilityDraft.mode` (optional, validated) is stored on the request. Manual assignment, allocation apply and the assign sheet block only excluded-effect modes, so Exam/Assignment members can still be assigned.
+- **UI:** the availability panel is now "Lifestyle mode" with a Mode select and an effect hint; the text field is "Note (optional)" for named modes and "Reason" (required) for Other; rows show the mode label; "Everyone's load" shows a "Lighter load" badge for reduced modes and "Away" for excluded ones. Demo data: Ben has an approved Exam mode and Dev has a pending Internship / Away request.
+- **Schema proposal:** `docs/CHORES_DATABASE_DESIGN_PROPOSAL.md` §2.3 gains a nullable `mode` column (including `other`, which requires a reason) on `chore_availability` and a `p_mode` parameter on `submit_availability`; `apply_chore_allocation` must block only excluded-effect modes. Still pending Developer 01 approval.
+- **Tests:** new `src/tests/chores-lifestyle.test.ts` (16 tests); 3 UI tests updated for the new labels and Ben's Exam-mode demo data, plus 1 new UI test for Other's required reason.
+- **Verification:** lint PASS; typecheck PASS; tests PASS (548/548); build PASS (existing large-chunk warning); `git diff --check` PASS. No manual browser verification performed yet.
+- **Not done:** per-mode penalty values, mode-based reduction of already-assigned chores, and persistence (awaits the approved schema).
+
+_Last updated: 2026-12-06 (Developer 01 schema review changes)_
+
 ## Reviewed module integration candidate (2026-12-07)
 
 Combines approved Core hardening with corrected Developer 02 Finance, Developer 03 Chores/frontend/database and Developer 04 development-only Household Resources. Original developer branches and historical commits remain preserved. Routes retain Core dashboard, profile, member administration and guards; Finance and Chores use their reviewed pages. Household Resources remains a DEV-only demo. Migration inventory is seven deployed Core files plus eight undeployed Finance/Chores files; all original Core hashes remain unchanged. Conflicting manifest, bundle and static suites are combined rather than choosing one developer version.
@@ -287,10 +352,10 @@ All 19 proposed modules are pending implementation. Modules are implemented only
 | 04 | Smart Utility Split | Pending |
 | 05 | Payment and Settlement Tracking | Pending |
 | 06 | Budget Simulator | Pending |
-| 07 | Smart Chore Management | Pending |
-| 08 | Intelligent Chore Allocation | Pending |
-| 09 | Chore Exchange | Pending |
-| 10 | Student Lifestyle Mode | Pending |
+| 07 | Smart Chore Management | Implemented at session-local level (Developer 03); migrations 00020–00023 in main, not deployed; Supabase persistence pending |
+| 08 | Intelligent Chore Allocation | Implemented at session-local level, incl. availability workflow (Developer 03); database RPCs in 00021–00022, not deployed; persistence pending |
+| 09 | Chore Exchange | Implemented at session-local level (request/accept/reject/cancel, stale and availability guards; Developer 03); no database design approved yet |
+| 10 | Student Lifestyle Mode | Implemented at session-local level on the Lifestyle draft PR (Exam/Assignment = reduced load, Semester break/Away/Other = excluded); not in main; no database column yet |
 | 11 | Shared Asset Management | Pending |
 | 12 | Shared Facility Booking | Pending |
 | 13 | Household Rules and Voting | Pending |

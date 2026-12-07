@@ -8,6 +8,7 @@ import { ChoresPageProvider } from '../pages/chores/ChoresPageProvider'
 import { useChoresPage } from '../pages/chores/chores-page-context'
 import { useChoresDemoState } from '../hooks/useChoresDemoState'
 import { allocateChore } from '../utils/chores/allocation'
+import { AssignOccurrenceSheet } from '../components/chores/AssignOccurrenceSheet'
 
 // Demo-data UI tests. The demo household is anchored at 2026-12-03, with
 // 17 assignments (7 completed, 3 overdue, 7 pending) across 4 members;
@@ -574,16 +575,14 @@ describe("Who's next? section (fair share)", () => {
     expect(screen.getByText(/45 earned · 45 to do/i)).toBeInTheDocument()
   })
 
-  it('excludes members on approved availability and shows the Away badge', async () => {
+  it('keeps members on an approved Exam mode eligible and shows the Lighter load badge', async () => {
     renderChoresPage()
     await openSection("Who's next?")
-    const user = userEvent.setup()
-    // Ben has an approved exam-week period covering 2026-12-10..17.
+    // Ben has an approved Exam lifestyle mode covering 2026-12-10..17:
+    // reduced load (still eligible), not excluded.
     fireEvent.change(screen.getByLabelText(/due date/i), { target: { value: '2026-12-12' } })
-    expect(await screen.findByText('Away')).toBeInTheDocument()
-    await user.selectOptions(screen.getByLabelText(/^chore$/i), 'chore-dishes')
-    await user.click(screen.getByRole('button', { name: /suggest someone/i }))
-    expect(screen.getByTestId('allocation-assignee')).not.toHaveTextContent('Ben')
+    expect(await screen.findByText('Lighter load')).toBeInTheDocument()
+    expect(screen.queryByText('Away')).not.toBeInTheDocument()
   })
 
   it('applies a suggested assignment to the demo state', async () => {
@@ -656,20 +655,40 @@ describe('Availability management (Phase 4)', () => {
     // Invalid: end before start.
     await user.type(screen.getByLabelText(/^from/i), '2026-12-10')
     await user.type(screen.getByLabelText(/^until/i), '2026-12-08')
-    await user.click(screen.getByRole('button', { name: /request time away/i }))
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
     expect(screen.getByText(/end date cannot be before/i)).toBeInTheDocument()
-    // Fix and submit with a reason (unique — Ben's demo data already has an
-    // approved "Exam week" period for the same dates).
+    // Fix and submit an Internship / Away mode with a unique reason.
     await user.clear(screen.getByLabelText(/^until/i))
     await user.type(screen.getByLabelText(/^until/i), '2026-12-17')
-    await user.type(screen.getByLabelText(/reason/i), 'Family visit')
-    await user.click(screen.getByRole('button', { name: /request time away/i }))
+    await user.selectOptions(screen.getByLabelText(/^mode$/i), 'away')
+    expect(screen.getByText(/no new chores while you are away/i)).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/note \(optional\)/i), 'Family visit')
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
     expect(await screen.findByText(/request sent/i)).toBeInTheDocument()
     // The member's own request list shows it waiting for approval.
     const ownList = container.querySelectorAll('li')
     const ownRow = Array.from(ownList).find((li) => li.textContent?.includes('Family visit'))
     expect(ownRow).toBeDefined()
     expect(ownRow!.textContent).toMatch(/waiting for approval/i)
+    expect(ownRow!.textContent).toMatch(/internship \/ away/i)
+  })
+
+  it('requires a reason for the Other mode and shows it on the request', async () => {
+    const { container } = renderChoresPage()
+    const user = userEvent.setup()
+    await openSection('Team')
+    await user.selectOptions(screen.getByLabelText(/^mode$/i), 'other')
+    // The optional note becomes a required reason.
+    expect(screen.queryByLabelText(/note \(optional\)/i)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText(/^from/i), '2026-12-21')
+    await user.type(screen.getByLabelText(/^until/i), '2026-12-22')
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
+    expect(screen.getByText(/add a reason so the approver knows why/i)).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/^reason$/i), 'Sick')
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
+    expect(await screen.findByText(/request sent/i)).toBeInTheDocument()
+    const ownRow = Array.from(container.querySelectorAll('li')).find((li) => li.textContent?.includes('Sick'))
+    expect(ownRow!.textContent).toMatch(/other/i)
   })
 
   it('demo behaviour: approve/reject and revoke flows through the panel', async () => {
@@ -679,7 +698,7 @@ describe('Availability management (Phase 4)', () => {
     // Submit as Ben (current demo user).
     await user.type(screen.getByLabelText(/^from/i), '2026-12-10')
     await user.type(screen.getByLabelText(/^until/i), '2026-12-17')
-    await user.click(screen.getByRole('button', { name: /request time away/i }))
+    await user.click(screen.getByRole('button', { name: /request mode/i }))
     expect(await screen.findByText(/request sent/i)).toBeInTheDocument()
     // Demo: every member can decide; Dev's pending request (demo data) is
     // listed for review with Approve/Reject actions.
@@ -687,35 +706,39 @@ describe('Availability management (Phase 4)', () => {
     if (approveButton !== undefined) {
       await user.click(approveButton)
     }
-    // Ben can revoke his own request (his demo approved period also offers
-    // revoke — target the newest, the just-submitted one).
-    const revokeButtons = screen.getAllByRole('button', { name: /revoke your request/i })
-    await user.click(revokeButtons[revokeButtons.length - 1]!)
-    // The own row flips to Revoked (exact pill text; the form notice also
-    // says "waiting for approval", so match the pill in the own row list).
+    // Ben can withdraw his own request (his demo approved period also offers
+    // withdraw — target the newest, the just-submitted one).
+    const withdrawButtons = screen.getAllByRole('button', { name: /withdraw your request/i })
+    await user.click(withdrawButtons[withdrawButtons.length - 1]!)
     await waitFor(() => {
-      expect(screen.getByText('Revoked')).toBeInTheDocument()
+      expect(screen.getByText('Withdrawn')).toBeInTheDocument()
+    })
+    // Admin (demo: everyone) can revoke another member's APPROVED request:
+    // Dev's request was approved above.
+    await user.click(screen.getByRole('button', { name: /revoke dev's approved request/i }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /revoke dev's approved request/i })).not.toBeInTheDocument()
     })
   })
 })
 
 describe('Chore Exchange (Phase 5)', () => {
-  it('shows the incoming offer and accepting reassigns the chore to the user', async () => {
+  it('shows the incoming swap with both chores and accepting swaps them', async () => {
     renderChoresPage()
     const user = userEvent.setup()
     await openSection('Team')
-    // Demo data seeds a pending offer: Chloe offers "Wash the dishes"
-    // (asgn-11, due today) to Ben (the demo user).
-    // The offer sentence is split across <strong> nodes — match the parts
-    // (Chloe also appears in member lists, so scope to the offers panel row).
-    expect(await screen.findByText(/offers you/i)).toBeInTheDocument()
+    // Demo data seeds a pending SWAP: Chloe gives Ben "Wash the dishes"
+    // (10 pts) and takes Ben's "Wash the fan covers" (25 pts).
+    expect(await screen.findByText(/wants to swap with you/i)).toBeInTheDocument()
+    expect(screen.getByTestId('swap-comparison')).toHaveTextContent(/you do 15 pts fewer/i)
     await user.click(screen.getByRole('button', { name: /accept this swap/i }))
-    // After acceptance, the offer is gone from the incoming list and the
-    // assignment belongs to Ben: verify via the To do list (Mine scope).
+    // The swap moves to history as Done.
+    expect(await screen.findByText('Past swaps')).toBeInTheDocument()
+    expect(screen.getByText('Done')).toBeInTheDocument()
+    // Ben no longer has the fan covers; Chloe does.
     await openSection('To do')
     await user.click(screen.getByRole('button', { name: /^mine/i }))
-    const dishes = screen.getAllByRole('checkbox', { name: /wash the dishes/i })
-    expect(dishes.length).toBeGreaterThan(0)
+    expect(screen.queryByRole('checkbox', { name: /wash the fan covers/i })).not.toBeInTheDocument()
   })
 
   it('the assignee can offer their own chore from the detail sheet', async () => {
@@ -726,11 +749,15 @@ describe('Chore Exchange (Phase 5)', () => {
     const dialog = screen.getByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: /offer to swap/i }))
     await user.selectOptions(within(dialog).getByLabelText(/offer to/i), 'member-3')
+    // Ask for Chloe's vacuuming (asgn-13, 20 pts) in return.
+    await user.selectOptions(within(dialog).getByLabelText(/in return/i), 'asgn-13')
+    expect(within(dialog).getByTestId('offer-comparison')).toHaveTextContent(/give 10 pts and get 20 pts back \(you do 10 pts more\)/i)
     await user.click(within(dialog).getByRole('button', { name: /send offer/i }))
     expect(await within(dialog).findByText(/offer sent to chloe/i)).toBeInTheDocument()
-    // The requester's outgoing offer is visible under Team with Waiting.
+    // The requester's outgoing offer is visible under Team, waiting for Chloe.
     await user.click(screen.getByRole('tab', { name: 'Team' }))
-    expect(screen.getByText(/offered to chloe/i)).toBeInTheDocument()
+    expect(screen.getByText(/wash shared towels → chloe for vacuum the living room/i)).toBeInTheDocument()
+    expect(screen.getByText(/waiting for chloe to answer/i)).toBeInTheDocument()
   })
 
   it('rejecting an incoming offer leaves the assignment untouched', async () => {
@@ -742,6 +769,46 @@ describe('Chore Exchange (Phase 5)', () => {
     // No reassignment happened: Chloe's assignment is unchanged, so the
     // household dishes workload stays on her row (the operations-level test
     // verifies the assignee is untouched).
-    expect(screen.queryByText(/chloe offers you/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/wants to swap with you/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Passed')).toBeInTheDocument()
+  })
+})
+
+// Developer 01 PR #14 review item 2: manual assignment shows reduced load.
+describe('AssignOccurrenceSheet — lifestyle modes', () => {
+  it('shows Lighter load for Exam/Assignment (selectable) and keeps excluded members unselectable', () => {
+    const approved = (id: string, mode: 'exam' | 'assignment' | 'away' | 'semester-break' | 'other') => ({
+      id, startDate: '2026-12-08', endDate: '2026-12-15', approved: true, status: 'approved' as const, mode,
+    })
+    const ids = ['exam', 'assignment', 'away', 'semester-break', 'other', 'normal'] as const
+    render(
+      <AssignOccurrenceSheet
+        chore={{ id: 'c1', title: 'Dishes', workloadPoints: 10, startDate: '2026-12-10', recurrence: { pattern: 'daily' }, archivedAt: null }}
+        dueDate="2026-12-10"
+        missed={false}
+        members={ids.map((id) => ({ id, name: `Member ${id}` }))}
+        memberInputs={ids.map((id) => ({
+          memberId: id, completedPoints: 0, outstandingPoints: 0, lastAssignedByChore: {},
+          availability: id === 'normal' ? [] : [approved(`p-${id}`, id)],
+        }))}
+        memberName={(id) => `Member ${id}`}
+        currentDate="2026-12-03"
+        suggest={() => ({ choreId: 'c1', dueDate: '2026-12-10', outcome: 'unassigned', assignedMemberId: null, reason: 'n/a' } as never)}
+        onAssign={() => ({ ok: true })}
+        onClose={() => {}}
+      />,
+    )
+    const row = (id: string) => screen.getByRole('button', { name: new RegExp(`Member ${id}`) })
+    for (const id of ['exam', 'assignment']) {
+      expect(row(id)).toBeEnabled()
+      expect(within(row(id)).getByText('Lighter load')).toBeInTheDocument()
+    }
+    for (const id of ['away', 'semester-break', 'other']) {
+      expect(row(id)).toBeDisabled()
+      expect(within(row(id)).getByText('Away')).toBeInTheDocument()
+      expect(within(row(id)).queryByText('Lighter load')).not.toBeInTheDocument()
+    }
+    expect(row('normal')).toBeEnabled()
+    expect(within(row('normal')).queryByText(/Lighter load|Away/)).not.toBeInTheDocument()
   })
 })

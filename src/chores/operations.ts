@@ -6,6 +6,7 @@ import type {
   ChoreMemberInput,
   ChoreStatus,
   ContributionSummary,
+  LifestyleMode,
 } from '../types/chores'
 import type { DemoAvailability, DemoMember } from '../types/chores-ui'
 import {
@@ -17,8 +18,9 @@ import {
 import { getOccurrences } from '../utils/chores/recurrence'
 import { addDays, compareChoreDates, isValidChoreDate } from '../utils/chores/dates'
 import { getPointValueError } from '../utils/chores/contribution'
+import { getLifestyleModeInfo, isExcludedOn, isLifestyleMode } from '../utils/chores/lifestyle'
 import { validateRecurrence } from '../utils/chores/recurrence'
-import { isChoreArchived } from '../types/chores'
+import { isAssignmentOpen, isChoreArchived } from '../types/chores'
 import type { ChoresMemberView, ChoresScope, ChoresSnapshot } from './repository-types'
 
 /**
@@ -281,12 +283,15 @@ export const MISSED_OCCURRENCE_LOOKBACK_DAYS = 14
 
 /**
  * Draft for submitting an availability request. Dates are inclusive MYT
- * calendar dates; end must not be before start.
+ * calendar dates; end must not be before start. `mode` is the Module 10
+ * student lifestyle mode; omitted means a plain time-away (excluded) period.
+ * `reason` is an optional note, required when the mode is 'other'.
  */
 export interface AvailabilityDraft {
   startDate: string
   endDate: string
   reason: string
+  mode?: LifestyleMode
 }
 
 /** Validates an availability draft; returns an error message or null. */
@@ -297,6 +302,12 @@ export function getAvailabilityDraftError(draft: AvailabilityDraft): string | nu
     return 'The end date cannot be before the start date.'
   }
   if (draft.reason.length > 120) return 'Keep the reason under 120 characters.'
+  if (draft.mode !== undefined) {
+    if (!isLifestyleMode(draft.mode)) return 'Choose a valid mode.'
+    if (getLifestyleModeInfo(draft.mode).requiresReason && draft.reason.trim() === '') {
+      return 'Add a reason so the approver knows why.'
+    }
+  }
   return null
 }
 
@@ -323,6 +334,7 @@ export function submitAvailability(
     approved: false,
     status: 'pending',
     reason: draft.reason === '' ? undefined : draft.reason,
+    ...(draft.mode === undefined ? {} : { mode: draft.mode }),
   }
   return { ok: true, next: { ...state, availability: [...state.availability, period] } }
 }
@@ -330,7 +342,7 @@ export function submitAvailability(
 /**
  * An admin/owner decision on a pending request. `approved=true` marks the
  * period approved (it then excludes the member from allocation); false
- * rejects it. Decided or revoked requests cannot be re-decided.
+ * rejects it. Only pending requests can be decided.
  */
 export function decideAvailability(
   state: ChoresState,
@@ -349,11 +361,11 @@ export function decideAvailability(
 }
 
 /**
- * The OWNING member revokes their own request — pending or approved, a
- * revoked period immediately stops excluding the member (approved=false).
- * Only the owner may revoke.
+ * The OWNING member withdraws their own request (pending or approved). A
+ * withdrawn period immediately stops affecting allocation (approved=false).
+ * Only the owner may withdraw; withdrawing twice is a no-op.
  */
-export function revokeAvailability(
+export function withdrawAvailability(
   state: ChoresState,
   availabilityId: string,
   actingMemberId: string,
@@ -361,11 +373,31 @@ export function revokeAvailability(
   const period = state.availability.find((a) => a.id === availabilityId)
   if (period === undefined) return { ok: false, message: 'That request no longer exists.' }
   if (period.memberId !== actingMemberId) {
-    return { ok: false, message: 'Only the member who submitted this request can revoke it.' }
+    return { ok: false, message: 'Only the member who submitted this request can withdraw it.' }
   }
-  if (period.status === 'revoked') {
-    return { ok: true, next: state } // idempotent no-op
+  if (period.status === 'withdrawn') return { ok: true, next: state } // idempotent no-op
+  if (period.status === 'rejected' || period.status === 'revoked') {
+    return { ok: false, message: 'This request is no longer active.' }
   }
+  const availability = state.availability.map((a) =>
+    a.id === availabilityId ? { ...a, approved: false, status: 'withdrawn' as const } : a,
+  )
+  return { ok: true, next: { ...state, availability } }
+}
+
+/**
+ * An owner/admin revokes an APPROVED period (e.g. plans changed). The period
+ * immediately stops affecting allocation. Requires `canManageChores === true`
+ * (fail-closed when omitted); revoking twice is a no-op.
+ */
+export function revokeAvailability(state: ChoresState, availabilityId: string): ChoresMutationOutcome {
+  if (state.canManageChores !== true) {
+    return { ok: false, message: 'Only a household owner or admin can revoke an approved request.' }
+  }
+  const period = state.availability.find((a) => a.id === availabilityId)
+  if (period === undefined) return { ok: false, message: 'That request no longer exists.' }
+  if (period.status === 'revoked') return { ok: true, next: state } // idempotent no-op
+  if (period.status !== 'approved') return { ok: false, message: 'Only approved requests can be revoked.' }
   const availability = state.availability.map((a) =>
     a.id === availabilityId ? { ...a, approved: false, status: 'revoked' as const } : a,
   )
@@ -434,6 +466,30 @@ function getChoreDraftError(draft: ChoresDraftInput): string | null {
 }
 
 /**
+ * Reallocation rule (Developer 01 review): any member may assign an
+ * unassigned occurrence or change their OWN open assignment; changing
+ * ANOTHER member's existing open assignment requires owner/admin authority
+ * (`canManageChores === true`, fail-closed when omitted).
+ */
+function getReallocationError(state: ChoresState, currentAssigneeId: string | null, nextAssigneeId: string | null): string | null {
+  if (currentAssigneeId === null || currentAssigneeId === nextAssigneeId) return null
+  if (currentAssigneeId === state.currentUserId) return null
+  if (state.canManageChores === true) return null
+  return "Only a household owner or admin can reassign another member's chore."
+}
+
+/**
+ * Stale-write guard: when the caller passes the assignee it saw
+ * (`expectedAssigneeId`, null = it saw no open assignment), the current open
+ * assignee must still match, so an older request cannot overwrite a newer
+ * assignment. `undefined` skips the check (no snapshot to compare).
+ */
+function getStaleAssignmentError(currentAssigneeId: string | null, expectedAssigneeId: string | null | undefined): string | null {
+  if (expectedAssigneeId === undefined || expectedAssigneeId === currentAssigneeId) return null
+  return 'This chore was changed by someone else. Refresh and try again.'
+}
+
+/**
  * Creates a chore and its first assignment. When `assigneeId` is null the
  * chore is created "up for grabs" with NO assignment row — unassigned is
  * represented by the absence of an assignment, never a fake member id.
@@ -448,9 +504,10 @@ export function createChore(
   if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
-  if (draft.assigneeId !== null && state.availability.some(period =>
-    period.memberId === draft.assigneeId && period.approved && period.status !== 'revoked' &&
-    period.startDate <= draft.dueDate && draft.dueDate <= period.endDate,
+  // C2 guard. Only excluded lifestyle modes block; reduced-load modes keep
+  // the member eligible, matching manual assignment and allocation.
+  if (draft.assigneeId !== null && isExcludedOn(
+    state.availability.filter((a) => a.memberId === draft.assigneeId), draft.dueDate,
   )) return { ok: false, message: 'That member is unavailable on this date.' }
   const chore: Chore = {
     id: newIds.choreId,
@@ -519,6 +576,10 @@ export function updateChore(
   if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
+  for (const open of state.assignments.filter((a) => a.choreId === choreId && isAssignmentOpen(a))) {
+    const permissionError = getReallocationError(state, open.assigneeId, draft.assigneeId)
+    if (permissionError !== null) return { ok: false, message: permissionError }
+  }
   const chores = state.chores.map((c) =>
     c.id === choreId
       ? {
@@ -537,17 +598,18 @@ export function updateChore(
   const rescheduleOneTime = chore.recurrence.pattern === 'one-time' && draft.recurrencePattern === 'one-time'
   // Editing is also an assignment operation. Validate every retained open
   // occurrence, including dates that differ from the definition's start.
+  // Only excluded lifestyle modes block (see createChore).
+  const assigneePeriods = draft.assigneeId === null
+    ? []
+    : state.availability.filter((a) => a.memberId === draft.assigneeId)
   if (draft.assigneeId !== null && state.assignments.some((assignment) =>
-    assignment.choreId === choreId && assignment.completedDate === null &&
-    state.availability.some((period) => period.memberId === draft.assigneeId &&
-      period.approved && period.status !== 'revoked' &&
-      period.startDate <= (rescheduleOneTime ? draft.dueDate : assignment.dueDate) &&
-      (rescheduleOneTime ? draft.dueDate : assignment.dueDate) <= period.endDate),
+    assignment.choreId === choreId && isAssignmentOpen(assignment) &&
+    isExcludedOn(assigneePeriods, rescheduleOneTime ? draft.dueDate : assignment.dueDate),
   )) {
     return { ok: false, message: 'That member is unavailable on an assignment date.' }
   }
   const assignments = state.assignments.map((a) =>
-    a.choreId === choreId && a.completedDate === null
+    a.choreId === choreId && isAssignmentOpen(a)
       ? {
           ...a,
           assigneeId: draft.assigneeId,
@@ -560,10 +622,11 @@ export function updateChore(
 }
 
 /**
- * Archives a chore (reversible local archival — no history is deleted):
+ * Archives a chore (soft archive — no history is deleted):
  * - The chore gets `archivedAt` set to the observing date.
- * - Its OPEN assignments are removed from the active state (they are retired
- *   with the chore, contributing no outstanding workload anymore).
+ * - Its OPEN assignments are kept but marked retired (`retiredDate`), so
+ *   they contribute no outstanding workload and stay as records of their
+ *   occurrence (one permanent record per occurrence).
  * - Completed assignments and contribution totals are fully preserved.
  * - Idempotent: archiving an already-archived chore is a no-op success.
  */
@@ -581,8 +644,8 @@ export function archiveChore(state: ChoresState, choreId: string): ChoresMutatio
     c.id === choreId ? { ...c, archivedAt: state.currentDate } : c,
   )
   // Retire the open assignments; completed history stays untouched.
-  const assignments = state.assignments.filter(
-    (a) => !(a.choreId === choreId && a.completedDate === null),
+  const assignments = state.assignments.map((a) =>
+    a.choreId === choreId && isAssignmentOpen(a) ? { ...a, retiredDate: state.currentDate } : a,
   )
   return { ok: true, next: { ...state, chores, assignments } }
 }
@@ -601,6 +664,7 @@ export function applyAssignmentToState(
   assigneeId: string,
   dueDate: string,
   newAssignmentId: string,
+  expectedAssigneeId?: string | null,
 ): ChoresMutationOutcome {
   const chore = state.chores.find((c) => c.id === choreId)
   if (chore === undefined) return { ok: false, message: 'That chore no longer exists.' }
@@ -613,28 +677,56 @@ export function applyAssignmentToState(
   if (!state.members.some((m) => m.id === assigneeId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
-  if (state.availability.some((a) => a.memberId === assigneeId && a.approved && a.status !== 'revoked' && a.startDate <= dueDate && dueDate <= a.endDate)) {
+  // Reduced-load lifestyle modes keep the member assignable; only excluded ones block.
+  if (isExcludedOn(state.availability.filter((a) => a.memberId === assigneeId), dueDate)) {
     return { ok: false, message: 'That member is unavailable on this date.' }
   }
-  // Replace the open assignment for this chore+due date, if any. A completed
-  // record for the same pair means the occurrence was done — refuse rather
-  // than duplicating history.
-  if (state.assignments.some((a) => a.choreId === choreId && a.dueDate === dueDate && a.completedDate !== null)) {
+  return upsertOccurrenceAssignment(state, chore, assigneeId, dueDate, newAssignmentId, 'manual', expectedAssigneeId)
+}
+
+/**
+ * One permanent record per occurrence (chore, dueDate): an existing OPEN
+ * record is updated in place (same id); a completed or retired record is
+ * never recreated or overwritten; otherwise a new record is created. Applies
+ * the reallocation permission and stale-write guards.
+ */
+function upsertOccurrenceAssignment(
+  state: ChoresState,
+  chore: Chore,
+  assigneeId: string,
+  dueDate: string,
+  newAssignmentId: string,
+  source: 'manual' | 'automatic',
+  expectedAssigneeId: string | null | undefined,
+): ChoresMutationOutcome {
+  const existing = state.assignments.find((a) => a.choreId === chore.id && a.dueDate === dueDate)
+  if (existing !== undefined && existing.completedDate !== null) {
     return { ok: false, message: 'This occurrence was already completed.' }
   }
-  const kept = state.assignments.filter(
-    (a) => !(a.choreId === choreId && a.dueDate === dueDate && a.completedDate === null),
-  )
-  const applied: ChoreAssignment = {
+  if (existing !== undefined && existing.retiredDate != null) {
+    return { ok: false, message: 'This occurrence was retired when its chore was archived.' }
+  }
+  const currentAssigneeId = existing?.assigneeId ?? null
+  const staleError = getStaleAssignmentError(currentAssigneeId, expectedAssigneeId)
+  if (staleError !== null) return { ok: false, message: staleError }
+  const permissionError = getReallocationError(state, currentAssigneeId, assigneeId)
+  if (permissionError !== null) return { ok: false, message: permissionError }
+  if (existing !== undefined) {
+    const assignments = state.assignments.map((a) =>
+      a.id === existing.id ? { ...a, assigneeId, workloadPoints: chore.workloadPoints, source } : a,
+    )
+    return { ok: true, next: { ...state, assignments } }
+  }
+  const created: ChoreAssignment = {
     id: newAssignmentId,
-    choreId,
+    choreId: chore.id,
     assigneeId,
     dueDate,
     workloadPoints: chore.workloadPoints,
     completedDate: null,
-    source: 'manual',
+    source,
   }
-  return { ok: true, next: { ...state, assignments: [...kept, applied] } }
+  return { ok: true, next: { ...state, assignments: [...state.assignments, created] } }
 }
 
 /**
@@ -647,6 +739,7 @@ export function applyAllocationToState(
   result: AllocationResult,
   dueDate: string,
   newAssignmentId: string,
+  expectedAssigneeId?: string | null,
 ): ChoresMutationOutcome {
   if (result.outcome !== 'assigned' || result.assignedMemberId === null) {
     return { ok: false, message: 'No member was assigned — nothing to apply.' }
@@ -659,25 +752,11 @@ export function applyAllocationToState(
   if (!isValidChoreDate(dueDate)) return { ok: false, message: 'Enter a valid occurrence date.' }
   const occurrences = getOccurrences(chore, dueDate, dueDate)
   if (!occurrences.valid || occurrences.occurrences[0] !== dueDate) return { ok: false, message: 'That date is not an occurrence of this chore.' }
-  if (state.assignments.some((a) => a.choreId === chore.id && a.dueDate === dueDate && a.completedDate !== null)) return { ok: false, message: 'This occurrence was already completed.' }
   if (!state.members.some((m) => m.id === result.assignedMemberId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
-  if (state.availability.some((a) => a.memberId === result.assignedMemberId && a.approved && a.status !== 'revoked' && a.startDate <= dueDate && dueDate <= a.endDate)) return { ok: false, message: 'That member is unavailable on this date.' }
-  // Replace the open assignment for this chore+due date, if any.
-  const kept = state.assignments.filter(
-    (a) => !(a.choreId === result.choreId && a.dueDate === dueDate && a.completedDate === null),
-  )
-  const applied: ChoreAssignment = {
-    id: newAssignmentId,
-    choreId: result.choreId,
-    assigneeId: result.assignedMemberId,
-    dueDate,
-    workloadPoints: chore.workloadPoints,
-    completedDate: null,
-    source: 'automatic',
-  }
-  return { ok: true, next: { ...state, assignments: [...kept, applied] } }
+  if (isExcludedOn(state.availability.filter((a) => a.memberId === result.assignedMemberId), dueDate)) return { ok: false, message: 'That member is unavailable on this date.' }
+  return upsertOccurrenceAssignment(state, chore, result.assignedMemberId, dueDate, newAssignmentId, 'automatic', expectedAssigneeId)
 }
 
 /**
@@ -718,28 +797,60 @@ export function completeChoreInState(state: ChoresState, assignmentId: string): 
 
 // --- Chore Exchange (Module 09, Phase 5) -------------------------------------
 
+/** True when the assignment is part of a still-pending exchange (either side). */
+function isInPendingExchange(state: ChoresState, assignmentId: string): boolean {
+  return state.exchanges.some(
+    (e) => e.status === 'pending' && (e.requesterAssignmentId === assignmentId || e.targetAssignmentId === assignmentId),
+  )
+}
+
+/** Open assignment of an active chore, or a user-facing reason why not. */
+function getExchangeableAssignment(
+  state: ChoresState,
+  assignmentId: string,
+): { ok: true; assignment: ChoreAssignment } | { ok: false; message: string } {
+  const assignment = state.assignments.find((a) => a.id === assignmentId)
+  if (assignment === undefined) return { ok: false, message: 'That chore no longer exists.' }
+  if (assignment.completedDate !== null) return { ok: false, message: 'Completed chores cannot be exchanged.' }
+  // Retired occurrences (from archiving) stay closed even if the chore
+  // becomes active again, so they can never be exchanged.
+  if (!isAssignmentOpen(assignment)) return { ok: false, message: 'This chore occurrence is no longer active.' }
+  const chore = state.chores.find((c) => c.id === assignment.choreId)
+  if (chore === undefined) return { ok: false, message: 'That chore no longer exists.' }
+  if (isChoreArchived(chore)) return { ok: false, message: 'Archived chores cannot be exchanged.' }
+  return { ok: true, assignment }
+}
+
 /**
- * The assignee of an OPEN assignment asks another member to take it over.
- * Only the current assignee may request; the target must be a different
- * household member; the assignment must be open and its chore active. The
- * assignment is NOT changed here — only when the target accepts.
+ * Chores the requester could ask for in return when swapping with
+ * `targetMemberId`: the target's open assignments of active chores that are
+ * not already part of a pending exchange. Pure derivation for the offer form.
+ */
+export function swapCandidates(state: ChoresState, targetMemberId: string): ChoreAssignment[] {
+  return state.assignments
+    .filter((a) => a.assigneeId === targetMemberId && !isInPendingExchange(state, a.id))
+    .filter((a) => getExchangeableAssignment(state, a.id).ok)
+    .sort((a, b) => compareChoreDates(a.dueDate, b.dueDate))
+}
+
+/**
+ * The assignee of an OPEN assignment offers it to another member, either as
+ * a HAND-OVER (no `targetAssignmentId`: the target simply takes it) or as a
+ * SWAP (`targetAssignmentId`: one of the target's own open chores comes back
+ * to the requester). Nothing changes until the target accepts. Facts of both
+ * assignments are captured so acceptance can detect stale offers. An
+ * assignment can be part of at most one pending exchange, on either side.
  */
 export function requestExchange(
   state: ChoresState,
   requesterAssignmentId: string,
   targetMemberId: string,
   exchangeId: string,
+  targetAssignmentId?: string | null,
 ): ChoresMutationOutcome {
-  const assignment = state.assignments.find((a) => a.id === requesterAssignmentId)
-  if (assignment === undefined) return { ok: false, message: 'That chore no longer exists.' }
-  if (assignment.completedDate !== null) {
-    return { ok: false, message: 'Completed chores cannot be exchanged.' }
-  }
-  const chore = state.chores.find((c) => c.id === assignment.choreId)
-  if (chore === undefined) return { ok: false, message: 'That chore no longer exists.' }
-  if (isChoreArchived(chore)) {
-    return { ok: false, message: 'Archived chores cannot be exchanged.' }
-  }
+  const offered = getExchangeableAssignment(state, requesterAssignmentId)
+  if (!offered.ok) return offered
+  const assignment = offered.assignment
   if (assignment.assigneeId === null) {
     return { ok: false, message: 'This chore is up for grabs — assign it instead.' }
   }
@@ -752,13 +863,23 @@ export function requestExchange(
   if (!state.members.some((m) => m.id === targetMemberId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
-  // One OPEN request per assignment: no duplicates while one is pending.
-  const existingPending = state.exchanges.some(
-    (e) => e.requesterAssignmentId === requesterAssignmentId && e.status === 'pending',
-  )
-  if (existingPending) {
+  if (isInPendingExchange(state, requesterAssignmentId)) {
     return { ok: false, message: 'There is already an open exchange request for this chore.' }
   }
+  let wanted: ChoreAssignment | null = null
+  if (targetAssignmentId != null && targetAssignmentId !== '') {
+    const requested = getExchangeableAssignment(state, targetAssignmentId)
+    if (!requested.ok) return requested
+    if (requested.assignment.assigneeId !== targetMemberId) {
+      return { ok: false, message: 'You can only ask for a chore that belongs to that housemate.' }
+    }
+    if (isInPendingExchange(state, targetAssignmentId)) {
+      return { ok: false, message: 'That chore is already part of another open swap.' }
+    }
+    wanted = requested.assignment
+  }
+  const exclusionError = getExchangeExclusionError(state, targetMemberId, assignment, state.currentUserId, wanted)
+  if (exclusionError !== null) return { ok: false, message: exclusionError }
   const exchange: ChoreExchange = {
     id: exchangeId,
     requesterId: state.currentUserId,
@@ -770,23 +891,30 @@ export function requestExchange(
     requestedAssigneeId: assignment.assigneeId,
     requestedDueDate: assignment.dueDate,
     requestedWorkloadPoints: assignment.workloadPoints,
+    ...(wanted === null
+      ? {}
+      : {
+          targetAssignmentId: wanted.id,
+          requestedTargetDueDate: wanted.dueDate,
+          requestedTargetWorkloadPoints: wanted.workloadPoints,
+        }),
   }
   return { ok: true, next: { ...state, exchanges: [...state.exchanges, exchange] } }
 }
 
 /**
- * The TARGET accepts: the assignment's assignee becomes the target. All
- * guards re-run at decision time — assignment still open, chore still
- * active, request still pending, decider is the target, target still in the
- * household. On acceptance the workload points stay on the assignment
- * (points travel with the assignment, so totals stay correct and history
- * is preserved).
+ * The TARGET accepts. All guards re-run at decision time. If either chore is
+ * no longer as it was when offered (completed, archived, reassigned, re-dated,
+ * re-pointed or gone), the offer is recorded as `expired` and nothing moves.
+ * Otherwise the offered chore goes to the target and, for a swap, the
+ * requested chore goes to the requester — both in one state transition. The
+ * assignment rows (id, due date, points) are preserved; only owners change.
  */
 export function acceptExchange(state: ChoresState, exchangeId: string): ChoresMutationOutcome {
   return decideExchange(state, exchangeId, 'accepted')
 }
 
-/** The target rejects: the assignment stays exactly as it was. */
+/** The target passes: nothing moves. Always allowed while pending. */
 export function rejectExchange(state: ChoresState, exchangeId: string): ChoresMutationOutcome {
   return decideExchange(state, exchangeId, 'rejected')
 }
@@ -801,10 +929,60 @@ export function cancelExchange(state: ChoresState, exchangeId: string): ChoresMu
   if (exchange.requesterId !== state.currentUserId) {
     return { ok: false, message: 'Only the requester can cancel this exchange.' }
   }
-  const exchanges = state.exchanges.map((e) =>
-    e.id === exchangeId ? { ...e, status: 'cancelled' as const, decidedDate: state.currentDate } : e,
+  return { ok: true, next: withExchangeStatus(state, exchangeId, 'cancelled') }
+}
+
+/**
+ * An exchange moves chores between members, so it follows the same lifestyle
+ * rule as assignment: a member in an EXCLUDED period on the due date cannot
+ * receive the chore. Reduced-load periods do not block.
+ */
+function getExchangeExclusionError(
+  state: ChoresState,
+  targetMemberId: string,
+  offered: ChoreAssignment,
+  requesterId: string,
+  wanted: ChoreAssignment | null,
+): string | null {
+  const periodsOf = (memberId: string) => state.availability.filter((a) => a.memberId === memberId)
+  if (isExcludedOn(periodsOf(targetMemberId), offered.dueDate)) {
+    return `${memberName(state, targetMemberId)} is unavailable on that date.`
+  }
+  if (wanted !== null && isExcludedOn(periodsOf(requesterId), wanted.dueDate)) {
+    return `${memberName(state, requesterId)} is unavailable on the date of the requested chore.`
+  }
+  return null
+}
+
+function withExchangeStatus(state: ChoresState, exchangeId: string, status: ChoreExchange['status']): ChoresState {
+  return {
+    ...state,
+    exchanges: state.exchanges.map((e) => (e.id === exchangeId ? { ...e, status, decidedDate: state.currentDate } : e)),
+  }
+}
+
+/** True when both sides of the exchange still match the facts captured at request time. */
+function isExchangeStillValid(state: ChoresState, exchange: ChoreExchange): boolean {
+  const offered = getExchangeableAssignment(state, exchange.requesterAssignmentId)
+  if (!offered.ok) return false
+  const a = offered.assignment
+  if (
+    a.assigneeId !== exchange.requesterId ||
+    a.assigneeId !== exchange.requestedAssigneeId ||
+    a.dueDate !== exchange.requestedDueDate ||
+    a.workloadPoints !== exchange.requestedWorkloadPoints
+  ) {
+    return false
+  }
+  if (exchange.targetAssignmentId === undefined) return true
+  const wanted = getExchangeableAssignment(state, exchange.targetAssignmentId)
+  if (!wanted.ok) return false
+  const b = wanted.assignment
+  return (
+    b.assigneeId === exchange.targetMemberId &&
+    b.dueDate === exchange.requestedTargetDueDate &&
+    b.workloadPoints === exchange.requestedTargetWorkloadPoints
   )
-  return { ok: true, next: { ...state, exchanges } }
 }
 
 function decideExchange(
@@ -821,44 +999,27 @@ function decideExchange(
   if (state.currentUserId !== exchange.targetMemberId) {
     return { ok: false, message: 'Only the member this chore was offered to can decide.' }
   }
-  const assignment = state.assignments.find((a) => a.id === exchange.requesterAssignmentId)
-  if (assignment === undefined) {
-    // The assignment vanished (scope switch): record the decision, change nothing.
-    const exchanges = state.exchanges.map((e) =>
-      e.id === exchangeId ? { ...e, status: 'rejected' as const, decidedDate: state.currentDate } : e,
-    )
-    return { ok: true, next: { ...state, exchanges } }
+  // Passing never needs the chores to be unchanged.
+  if (decision === 'rejected') return { ok: true, next: withExchangeStatus(state, exchangeId, 'rejected') }
+  if (!state.members.some((m) => m.id === exchange.requesterId)) {
+    return { ok: true, next: withExchangeStatus(state, exchangeId, 'expired') }
   }
-  if (assignment.completedDate !== null) {
-    // Completed after the request: refuse, record the rejection.
-    const exchanges = state.exchanges.map((e) =>
-      e.id === exchangeId ? { ...e, status: 'rejected' as const, decidedDate: state.currentDate } : e,
-    )
-    return { ok: true, next: { ...state, exchanges } }
+  if (!isExchangeStillValid(state, exchange)) {
+    return { ok: true, next: withExchangeStatus(state, exchangeId, 'expired') }
   }
-  if (assignment.assigneeId !== exchange.requestedAssigneeId || assignment.dueDate !== exchange.requestedDueDate || assignment.workloadPoints !== exchange.requestedWorkloadPoints || assignment.assigneeId !== exchange.requesterId) {
-    return { ok: false, message: 'This chore changed after the exchange was requested.' }
-  }
-  if (!state.members.some((m) => m.id === exchange.targetMemberId)) {
-    return { ok: false, message: 'That member is no longer in this household.' }
-  }
-  if (decision === 'rejected') {
-    // Original assignment unchanged.
-    const exchanges = state.exchanges.map((e) =>
-      e.id === exchangeId ? { ...e, status: 'rejected' as const, decidedDate: state.currentDate } : e,
-    )
-    return { ok: true, next: { ...state, exchanges } }
-  }
-  // Accepted: the assignment's assignee becomes the target. The assignment
-  // row (id, due date, points, completion state) is PRESERVED — only the
-  // owner changes, so history and contribution math stay intact.
-  const assignments = state.assignments.map((a) =>
-    a.id === assignment.id ? { ...a, assigneeId: exchange.targetMemberId } : a,
-  )
-  const exchanges = state.exchanges.map((e) =>
-    e.id === exchangeId ? { ...e, status: 'accepted' as const, decidedDate: state.currentDate } : e,
-  )
-  return { ok: true, next: { ...state, assignments, exchanges } }
+  // Availability may have been approved after the offer was made.
+  const offered = state.assignments.find((a) => a.id === exchange.requesterAssignmentId)!
+  const wanted = exchange.targetAssignmentId === undefined
+    ? null
+    : state.assignments.find((a) => a.id === exchange.targetAssignmentId)!
+  const exclusionError = getExchangeExclusionError(state, exchange.targetMemberId, offered, exchange.requesterId, wanted)
+  if (exclusionError !== null) return { ok: false, message: exclusionError }
+  const assignments = state.assignments.map((a) => {
+    if (a.id === exchange.requesterAssignmentId) return { ...a, assigneeId: exchange.targetMemberId }
+    if (a.id === exchange.targetAssignmentId) return { ...a, assigneeId: exchange.requesterId }
+    return a
+  })
+  return { ok: true, next: { ...withExchangeStatus(state, exchangeId, 'accepted'), assignments } }
 }
 
 /**
