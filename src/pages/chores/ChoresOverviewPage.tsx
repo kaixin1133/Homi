@@ -480,9 +480,27 @@ function TeamSection() {
     : ownRequests
   return (
     <div className="chores-fade space-y-4">
+      {chores.loadPhase === 'error' && (
+        <div role="alert" className="chore-panel flex flex-col items-center gap-2 py-4 text-center">
+          <p className="text-sm font-semibold text-[var(--chores-error)]">
+            Could not load your household chores.
+          </p>
+          <p className="max-w-xs text-xs text-[var(--chores-text-faint)]">
+            Your chores could not be loaded. Your changes cannot be saved until the view loads.
+          </p>
+          <button
+            type="button"
+            className="chore-btn chore-btn--primary min-h-touch px-4 py-2 text-sm"
+            onClick={() => chores.retryLoad?.()}
+          >
+            Retry loading chores
+          </button>
+        </div>
+      )}
       <ContributionSummaryBoard
         rows={chores.contributionRows}
         currentUserId={chores.state.currentUserId}
+        authoritativeTotals={chores.authoritativeTotals}
       />
       <ChoreHistory entries={chores.history} />
       <ExchangePanel

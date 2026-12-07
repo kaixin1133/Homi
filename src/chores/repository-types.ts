@@ -76,7 +76,15 @@ export interface ChoresChoreDraft {
   recurrencePattern: Chore['recurrence']['pattern']
 }
 
-export type ChoresMutationResult = { ok: true } | { ok: false; message: string }
+/**
+ * Mutation results. The optional `outcome` carries the RPC's own lifecycle
+ * verdict when it differs from plain success — today accept_chore_exchange's
+ * 'expired' (committed, nothing moved) — so the UI can report the distinct
+ * expiry feedback instead of a generic success.
+ */
+export type ChoresMutationResult =
+  | { ok: true; outcome?: 'accepted' | 'expired' }
+  | { ok: false; message: string }
 
 export type ChoresCompletionResult =
   | { ok: true; awardedPoints: number }

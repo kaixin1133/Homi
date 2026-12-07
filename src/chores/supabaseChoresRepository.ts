@@ -508,7 +508,9 @@ export function createSupabaseChoresRepository(): ChoresRepository {
         if (outcome !== 'accepted' && outcome !== 'expired') {
           throw choresError('UNKNOWN')
         }
-        return { ok: true as const }
+        // The RPC's own verdict travels with the success so the UI can give
+        // the distinct expiry feedback ('expired': committed, nothing moved).
+        return { ok: true as const, outcome }
       }, 'Could not accept chore exchange. Please try again.')
     },
 
@@ -539,7 +541,7 @@ export function createSupabaseChoresRepository(): ChoresRepository {
  * throw) falls back to the operation's failure message.
  */
 async function wrapMutation(
-  operation: () => Promise<{ ok: true }>,
+  operation: () => Promise<Extract<ChoresMutationResult, { ok: true }>>,
   failureMessage: string,
 ): Promise<ChoresMutationResult> {
   try {

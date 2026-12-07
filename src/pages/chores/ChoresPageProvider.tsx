@@ -23,7 +23,7 @@ export function ChoresPageProvider({
   const submitDraft = useCallback(
     async (draft: ChoreDraft) => {
       const result = overlay.kind === 'edit'
-        ? await chores.editChore(overlay.choreId, draft)
+        ? await chores.editChore(overlay.choreId, draft, overlay.observedVersion)
         : await chores.addChore(draft)
       if (!result.ok) { setMutationError(result.message); return }
       setMutationError(null)
@@ -51,7 +51,14 @@ export function ChoresPageProvider({
       overlay,
       mutationError,
       openCreate: () => setOverlay({ kind: 'create' }),
-      openEdit: (choreId: string) => setOverlay({ kind: 'edit', choreId }),
+      // The observed version is captured NOW, when the form opens: the
+      // submit compares against what the user actually saw, not whatever a
+      // background refresh has since loaded.
+      openEdit: (choreId: string) => setOverlay({
+        kind: 'edit',
+        choreId,
+        observedVersion: chores.getChoreById(choreId)?.expectedUpdatedAt,
+      }),
       openDetail: (assignmentId: string) => setOverlay({ kind: 'detail', assignmentId }),
       openArchiveConfirm: (choreId: string) => setOverlay({ kind: 'archive-confirm', choreId }),
       openAssign: (choreId: string, dueDate: string, missed: boolean) =>

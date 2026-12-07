@@ -547,7 +547,7 @@ describe('supabaseChoresRepository — exchange RPC integration (00024)', () => 
     const repo = await importRepository()
     await repo.load(scope)
     const result = await repo.acceptExchange(scope, 'ex-1')
-    expect(result).toEqual({ ok: true })
+    expect(result).toEqual({ ok: true, outcome: 'accepted' })
     expect(mock.__rpcCalls().at(-1)).toEqual({ fn: 'accept_chore_exchange', args: { p_exchange_id: 'ex-1' } })
   })
 
@@ -555,8 +555,9 @@ describe('supabaseChoresRepository — exchange RPC integration (00024)', () => 
     mock.__setRpcResult('accept_chore_exchange', 'expired')
     const repo = await importRepository()
     await repo.load(scope)
+    // The expiry verdict travels with the success so the UI can report it.
     const result = await repo.acceptExchange(scope, 'ex-1')
-    expect(result).toEqual({ ok: true })
+    expect(result).toEqual({ ok: true, outcome: 'expired' })
   })
 
   it('rejectExchange calls reject_chore_exchange', async () => {
@@ -909,8 +910,9 @@ describe('supabaseChoresRepository — exchange lifecycle (00024, two-way and ha
     mock.__setRpcResult('accept_chore_exchange', 'expired')
     const repo = await importRepository()
     await repo.load(scope)
+    // The expiry verdict travels with the success so the UI can report it.
     const result = await repo.acceptExchange(scope, 'ex-1')
-    expect(result).toEqual({ ok: true })
+    expect(result).toEqual({ ok: true, outcome: 'expired' })
   })
 
   it('snapshot maps the expired status for stale offers', async () => {
@@ -988,5 +990,144 @@ describe('repositorySelection — production stays session-local', () => {
     const { createChoresRepositoryForEnvironment } = await import('../chores/repositorySelection')
     const repo = createChoresRepositoryForEnvironment()
     expect(repo.kind).toBe('session-local')
+  })
+})
+
+describe('regressions for the 37c2bcf corrective commit (Developer 01)', () => {
+  beforeEach(async () => {
+    seedChoresTable()
+  })
+
+  it('load invalidates the mutation scope while in flight: mutations fail during a reload', async () => {
+    const repo = await importRepository()
+    await repo.load(scope)
+    // Begin a second load; while it is in flight the previous scope is
+    // invalidated (loadedScope nulled at load start).
+    const pending = repo.load(scope)
+    const during = await repo.createChore(scope, draft, [])
+    expect(during).toEqual({ ok: false, message: 'Your household is not ready yet.' })
+    await pending
+    // After the reload lands, mutations work again.
+    const after = await repo.createChore(scope, draft, [])
+    expect(after).toEqual({ ok: true })
+  })
+
+  it('a superseded load (a newer load started) throws instead of installing stale state', async () => {
+    const repo = await importRepository()
+    // Two overlapping loads: the older one must not install its snapshot.
+    const older = repo.load(scope)
+    const newer = repo.load(scope)
+    await expect(older).rejects.toThrow('Chores load superseded')
+    await newer
+    // The newest snapshot is installed and mutations are accepted.
+    expect(repo.matchesScope(scope)).toBe(true)
+  })
+
+  it('a FAILED load leaves no usable scope: mutations are rejected, not guessed', async () => {
+    mock = createChoresMockSupabase()
+    seedChoresTable()
+    // Make one of the four read queries fail by injecting an error through
+    // the exchanges table select: the mock's from() always resolves with
+    // error null, so simulate the failure at the load level instead — a
+    // load against an unconfigured client throws CONFIG_MISSING before any
+    // scope is installed.
+    mock = createChoresMockSupabase({ configured: false })
+    const repo = await importRepository()
+    await expect(repo.load(scope)).rejects.toMatchObject({ code: 'CONFIG_MISSING' })
+    const result = await repo.createChore(scope, draft, [])
+    expect(result).toEqual({ ok: false, message: 'Your household is not ready yet.' })
+    expect(repo.matchesScope(scope)).toBe(false)
+  })
+
+  it('completion points are server-authoritative: the RPC result is returned, not the local estimate', async () => {
+    mock.__setRpcResult('complete_chore_assignment', 7)
+    const repo = await importRepository()
+    await repo.load(scope)
+    // The seeded assignment's local workload_points is 5 — the returned
+    // points must be the RPC's 7, proving the server value wins.
+    const result = await repo.completeChore(scope, 'asgn-1')
+    expect(result).toEqual({ ok: true, awardedPoints: 7 })
+  })
+})
+
+describe('repositorySelection — development gate (37c2bcf)', () => {
+  it('the Supabase adapter flag is ignored outside development builds', async () => {
+    // import.meta.env.DEV is true under Vitest, so verify the flag alone is
+    // not sufficient: simulate a production env by mocking the env object.
+    vi.doMock('../services/supabase', () => ({
+      getSupabase: () => (mock as never),
+      isSupabaseConfigured: true,
+      SUPABASE_CONFIG_ERROR: 'unused',
+    }))
+    vi.stubEnv('DEV', false)
+    vi.stubEnv('VITE_CHORES_SUPABASE_ADAPTER', '1')
+    vi.resetModules()
+    const { createChoresRepositoryForEnvironment } = await import('../chores/repositorySelection')
+    expect(createChoresRepositoryForEnvironment().kind).toBe('session-local')
+    vi.unstubAllEnvs()
+  })
+})
+
+describe('assignment verification — first-time vs recurring occurrences', () => {
+  beforeEach(async () => {
+    seedChoresTable()
+  })
+
+  it('FIRST-TIME assignment (no row observed): refused with STALE_ASSIGNMENT, never reread', async () => {
+    const repo = await importRepository()
+    await repo.load(scope)
+    // '2026-12-14' has no seeded row and is not in the snapshot.
+    const result = await repo.assignOccurrence(scope, 'chore-1', BOB, '2026-12-14', [])
+    expect(result).toEqual({
+      ok: false,
+      message: 'This chore occurrence was changed by someone else. Refresh and try again.',
+    })
+    expect(mock.__rpcCalls().filter((c) => c.fn === 'assign_chore_occurrence')).toHaveLength(0)
+  })
+
+  it('FIRST-TIME assignment with an EXPLICIT expected null (the caller observed no assignee): accepted', async () => {
+    const repo = await importRepository()
+    await repo.load(scope)
+    // The UI passes the assignee it saw (null) for a date it rendered from
+    // the recurrence engine — an honest "I saw it unassigned" token.
+    const result = await repo.assignOccurrence(scope, 'chore-1', BOB, '2026-12-14', [], 'local-id', null)
+    expect(result).toEqual({ ok: true })
+    expect(mock.__rpcCalls().at(-1)?.args).toMatchObject({
+      p_due_date: '2026-12-14',
+      p_expected_assignee_id: null,
+      p_source: 'manual',
+    })
+  })
+
+  it('RECURRING assignment (existing open row observed): the observed assignee is the guard', async () => {
+    const repo = await importRepository()
+    await repo.load(scope)
+    // '2026-12-07' is the seeded row (assignee ALICE) — reassign to BOB.
+    const result = await repo.assignOccurrence(scope, 'chore-1', BOB, '2026-12-07', [])
+    expect(result).toEqual({ ok: true })
+    expect(mock.__rpcCalls().at(-1)?.args).toMatchObject({
+      p_due_date: '2026-12-07',
+      p_expected_assignee_id: ALICE,
+      p_assignee_id: BOB,
+    })
+  })
+
+  it('RECURRING assignment with an explicit expected token from the UI', async () => {
+    const repo = await importRepository()
+    await repo.load(scope)
+    const result = await repo.assignOccurrence(scope, 'chore-1', BOB, '2026-12-07', [], 'local-id', ALICE)
+    expect(result).toEqual({ ok: true })
+    expect(mock.__rpcCalls().at(-1)?.args.p_expected_assignee_id).toBe(ALICE)
+  })
+
+  it('the server stale guard maps STALE_ASSIGNMENT to the refresh message', async () => {
+    mock.__setRpcResult('assign_chore_occurrence', null, { message: 'STALE_ASSIGNMENT' })
+    const repo = await importRepository()
+    await repo.load(scope)
+    const result = await repo.assignOccurrence(scope, 'chore-1', BOB, '2026-12-07', [])
+    expect(result).toEqual({
+      ok: false,
+      message: 'This chore occurrence was changed by someone else. Refresh and try again.',
+    })
   })
 })
