@@ -21,10 +21,11 @@ import { nextDemoId } from '../../utils/chores/demo-data'
  * useAuth().currentUser.id, and every operation runs inside the scope
  * (currentUserId, activeHouseholdId, today-MYT).
  *
- * The repository is currently the SESSION-LOCAL implementation — no approved
- * chores schema exists (00020–00029 reserved), so nothing is persisted; a
- * future Supabase-backed repository replaces createSessionLocal… without
- * touching this adapter, the business operations or the UI.
+ * Production selects the SESSION-LOCAL repository until migrations
+ * 00020–00024 are deployed and activation is separately approved. A
+ * development-only opt-in can select the Supabase-backed repository for
+ * controlled integration testing. Both implementations use this adapter,
+ * the same business operations and the same UI.
  *
  * Isolation: a scope key (user+household) synchronously resets the view state
  * when the household or identity changes, and every mutation is re-validated
