@@ -530,6 +530,7 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
         <div className="flex items-center gap-3">
           <ChoreButton
             onClick={page.openCreate}
+            disabled={page.chores.loadPhase === 'loading' || page.chores.loadPhase === 'error'}
             aria-label="Add chore"
             className="chore-btn--round"
             style={{ borderRadius: 999, padding: 0, width: 44, height: 44, minWidth: 44 }}
