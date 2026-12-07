@@ -15,6 +15,11 @@ beforeEach(async () => {
   vi.resetModules()
   fetchSpy = vi.fn(() => { throw new Error('Preview attempted a network request') })
   vi.stubGlobal('fetch', fetchSpy)
+  // Compile the lazy route graph during setup, under the same network guard.
+  // Timed interaction tests then exercise rendering, not cold compilation.
+  await import('../routes/routes')
+  await import('../dev/devRoutes')
+  await import('../dev/previews/HouseholdPreview')
 })
 
 afterEach(() => {
@@ -24,10 +29,6 @@ afterEach(() => {
 
 async function renderHouseholdPreview(path = '/dev/household') {
   const { routes } = await import('../routes/routes')
-  // Await compilation of the lazy graph before the DOM assertion timeout.
-  // Rendering still uses the real DEV-gated router and Suspense boundary.
-  await import('../dev/devRoutes')
-  await import('../dev/previews/HouseholdPreview')
   const router = createMemoryRouter(routes, { initialEntries: [path] })
   render(<RouterProvider router={router} />)
   return router
