@@ -121,6 +121,43 @@ type FinanceTables = {
 type FinanceViews = Record<string, { Row: Record<string, unknown>; Relationships: [] }>
 
 type FinanceFunctions = {
+  create_finance_expense: {
+    Args: {
+      p_household_id: string
+      p_title: string
+      p_description: string | null
+      p_total_sen: number
+      p_category: string
+      p_expense_date: string
+      p_due_date: string | null
+      p_allocations: unknown
+    }
+    Returns: string
+  }
+  create_finance_utility_bill: {
+    Args: {
+      p_household_id: string
+      p_utility_type: string
+      p_description: string
+      p_total_sen: number
+      p_period_start: string
+      p_period_end: string
+      p_issue_date: string
+      p_due_date: string | null
+      p_paid_by_user_id: string
+      p_participants: unknown
+      p_allocations: unknown
+    }
+    Returns: string
+  }
+  update_finance_expense: {
+    Args: { p_expense_id: string; p_household_id: string; p_patch: unknown; p_allocations?: unknown }
+    Returns: string
+  }
+  update_finance_utility_bill: {
+    Args: { p_bill_id: string; p_household_id: string; p_patch: unknown; p_allocations?: unknown }
+    Returns: string
+  }
   record_finance_payment: {
     Args: {
       p_obligation_type: string

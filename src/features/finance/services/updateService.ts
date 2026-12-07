@@ -54,7 +54,7 @@ export async function updateExpense(
 ): Promise<{ expense: ExpenseRow } | { error: FinanceServiceError }> {
   try {
     const client = getFinanceSupabase()
-    const patch: Partial<FinanceExpenseRow> = { updated_at: new Date().toISOString() }
+    const patch: Record<string, unknown> = {}
     if (command.title !== undefined) patch.title = command.title
     if (command.description !== undefined) patch.description = command.description
     if (command.category !== undefined) patch.category = command.category
@@ -62,38 +62,25 @@ export async function updateExpense(
     if (command.dueDate !== undefined) patch.due_date = command.dueDate
     if (command.totalSen !== undefined) patch.total_sen = command.totalSen
 
-    const { data, error } = await client
-      .from('finance_expenses')
-      .update(patch)
-      .eq('id', command.expenseId)
-      .eq('household_id', command.householdId)
-      .select()
-      .single()
+    const { data: expenseId, error } = await client.rpc('update_finance_expense', {
+      p_expense_id: command.expenseId,
+      p_household_id: command.householdId,
+      p_patch: patch,
+      p_allocations: command.allocations?.map((allocation) => ({
+        userId: allocation.userId,
+        allocatedSen: allocation.allocatedSen,
+        method: allocation.method,
+      })) ?? null,
+    })
     if (error) throw error
-    const expense = toExpenseRow(data)
 
-    if (command.allocations) {
-      // Replace the allocation set; the deferred trigger validates the sum.
-      const { error: deleteError } = await client
-        .from('finance_expense_allocations')
-        .delete()
-        .eq('expense_id', command.expenseId)
-        .eq('household_id', command.householdId)
-      if (deleteError) throw deleteError
-      if (command.allocations.length > 0) {
-        const { error: insertError } = await client.from('finance_expense_allocations').insert(
-          command.allocations.map((a) => ({
-            expense_id: command.expenseId,
-            household_id: command.householdId,
-            user_id: a.userId,
-            allocated_sen: a.allocatedSen,
-            allocation_method: a.method,
-          })),
-        )
-        if (insertError) throw insertError
-      }
-    }
-    return { expense }
+    const { data, error: fetchError } = await client
+      .from('finance_expenses')
+      .select('*')
+      .eq('id', expenseId)
+      .single()
+    if (fetchError) throw fetchError
+    return { expense: toExpenseRow(data) }
   } catch (error) {
     return { error: classifyFinanceError(error) }
   }
@@ -121,21 +108,31 @@ export async function updateUtilityBill(
 ): Promise<{ bill: UtilityBillRow } | { error: FinanceServiceError }> {
   try {
     const client = getFinanceSupabase()
-    const patch: Partial<FinanceUtilityBillRow> = { updated_at: new Date().toISOString() }
+    const patch: Record<string, unknown> = {}
     if (command.description !== undefined) patch.description = command.description
     if (command.totalSen !== undefined) patch.total_sen = command.totalSen
     if (command.dueDate !== undefined) patch.due_date = command.dueDate
     if (command.periodStart !== undefined) patch.period_start = command.periodStart
     if (command.periodEnd !== undefined) patch.period_end = command.periodEnd
 
-    const { data, error } = await client
-      .from('finance_utility_bills')
-      .update(patch)
-      .eq('id', command.billId)
-      .eq('household_id', command.householdId)
-      .select()
-      .single()
+    const { data: billId, error } = await client.rpc('update_finance_utility_bill', {
+      p_bill_id: command.billId,
+      p_household_id: command.householdId,
+      p_patch: patch,
+      p_allocations: command.allocations?.map((allocation) => ({
+        userId: allocation.userId,
+        allocatedSen: allocation.allocatedSen,
+        method: allocation.method,
+      })) ?? null,
+    })
     if (error) throw error
+
+    const { data, error: fetchError } = await client
+      .from('finance_utility_bills')
+      .select('*')
+      .eq('id', billId)
+      .single()
+    if (fetchError) throw fetchError
     const bill: UtilityBillRow = {
       id: data.id,
       householdId: data.household_id,
@@ -151,27 +148,6 @@ export async function updateUtilityBill(
       status: data.status,
       createdAt: data.created_at,
       updatedAt: data.updated_at,
-    }
-
-    if (command.allocations) {
-      const { error: deleteError } = await client
-        .from('finance_utility_bill_allocations')
-        .delete()
-        .eq('bill_id', command.billId)
-        .eq('household_id', command.householdId)
-      if (deleteError) throw deleteError
-      if (command.allocations.length > 0) {
-        const { error: insertError } = await client.from('finance_utility_bill_allocations').insert(
-          command.allocations.map((a) => ({
-            bill_id: command.billId,
-            household_id: command.householdId,
-            user_id: a.userId,
-            allocated_sen: a.allocatedSen,
-            allocation_method: a.method,
-          })),
-        )
-        if (insertError) throw insertError
-      }
     }
     return { bill }
   } catch (error) {

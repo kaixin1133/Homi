@@ -115,24 +115,35 @@ export async function createUtilityBill(
   try {
     const client = requireClient()
     const { allocations, participants, ...billFields } = command
-    const { data: inserted, error: insertError } = await client
+    const { data: billId, error: createError } = await client.rpc('create_finance_utility_bill', {
+      p_household_id: billFields.householdId,
+      p_utility_type: billFields.utilityType,
+      p_description: billFields.description,
+      p_total_sen: billFields.totalSen,
+      p_period_start: billFields.periodStart,
+      p_period_end: billFields.periodEnd,
+      p_issue_date: billFields.issueDate,
+      p_due_date: billFields.dueDate,
+      p_paid_by_user_id: billFields.paidByUserId,
+      p_participants: participants.map((participant) => ({
+        userId: participant.userId,
+        occupancyDays: participant.occupancyDays ?? null,
+      })),
+      p_allocations: allocations.map((allocation) => ({
+        userId: allocation.userId,
+        allocatedSen: allocation.allocatedSen,
+        method: allocation.method,
+      })),
+    })
+    if (createError) throw createError
+
+    const { data: inserted, error: fetchError } = await client
       .from('finance_utility_bills')
-      .insert({
-        household_id: billFields.householdId,
-        created_by: billFields.createdBy,
-        utility_type: billFields.utilityType,
-        description: billFields.description,
-        total_sen: billFields.totalSen,
-        period_start: billFields.periodStart,
-        period_end: billFields.periodEnd,
-        issue_date: billFields.issueDate,
-        due_date: billFields.dueDate,
-        paid_by_user_id: billFields.paidByUserId,
-        status: 'pending',
-      })
-      .select()
+      .select('*')
+      .eq('id', billId)
       .single()
-    if (insertError) throw insertError
+    if (fetchError) throw fetchError
+
     const bill: UtilityBillRow = {
       id: inserted.id,
       householdId: inserted.household_id,
@@ -148,37 +159,6 @@ export async function createUtilityBill(
       status: inserted.status,
       createdAt: inserted.created_at,
       updatedAt: inserted.updated_at,
-    }
-
-    if (participants.length > 0) {
-      const { error: participantError } = await client.from('finance_utility_bill_participants').insert(
-        participants.map((p) => ({
-          bill_id: bill.id,
-          household_id: bill.householdId,
-          user_id: p.userId,
-          occupancy_days: p.occupancyDays ?? null,
-        })),
-      )
-      if (participantError) {
-        await client.from('finance_utility_bills').delete().eq('id', bill.id)
-        throw participantError
-      }
-    }
-
-    if (allocations.length > 0) {
-      const { error: allocationError } = await client.from('finance_utility_bill_allocations').insert(
-        allocations.map((a) => ({
-          bill_id: bill.id,
-          household_id: bill.householdId,
-          user_id: a.userId,
-          allocated_sen: a.allocatedSen,
-          allocation_method: a.method,
-        })),
-      )
-      if (allocationError) {
-        await client.from('finance_utility_bills').delete().eq('id', bill.id)
-        throw allocationError
-      }
     }
     return { bill }
   } catch (error) {

@@ -153,6 +153,442 @@ create policy finance_budgets_delete on public.finance_budgets
   for delete to authenticated
   using (public.is_finance_household_member(household_id));
 
+
+-- ------------------------------------------------ atomic expense/bill operations
+-- These SECURITY DEFINER RPCs keep parent records and their participants /
+-- allocations in one transaction. Direct client writes to these tables are
+-- revoked below so deferred reconciliation cannot be bypassed.
+
+create or replace function public.create_finance_expense(
+  p_household_id uuid,
+  p_title text,
+  p_description text,
+  p_total_sen integer,
+  p_category text,
+  p_expense_date date,
+  p_due_date date,
+  p_allocations jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_expense_id uuid;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  if p_total_sen is null or p_total_sen < 0
+    or jsonb_typeof(coalesce(p_allocations, '[]'::jsonb)) <> 'array' then
+    raise exception 'FINANCE_INVALID_INPUT: invalid expense amount or allocations'
+      using errcode = '22023';
+  end if;
+
+  select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+    into v_allocation_count, v_allocated_total
+    from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  if v_allocated_total <> p_total_sen
+    or (v_allocation_count = 0 and p_total_sen <> 0) then
+    raise exception 'FINANCE_ALLOCATION_MISMATCH: allocation total must equal expense total'
+      using errcode = 'P0003';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    group by item->>'userId' having count(*) > 1
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    where not exists (
+      select 1 from public.household_members hm
+      where hm.household_id = p_household_id
+        and hm.user_id = (item->>'userId')::uuid
+    )
+  ) then
+    raise exception 'FINANCE_INVALID_PARTICIPANT: allocations must reference unique household members'
+      using errcode = '42501';
+  end if;
+
+  insert into public.finance_expenses (
+    household_id, created_by, title, description, total_sen, category,
+    expense_date, due_date
+  ) values (
+    p_household_id, auth.uid(), p_title, p_description, p_total_sen, p_category,
+    p_expense_date, p_due_date
+  ) returning id into v_expense_id;
+
+  insert into public.finance_expense_allocations (
+    expense_id, household_id, user_id, allocated_sen, allocation_method
+  )
+  select
+    v_expense_id, p_household_id, (item->>'userId')::uuid,
+    (item->>'allocatedSen')::integer, item->>'method'
+  from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  return v_expense_id;
+end;
+$$;
+
+create or replace function public.create_finance_utility_bill(
+  p_household_id uuid,
+  p_utility_type text,
+  p_description text,
+  p_total_sen integer,
+  p_period_start date,
+  p_period_end date,
+  p_issue_date date,
+  p_due_date date,
+  p_paid_by_user_id uuid,
+  p_participants jsonb,
+  p_allocations jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_bill_id uuid;
+  v_participant_count integer;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  if p_paid_by_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: bill payer must be the authenticated caller'
+      using errcode = '42501';
+  end if;
+
+  if p_total_sen is null or p_total_sen < 0
+    or jsonb_typeof(coalesce(p_participants, '[]'::jsonb)) <> 'array'
+    or jsonb_typeof(coalesce(p_allocations, '[]'::jsonb)) <> 'array' then
+    raise exception 'FINANCE_INVALID_INPUT: invalid bill amount, participants or allocations'
+      using errcode = '22023';
+  end if;
+
+  select count(*) into v_participant_count
+    from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb));
+  select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+    into v_allocation_count, v_allocated_total
+    from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  if v_participant_count = 0
+    or not exists (
+      select 1 from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item
+      where (item->>'userId')::uuid = p_paid_by_user_id
+    ) then
+    raise exception 'FINANCE_INVALID_PARTICIPANT: bill payer must be a participant'
+      using errcode = '22023';
+  end if;
+
+  if v_allocated_total <> p_total_sen
+    or (v_allocation_count = 0 and p_total_sen <> 0) then
+    raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: allocation total must equal bill total'
+      using errcode = 'P0003';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item
+    group by item->>'userId' having count(*) > 1
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item
+    where not exists (
+      select 1 from public.household_members hm
+      where hm.household_id = p_household_id
+        and hm.user_id = (item->>'userId')::uuid
+    )
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    group by item->>'userId' having count(*) > 1
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    where not exists (
+      select 1 from public.household_members hm
+      where hm.household_id = p_household_id
+        and hm.user_id = (item->>'userId')::uuid
+    )
+  ) then
+    raise exception 'FINANCE_INVALID_PARTICIPANT: bill rows must reference unique household members'
+      using errcode = '42501';
+  end if;
+
+  insert into public.finance_utility_bills (
+    household_id, created_by, utility_type, description, total_sen,
+    period_start, period_end, issue_date, due_date, paid_by_user_id, status
+  ) values (
+    p_household_id, auth.uid(), p_utility_type, p_description, p_total_sen,
+    p_period_start, p_period_end, p_issue_date, p_due_date, p_paid_by_user_id, 'pending'
+  ) returning id into v_bill_id;
+
+  insert into public.finance_utility_bill_participants (
+    bill_id, household_id, user_id, occupancy_days
+  )
+  select
+    v_bill_id, p_household_id, (item->>'userId')::uuid,
+    nullif(item->>'occupancyDays', '')::integer
+  from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item;
+
+  insert into public.finance_utility_bill_allocations (
+    bill_id, household_id, user_id, allocated_sen, allocation_method
+  )
+  select
+    v_bill_id, p_household_id, (item->>'userId')::uuid,
+    (item->>'allocatedSen')::integer, item->>'method'
+  from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  return v_bill_id;
+end;
+$$;
+
+create or replace function public.update_finance_expense(
+  p_expense_id uuid,
+  p_household_id uuid,
+  p_patch jsonb,
+  p_allocations jsonb default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_total_sen integer;
+  v_new_total_sen integer;
+  v_paid_sen bigint;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  select total_sen into v_total_sen
+    from public.finance_expenses
+    where id = p_expense_id and household_id = p_household_id
+    for update;
+  if not found then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such expense'
+      using errcode = 'P0002';
+  end if;
+
+  if jsonb_typeof(coalesce(p_patch, '{}'::jsonb)) <> 'object' then
+    raise exception 'FINANCE_INVALID_INPUT: expense patch must be an object'
+      using errcode = '22023';
+  end if;
+
+  v_new_total_sen := case when p_patch ? 'total_sen'
+    then (p_patch->>'total_sen')::integer else v_total_sen end;
+  if v_new_total_sen is null or v_new_total_sen < 0 then
+    raise exception 'FINANCE_INVALID_AMOUNT: expense total must be non-negative'
+      using errcode = '22023';
+  end if;
+
+  if p_allocations is null and v_new_total_sen <> v_total_sen then
+    raise exception 'FINANCE_ALLOCATION_MISMATCH: supply replacement allocations when changing the total'
+      using errcode = 'P0003';
+  end if;
+
+  select coalesce(sum(amount_sen), 0) into v_paid_sen
+    from public.finance_payments
+    where household_id = p_household_id and expense_id = p_expense_id;
+  if v_paid_sen > v_new_total_sen then
+    raise exception 'FINANCE_EXCEEDS_REMAINING: new expense total is below payments already recorded'
+      using errcode = 'P0003';
+  end if;
+
+  if p_allocations is not null then
+    if jsonb_typeof(p_allocations) <> 'array' then
+      raise exception 'FINANCE_INVALID_INPUT: allocations must be an array'
+        using errcode = '22023';
+    end if;
+    select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+      into v_allocation_count, v_allocated_total
+      from jsonb_array_elements(p_allocations) item;
+    if v_allocated_total <> v_new_total_sen
+      or (v_allocation_count = 0 and v_new_total_sen <> 0) then
+      raise exception 'FINANCE_ALLOCATION_MISMATCH: allocation total must equal expense total'
+        using errcode = 'P0003';
+    end if;
+    if exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      group by item->>'userId' having count(*) > 1
+    ) or exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      where not exists (
+        select 1 from public.household_members hm
+        where hm.household_id = p_household_id
+          and hm.user_id = (item->>'userId')::uuid
+      )
+    ) then
+      raise exception 'FINANCE_INVALID_PARTICIPANT: allocations must reference unique household members'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  update public.finance_expenses set
+    title = case when p_patch ? 'title' then p_patch->>'title' else title end,
+    description = case when p_patch ? 'description' then p_patch->>'description' else description end,
+    category = case when p_patch ? 'category' then p_patch->>'category' else category end,
+    expense_date = case when p_patch ? 'expense_date' then (p_patch->>'expense_date')::date else expense_date end,
+    due_date = case when p_patch ? 'due_date' then (p_patch->>'due_date')::date else due_date end,
+    total_sen = v_new_total_sen,
+    updated_at = now()
+  where id = p_expense_id and household_id = p_household_id;
+
+  if p_allocations is not null then
+    delete from public.finance_expense_allocations
+      where expense_id = p_expense_id and household_id = p_household_id;
+    insert into public.finance_expense_allocations (
+      expense_id, household_id, user_id, allocated_sen, allocation_method
+    )
+    select p_expense_id, p_household_id, (item->>'userId')::uuid,
+      (item->>'allocatedSen')::integer, item->>'method'
+    from jsonb_array_elements(p_allocations) item;
+  end if;
+
+  return p_expense_id;
+end;
+$$;
+
+create or replace function public.update_finance_utility_bill(
+  p_bill_id uuid,
+  p_household_id uuid,
+  p_patch jsonb,
+  p_allocations jsonb default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_total_sen integer;
+  v_new_total_sen integer;
+  v_paid_sen bigint;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  select total_sen into v_total_sen
+    from public.finance_utility_bills
+    where id = p_bill_id and household_id = p_household_id
+    for update;
+  if not found then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such utility bill'
+      using errcode = 'P0002';
+  end if;
+
+  if jsonb_typeof(coalesce(p_patch, '{}'::jsonb)) <> 'object' then
+    raise exception 'FINANCE_INVALID_INPUT: bill patch must be an object'
+      using errcode = '22023';
+  end if;
+
+  v_new_total_sen := case when p_patch ? 'total_sen'
+    then (p_patch->>'total_sen')::integer else v_total_sen end;
+  if v_new_total_sen is null or v_new_total_sen < 0 then
+    raise exception 'FINANCE_INVALID_AMOUNT: bill total must be non-negative'
+      using errcode = '22023';
+  end if;
+
+  if p_allocations is null and v_new_total_sen <> v_total_sen then
+    raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: supply replacement allocations when changing the total'
+      using errcode = 'P0003';
+  end if;
+
+  select coalesce(sum(amount_sen), 0) into v_paid_sen
+    from public.finance_payments
+    where household_id = p_household_id and bill_id = p_bill_id;
+  if v_paid_sen > v_new_total_sen then
+    raise exception 'FINANCE_EXCEEDS_REMAINING: new bill total is below payments already recorded'
+      using errcode = 'P0003';
+  end if;
+
+  if p_allocations is not null then
+    if jsonb_typeof(p_allocations) <> 'array' then
+      raise exception 'FINANCE_INVALID_INPUT: allocations must be an array'
+        using errcode = '22023';
+    end if;
+    select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+      into v_allocation_count, v_allocated_total
+      from jsonb_array_elements(p_allocations) item;
+    if v_allocated_total <> v_new_total_sen
+      or (v_allocation_count = 0 and v_new_total_sen <> 0) then
+      raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: allocation total must equal bill total'
+        using errcode = 'P0003';
+    end if;
+    if exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      group by item->>'userId' having count(*) > 1
+    ) or exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      where not exists (
+        select 1 from public.household_members hm
+        where hm.household_id = p_household_id
+          and hm.user_id = (item->>'userId')::uuid
+      )
+    ) then
+      raise exception 'FINANCE_INVALID_PARTICIPANT: allocations must reference unique household members'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  update public.finance_utility_bills set
+    description = case when p_patch ? 'description' then p_patch->>'description' else description end,
+    total_sen = v_new_total_sen,
+    due_date = case when p_patch ? 'due_date' then (p_patch->>'due_date')::date else due_date end,
+    period_start = case when p_patch ? 'period_start' then (p_patch->>'period_start')::date else period_start end,
+    period_end = case when p_patch ? 'period_end' then (p_patch->>'period_end')::date else period_end end,
+    status = case
+      when v_paid_sen >= v_new_total_sen then 'settled'
+      when v_paid_sen > 0 then 'partially_settled'
+      else 'pending'
+    end,
+    updated_at = now()
+  where id = p_bill_id and household_id = p_household_id;
+
+  if p_allocations is not null then
+    delete from public.finance_utility_bill_allocations
+      where bill_id = p_bill_id and household_id = p_household_id;
+    insert into public.finance_utility_bill_allocations (
+      bill_id, household_id, user_id, allocated_sen, allocation_method
+    )
+    select p_bill_id, p_household_id, (item->>'userId')::uuid,
+      (item->>'allocatedSen')::integer, item->>'method'
+    from jsonb_array_elements(p_allocations) item;
+  end if;
+
+  return p_bill_id;
+end;
+$$;
+
+revoke all on function public.create_finance_expense(uuid, text, text, integer, text, date, date, jsonb) from public, anon;
+grant execute on function public.create_finance_expense(uuid, text, text, integer, text, date, date, jsonb) to authenticated;
+revoke all on function public.create_finance_utility_bill(uuid, text, text, integer, date, date, date, date, uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.create_finance_utility_bill(uuid, text, text, integer, date, date, date, date, uuid, jsonb, jsonb) to authenticated;
+revoke all on function public.update_finance_expense(uuid, uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.update_finance_expense(uuid, uuid, jsonb, jsonb) to authenticated;
+revoke all on function public.update_finance_utility_bill(uuid, uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.update_finance_utility_bill(uuid, uuid, jsonb, jsonb) to authenticated;
+
 -- ------------------------------------------------------- atomic payment RPC
 -- Records a payment and updates the obligation status in ONE transaction,
 -- rejecting overpayments and duplicates atomically. The caller's household
@@ -394,6 +830,19 @@ grant execute on function public.delete_finance_payment(uuid, uuid) to authentic
 -- SECURITY DEFINER function hardening (Core 00005 convention).
 revoke all on function public.is_finance_household_member(uuid) from public, anon;
 grant execute on function public.is_finance_household_member(uuid) to authenticated;
+
+
+-- Feature rows are written through the transaction-safe RPCs. Clients may
+-- read them and delete parent obligations; child allocations/participants
+-- are read-only to prevent cross-household or unreconciled direct writes.
+revoke insert, update on table public.finance_expenses, public.finance_utility_bills from public, anon, authenticated;
+grant select, delete on table public.finance_expenses, public.finance_utility_bills to authenticated;
+revoke insert, update, delete on table public.finance_expense_allocations,
+  public.finance_utility_bill_participants, public.finance_utility_bill_allocations
+  from public, anon, authenticated;
+grant select on table public.finance_expense_allocations,
+  public.finance_utility_bill_participants, public.finance_utility_bill_allocations
+  to authenticated;
 
 -- Client reads are allowed; all payment writes must go through the atomic RPCs.
 revoke insert, update, delete on table public.finance_payments from public, anon, authenticated;

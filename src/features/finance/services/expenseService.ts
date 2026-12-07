@@ -115,41 +115,29 @@ export async function createExpense(
   try {
     const client = requireClient()
     const { allocations, ...expenseFields } = command
-    const { data: inserted, error: insertError } = await client
-      .from('finance_expenses')
-      .insert({
-        household_id: expenseFields.householdId,
-        created_by: expenseFields.createdBy,
-        title: expenseFields.title,
-        description: expenseFields.description,
-        total_sen: expenseFields.totalSen,
-        category: expenseFields.category,
-        expense_date: expenseFields.expenseDate,
-        due_date: expenseFields.dueDate,
-      })
-      .select()
-      .single()
-    if (insertError) throw insertError
-    const expense = toExpenseRow(inserted)
+    const { data: expenseId, error: createError } = await client.rpc('create_finance_expense', {
+      p_household_id: expenseFields.householdId,
+      p_title: expenseFields.title,
+      p_description: expenseFields.description,
+      p_total_sen: expenseFields.totalSen,
+      p_category: expenseFields.category,
+      p_expense_date: expenseFields.expenseDate,
+      p_due_date: expenseFields.dueDate,
+      p_allocations: allocations.map((a) => ({
+        userId: a.userId,
+        allocatedSen: a.allocatedSen,
+        method: a.method,
+      })),
+    })
+    if (createError) throw createError
 
-    if (allocations.length > 0) {
-      const { error: allocationError } = await client.from('finance_expense_allocations').insert(
-        allocations.map((a) => ({
-          expense_id: expense.id,
-          household_id: expense.householdId,
-          user_id: a.userId,
-          allocated_sen: a.allocatedSen,
-          allocation_method: a.method,
-        })),
-      )
-      if (allocationError) {
-        // Reconciliation or membership failure: roll back the expense so no
-        // unreconciled obligation is persisted.
-        await client.from('finance_expenses').delete().eq('id', expense.id)
-        throw allocationError
-      }
-    }
-    return { expense }
+    const { data: inserted, error: fetchError } = await client
+      .from('finance_expenses')
+      .select('*')
+      .eq('id', expenseId)
+      .single()
+    if (fetchError) throw fetchError
+    return { expense: toExpenseRow(inserted) }
   } catch (error) {
     return { error: classifyFinanceError(error) }
   }
