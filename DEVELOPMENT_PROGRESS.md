@@ -1,3 +1,12 @@
+## PR #17 — Chores Supabase repository and service layer integrated (Developer 03, 2026-12-07)
+
+PR #17 is being integrated with the current `main` after PR #15. This is gate 4 preparation only: the production Chores UI remains on the session-local repository, migrations 00020–00024 remain undeployed, and no hosted Supabase operation is performed.
+
+- Adds the typed shared-client wrapper, Chores schema types, RPC error contract, Supabase-backed `ChoresRepository`, and mocked repository tests.
+- Integration review corrections: preserve Lifestyle Mode values and the full availability lifecycle; route member withdrawal to `withdraw_availability` and admin revocation to `revoke_availability`; preserve retired assignment dates and Chore Exchange expiry/swap facts when mapping database rows; pass optional target assignment IDs through the request RPC for two-way swaps. Added regression coverage for these mappings.
+- All data reads remain on the four intended RLS surfaces; all mutations use SECURITY DEFINER RPCs; no direct Chores table writes are introduced.
+- Developer 03's original branch reported lint/typecheck/build PASS and 1156/1156 mocked tests. The integration corrections were source-reviewed and regression assertions were added. No GitHub Actions runs or commit status checks are configured/reported for the combined head, so a fresh combined-state execution of lint/typecheck/tests/build is not independently evidenced here. No live Supabase validation is claimed.
+
 # DEVELOPMENT_PROGRESS.md — Homi
 
 ## PR #15 review corrections: two documentation fixes (Developer 03, 2026-12-07)
