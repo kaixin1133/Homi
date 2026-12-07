@@ -13,6 +13,8 @@ export type AuthErrorCode =
   | 'WEAK_PASSWORD'
   | 'RATE_LIMITED'
   | 'NETWORK_ERROR'
+  | 'SUPERSEDED'
+  | 'SESSION_UNCONFIRMED'
   | 'UNKNOWN'
 
 export interface AuthError {
@@ -29,18 +31,21 @@ export interface AuthContextUser {
 }
 
 export interface AuthContextValue {
-  /** Server-verified Supabase user, or null when signed out. */
+  /** Verified SDK identity; null when absent or unconfirmed (see error). */
   currentUser: AuthContextUser | null
   /** Safe public profile from public_profiles, or null while loading/none. */
   profile: PublicProfile | null
-  /** True while the initial session/profile bootstrap is in flight. */
+  /** True while session bootstrap or profile retrieval is in flight. */
   authLoading: boolean
   /** Last error from auth actions (sign-in/up/out), cleared on new attempts. */
   error: AuthError | null
   /** True when Supabase is not configured (no client). */
   configMissing: boolean
+  /** One shared sign-out operation; duplicate calls join it. */
+  signingOut: boolean
   signUp: (input: SignUpInput) => Promise<SignUpResult>
   signIn: (input: SignInInput) => Promise<SignInResult>
+  /** Rejects on SDK failure or supersession, even if reconciliation finds no session. */
   signOut: () => Promise<void>
   refreshProfile: () => Promise<void>
 }

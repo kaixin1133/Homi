@@ -102,7 +102,8 @@ describe('LoginPage (mocked Supabase)', () => {
     )
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
     const user = userEvent.setup()
-    await user.type(screen.getByLabelText(/email/i), 'alice@example.edu')
+    // Router location can settle before the destination's React commit.
+    await user.type(await screen.findByLabelText(/email/i), 'alice@example.edu')
     await user.type(screen.getByLabelText(/password/i), 'GoodPass123')
     await user.click(screen.getByRole('button', { name: /log in/i }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/finance'))

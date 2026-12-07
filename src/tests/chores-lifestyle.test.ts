@@ -248,3 +248,63 @@ describe('Lifestyle Mode regressions (review T2, T3)', () => {
     expect(result.explanation!.loadScore).toBe(30)
   })
 })
+
+// Developer 01 integration review: every path that gives a member a chore
+// treats excluded and reduced-load modes the same way.
+describe('Lifestyle modes across assignment paths (C2 merge, exchanges)', () => {
+  const draft = (assigneeId: string) => ({
+    title: 'Dishes', description: '', assigneeId, dueDate: DUE, workloadPoints: 10, recurrencePattern: 'one-time' as const,
+  })
+  const stateWith = (mode: LifestyleMode | undefined, memberId = 'u2'): ops.ChoresState => ({
+    members: [{ id: 'u1', name: 'Alex' }, { id: 'u2', name: 'Bayu' }],
+    chores: [{ id: 'c1', title: 'Dishes', workloadPoints: 10, startDate: DUE, recurrence: { pattern: 'one-time' }, archivedAt: null }],
+    assignments: [
+      { id: 'a1', choreId: 'c1', assigneeId: 'u1', dueDate: DUE, workloadPoints: 10, completedDate: null, source: 'manual' },
+    ],
+    availability: [{ ...period(mode), memberId }],
+    exchanges: [],
+    currentUserId: 'u1',
+    currentDate: ALLOC_DATE,
+  })
+  const ids = { choreId: 'c-new', assignmentId: 'a-new' }
+
+  it.each<[LifestyleMode | undefined, boolean]>([
+    ['exam', true], ['assignment', true], ['away', false], ['semester-break', false], ['other', false], [undefined, false],
+  ])('create and edit with mode %s → allowed=%s', (mode, allowed) => {
+    expect(ops.createChore(stateWith(mode), draft('u2'), ids).ok).toBe(allowed)
+    expect(ops.updateChore(stateWith(mode), 'c1', draft('u2')).ok).toBe(allowed)
+  })
+
+  it.each<[LifestyleMode, boolean]>([['exam', true], ['away', false]])(
+    'exchange offer to a member in %s mode → allowed=%s', (mode, allowed) => {
+      expect(ops.requestExchange(stateWith(mode), 'a1', 'u2', 'x1').ok).toBe(allowed)
+    },
+  )
+
+  it('a swap is blocked when the requester is excluded on the wanted chore date', () => {
+    const state = stateWith('away', 'u1')
+    const withWanted: ops.ChoresState = {
+      ...state,
+      assignments: [
+        { id: 'a1', choreId: 'c1', assigneeId: 'u1', dueDate: '2026-12-20', workloadPoints: 10, completedDate: null, source: 'manual' },
+        { id: 'a2', choreId: 'c1', assigneeId: 'u2', dueDate: DUE, workloadPoints: 10, completedDate: null, source: 'manual' },
+      ],
+    }
+    expect(ops.requestExchange(withWanted, 'a1', 'u2', 'x1', 'a2').ok).toBe(false)
+  })
+
+  it('accepting is refused (nothing moves) if the target became excluded after the offer', () => {
+    const offered = ops.requestExchange(stateWith(undefined, 'nobody'), 'a1', 'u2', 'x1')
+    expect(offered.ok).toBe(true)
+    if (!offered.ok) return
+    const later: ops.ChoresState = {
+      ...offered.next,
+      currentUserId: 'u2',
+      availability: [{ ...period('away'), memberId: 'u2' }],
+    }
+    const accepted = ops.acceptExchange(later, 'x1')
+    expect(accepted.ok).toBe(false)
+    expect(later.assignments[0].assigneeId).toBe('u1')
+    expect(later.exchanges[0].status).toBe('pending')
+  })
+})

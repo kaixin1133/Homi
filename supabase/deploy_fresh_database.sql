@@ -1287,4 +1287,2132 @@ begin
   return hid;
 end $$;
 
+
+-- MIGRATION 00010_finance_expenses.sql
+-- Homi migration 00010: Finance expenses and allocations (PROPOSAL — NOT DEPLOYED).
+-- Developer 02 Finance. Requires 00001–00007 applied. Reserved Finance range 00010–00019.
+--
+-- Design notes:
+-- - All monetary amounts are integer sen (RM 1.00 = 100 sen). No floating point.
+-- - Allocations reconcile exactly with their source expense: a deferred trigger
+--   validates sum(allocated_sen) = total_sen at transaction completion.
+-- - userId references auth.users (via profiles.id); participant identity uses
+--   user_id per SHARED_CONTRACTS.md (payer semantics), membership-scoped data
+--   stays household-scoped.
+-- - RLS: household scoping via public.is_household_member(household_id) helpers
+--   established by Core policies (00003/00005 pattern).
+
+-- ---------------------------------------------------------------- expenses
+create table public.finance_expenses (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  created_by uuid not null references public.profiles (id),
+  paid_by_user_id uuid not null references public.profiles (id),
+  title text not null check (char_length(btrim(title)) between 1 and 120),
+  description text check (description is null or char_length(description) <= 500),
+  total_sen integer not null check (total_sen >= 0 and total_sen <= 9223372036854775807 / 2),
+  currency text not null default 'MYR' check (currency = 'MYR'),
+  category text not null check (category in (
+    'rent', 'utilities', 'internet', 'groceries', 'household_supplies',
+    'cleaning', 'maintenance', 'other')),
+  expense_date date not null,
+  due_date date check (due_date is null or due_date >= expense_date),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (id, household_id)
+);
+
+comment on table public.finance_expenses is
+  'Finance expense obligations. Integer sen amounts; household-scoped (PROPOSED, not deployed).';
+
+create index finance_expenses_household_idx on public.finance_expenses (household_id, expense_date desc);
+create index finance_expenses_created_by_idx on public.finance_expenses (created_by);
+create index finance_expenses_paid_by_idx on public.finance_expenses (paid_by_user_id);
+
+-- ------------------------------------------------------- expense allocations
+create table public.finance_expense_allocations (
+  id uuid primary key default gen_random_uuid(),
+  expense_id uuid not null references public.finance_expenses (id) on delete cascade,
+  household_id uuid not null references public.households (id),
+  user_id uuid not null references public.profiles (id),
+  allocated_sen integer not null check (allocated_sen >= 0),
+  allocation_method text not null check (allocation_method in (
+    'equal', 'custom', 'percentage', 'weighted', 'occupancy', 'hybrid')),
+  created_at timestamptz not null default now(),
+  unique (expense_id, user_id)
+);
+
+comment on table public.finance_expense_allocations is
+  'Per-member allocation shares for an expense. Exact reconciliation enforced by trigger (PROPOSED).';
+
+create index finance_expense_allocations_expense_idx on public.finance_expense_allocations (expense_id);
+create index finance_expense_allocations_household_idx on public.finance_expense_allocations (household_id);
+
+-- Exact reconciliation: allocation sum must equal the expense total.
+create or replace function public.finance_check_allocation_reconciliation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  expense_total integer;
+  allocated_total bigint;
+begin
+  select total_sen into expense_total
+    from public.finance_expenses where id = coalesce(new.expense_id, old.expense_id);
+  select coalesce(sum(allocated_sen), 0) into allocated_total
+    from public.finance_expense_allocations
+    where expense_id = coalesce(new.expense_id, old.expense_id);
+  if allocated_total <> expense_total then
+    raise exception 'FINANCE_ALLOCATION_MISMATCH: allocations total % sen but expense is % sen',
+      allocated_total, expense_total
+      using errcode = 'P0003';
+  end if;
+  return null;
+end;
+$$;
+
+create constraint trigger finance_allocation_reconciliation_trigger
+  after insert or update or delete on public.finance_expense_allocations
+  deferrable initially deferred
+  for each row execute function public.finance_check_allocation_reconciliation();
+
+-- Allocation members must be participants we can verify household-wise: the
+-- allocation's household must match its expense's household.
+alter table public.finance_expense_allocations
+  add constraint finance_allocation_household_matches
+  foreign key (expense_id, household_id)
+  references public.finance_expenses (id, household_id)
+  on delete cascade;
+
+-- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
+-- internal, never client APIs.
+revoke all on function public.finance_check_allocation_reconciliation() from public, anon;
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_expenses enable row level security;
+revoke all on table public.finance_expenses from public, anon;
+alter table public.finance_expense_allocations enable row level security;
+revoke all on table public.finance_expense_allocations from public, anon;
+
+
+-- MIGRATION 00011_finance_utility_bills.sql
+-- Homi migration 00011: Finance utility bills (PROPOSAL — NOT DEPLOYED).
+-- Separate obligation type from expenses — never merged with finance_expenses.
+
+create table public.finance_utility_bills (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  created_by uuid not null references public.profiles (id),
+  utility_type text not null check (utility_type in ('electricity', 'water', 'internet', 'other')),
+  description text not null check (char_length(btrim(description)) between 1 and 120),
+  total_sen integer not null check (total_sen >= 0),
+  period_start date not null,
+  period_end date not null check (period_end >= period_start),
+  issue_date date not null,
+  due_date date check (due_date is null or due_date >= issue_date),
+  paid_by_user_id uuid not null references public.profiles (id),
+  status text not null default 'pending' check (status in ('pending', 'partially_settled', 'settled')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (id, household_id)
+);
+
+comment on table public.finance_utility_bills is
+  'Finance utility-bill obligations. Status is derived from payments by the application layer and maintained transactionally (PROPOSED, not deployed).';
+
+create index finance_utility_bills_household_idx on public.finance_utility_bills (household_id, issue_date desc);
+create index finance_utility_bills_payer_idx on public.finance_utility_bills (paid_by_user_id);
+
+-- Bill participants (who shares the cost).
+create table public.finance_utility_bill_participants (
+  bill_id uuid not null references public.finance_utility_bills (id) on delete cascade,
+  household_id uuid not null references public.households (id),
+  user_id uuid not null references public.profiles (id),
+  occupancy_days integer check (occupancy_days is null or occupancy_days > 0),
+  primary key (bill_id, user_id)
+);
+
+create index finance_utility_bill_participants_household_idx on public.finance_utility_bill_participants (household_id);
+
+-- Bill allocations, reconciling exactly with the bill total.
+create table public.finance_utility_bill_allocations (
+  id uuid primary key default gen_random_uuid(),
+  bill_id uuid not null references public.finance_utility_bills (id) on delete cascade,
+  household_id uuid not null references public.households (id),
+  user_id uuid not null references public.profiles (id),
+  allocated_sen integer not null check (allocated_sen >= 0),
+  allocation_method text not null check (allocation_method in (
+    'equal', 'custom', 'percentage', 'weighted', 'occupancy', 'hybrid')),
+  created_at timestamptz not null default now(),
+  unique (bill_id, user_id)
+);
+
+create index finance_utility_bill_allocations_bill_idx on public.finance_utility_bill_allocations (bill_id);
+
+create or replace function public.finance_check_bill_allocation_reconciliation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  bill_total integer;
+  allocated_total bigint;
+begin
+  select total_sen into bill_total
+    from public.finance_utility_bills where id = coalesce(new.bill_id, old.bill_id);
+  select coalesce(sum(allocated_sen), 0) into allocated_total
+    from public.finance_utility_bill_allocations
+    where bill_id = coalesce(new.bill_id, old.bill_id);
+  if allocated_total <> bill_total then
+    raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: allocations total % sen but bill is % sen',
+      allocated_total, bill_total
+      using errcode = 'P0003';
+  end if;
+  return null;
+end;
+$$;
+
+create constraint trigger finance_bill_allocation_reconciliation_trigger
+  after insert or update or delete on public.finance_utility_bill_allocations
+  deferrable initially deferred
+  for each row execute function public.finance_check_bill_allocation_reconciliation();
+
+-- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
+-- internal, never client APIs.
+revoke all on function public.finance_check_bill_allocation_reconciliation() from public, anon;
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_utility_bills enable row level security;
+revoke all on table public.finance_utility_bills from public, anon;
+alter table public.finance_utility_bill_participants enable row level security;
+revoke all on table public.finance_utility_bill_participants from public, anon;
+alter table public.finance_utility_bill_allocations enable row level security;
+revoke all on table public.finance_utility_bill_allocations from public, anon;
+
+
+-- MIGRATION 00012_finance_payments.sql
+-- Homi migration 00012: Finance payments (PROPOSAL — NOT DEPLOYED).
+-- A payment is money already paid toward ONE obligation (expense or utility
+-- bill). Duplicate prevention is enforced by a unique constraint on the
+-- semantic identity (obligation, payer, amount, date) plus an idempotency key.
+-- Overpayment is rejected by a transactional RPC (00013).
+
+create table public.finance_payments (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  obligation_type text not null check (obligation_type in ('expense', 'utility_bill')),
+  expense_id uuid references public.finance_expenses (id),
+  bill_id uuid references public.finance_utility_bills (id),
+  -- Exactly one obligation reference must be set, matching the type.
+  constraint finance_payment_single_obligation check (
+    (obligation_type = 'expense' and expense_id is not null and bill_id is null)
+    or (obligation_type = 'utility_bill' and bill_id is not null and expense_id is null)
+  ),
+  payer_user_id uuid not null references public.profiles (id),
+  recipient_user_id uuid references public.profiles (id),
+  amount_sen integer not null check (amount_sen > 0),
+  payment_date date not null,
+  method text check (method is null or char_length(method) <= 40),
+  note text check (note is null or char_length(note) <= 200),
+  status text not null default 'confirmed' check (status = 'confirmed'),
+  idempotency_key uuid not null default gen_random_uuid() unique,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- NULLS in the non-applicable obligation column must not weaken duplicate
+-- prevention. Separate partial indexes make the semantic key fully unique.
+create unique index finance_payments_expense_semantic_unique
+  on public.finance_payments (household_id, expense_id, payer_user_id, amount_sen, payment_date)
+  where obligation_type = 'expense';
+
+create unique index finance_payments_bill_semantic_unique
+  on public.finance_payments (household_id, bill_id, payer_user_id, amount_sen, payment_date)
+  where obligation_type = 'utility_bill';
+
+comment on table public.finance_payments is
+  'Recorded payments toward finance obligations. Authoritative for settlement status (PROPOSED, not deployed).';
+
+create index finance_payments_household_idx on public.finance_payments (household_id, payment_date desc);
+create index finance_payments_expense_idx on public.finance_payments (expense_id) where expense_id is not null;
+create index finance_payments_bill_idx on public.finance_payments (bill_id) where bill_id is not null;
+create index finance_payments_payer_idx on public.finance_payments (payer_user_id);
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_payments enable row level security;
+revoke all on table public.finance_payments from public, anon;
+
+
+-- MIGRATION 00013_finance_budgets_and_rpc.sql
+-- Homi migration 00013: Finance budgets + settlement status RPC (PROPOSAL — NOT DEPLOYED).
+
+create table public.finance_budgets (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  category text not null check (
+    category in (
+      'rent', 'utilities', 'internet', 'groceries', 'household_supplies',
+      'cleaning', 'maintenance', 'other'
+    )
+    or category ~ '^utility:(electricity|water|internet|other)$'
+  ),
+  planned_sen integer not null check (planned_sen >= 0),
+  period_start date not null,
+  period_end date not null check (period_end >= period_start),
+  note text check (note is null or char_length(note) <= 200),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  -- One budget per category per non-overlapping period (application validates
+  -- overlap; DB enforces the exact (category, period) duplicate case).
+  unique (household_id, category, period_start, period_end)
+);
+
+comment on table public.finance_budgets is
+  'Household category budgets per period. Actual spending derives from finance_expenses/finance_utility_bills (PROPOSED, not deployed).';
+
+create index finance_budgets_household_idx on public.finance_budgets (household_id, period_start desc);
+
+-- ------------------------------------------------------------------ RLS
+-- Helper (mirrors the Core policy pattern): membership check via
+-- household_members. SECURITY DEFINER with pinned search path, following
+-- the deployed Core conventions.
+
+create or replace function public.is_finance_household_member(target_household_id uuid)
+returns boolean
+language sql
+security definer
+set search_path = ''
+stable
+as $$
+  select exists (
+    select 1 from public.household_members hm
+    where hm.household_id = target_household_id
+      and hm.user_id = auth.uid()
+  )
+$$;
+
+alter table public.finance_expenses enable row level security;
+alter table public.finance_expense_allocations enable row level security;
+alter table public.finance_utility_bills enable row level security;
+alter table public.finance_utility_bill_participants enable row level security;
+alter table public.finance_utility_bill_allocations enable row level security;
+alter table public.finance_payments enable row level security;
+alter table public.finance_budgets enable row level security;
+
+-- Household members can read; only members can insert; updates/deletes are
+-- member-scoped (creator- or member-wide per shared contract: household data
+-- is shared, so any member may maintain records; RLS enforces membership).
+
+create policy finance_expenses_select on public.finance_expenses
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_expenses_insert on public.finance_expenses
+  for insert to authenticated
+  with check (
+    public.is_finance_household_member(household_id)
+    and created_by = auth.uid()
+  );
+
+create policy finance_expenses_update on public.finance_expenses
+  for update to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_expenses_delete on public.finance_expenses
+  for delete to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_expense_allocations_select on public.finance_expense_allocations
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_expense_allocations_write on public.finance_expense_allocations
+  for all to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_bills_select on public.finance_utility_bills
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_bills_insert on public.finance_utility_bills
+  for insert to authenticated
+  with check (
+    public.is_finance_household_member(household_id)
+    and created_by = auth.uid()
+    and paid_by_user_id = auth.uid()
+  );
+
+create policy finance_bills_update on public.finance_utility_bills
+  for update to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_bills_delete on public.finance_utility_bills
+  for delete to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_bill_participants_all on public.finance_utility_bill_participants
+  for all to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_bill_allocations_select on public.finance_utility_bill_allocations
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_bill_allocations_write on public.finance_utility_bill_allocations
+  for all to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_payments_select on public.finance_payments
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_payments_insert on public.finance_payments
+  for insert to authenticated
+  with check (
+    public.is_finance_household_member(household_id)
+    and payer_user_id = auth.uid()
+  );
+
+-- Payment rows are immutable to direct client DML. Authenticated users read
+-- them and use SECURITY DEFINER RPCs for recording/deleting so settlement
+-- status and ownership checks remain transactionally consistent.
+
+create policy finance_budgets_select on public.finance_budgets
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_budgets_insert on public.finance_budgets
+  for insert to authenticated
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_budgets_update on public.finance_budgets
+  for update to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_budgets_delete on public.finance_budgets
+  for delete to authenticated
+  using (public.is_finance_household_member(household_id));
+
+
+-- ------------------------------------------------ atomic expense/bill operations
+-- These SECURITY DEFINER RPCs keep parent records and their participants /
+-- allocations in one transaction. Direct client writes to these tables are
+-- revoked below so deferred reconciliation cannot be bypassed.
+
+create or replace function public.create_finance_expense(
+  p_household_id uuid,
+  p_paid_by_user_id uuid,
+  p_title text,
+  p_description text,
+  p_total_sen integer,
+  p_category text,
+  p_expense_date date,
+  p_due_date date,
+  p_allocations jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_expense_id uuid;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  if p_paid_by_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: expense payer must be the authenticated caller'
+      using errcode = '42501';
+  end if;
+
+  if p_total_sen is null or p_total_sen < 0
+    or jsonb_typeof(coalesce(p_allocations, '[]'::jsonb)) <> 'array' then
+    raise exception 'FINANCE_INVALID_INPUT: invalid expense amount or allocations'
+      using errcode = '22023';
+  end if;
+
+  select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+    into v_allocation_count, v_allocated_total
+    from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  if v_allocated_total <> p_total_sen
+    or (v_allocation_count = 0 and p_total_sen <> 0) then
+    raise exception 'FINANCE_ALLOCATION_MISMATCH: allocation total must equal expense total'
+      using errcode = 'P0003';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    group by item->>'userId' having count(*) > 1
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    where not exists (
+      select 1 from public.household_members hm
+      where hm.household_id = p_household_id
+        and hm.user_id = (item->>'userId')::uuid
+    )
+  ) then
+    raise exception 'FINANCE_INVALID_PARTICIPANT: allocations must reference unique household members'
+      using errcode = '42501';
+  end if;
+
+  insert into public.finance_expenses (
+    household_id, created_by, paid_by_user_id, title, description, total_sen, category,
+    expense_date, due_date
+  ) values (
+    p_household_id, auth.uid(), p_paid_by_user_id, p_title, p_description, p_total_sen, p_category,
+    p_expense_date, p_due_date
+  ) returning id into v_expense_id;
+
+  insert into public.finance_expense_allocations (
+    expense_id, household_id, user_id, allocated_sen, allocation_method
+  )
+  select
+    v_expense_id, p_household_id, (item->>'userId')::uuid,
+    (item->>'allocatedSen')::integer, item->>'method'
+  from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  return v_expense_id;
+end;
+$$;
+
+create or replace function public.create_finance_utility_bill(
+  p_household_id uuid,
+  p_utility_type text,
+  p_description text,
+  p_total_sen integer,
+  p_period_start date,
+  p_period_end date,
+  p_issue_date date,
+  p_due_date date,
+  p_paid_by_user_id uuid,
+  p_participants jsonb,
+  p_allocations jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_bill_id uuid;
+  v_participant_count integer;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  if p_paid_by_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: bill payer must be the authenticated caller'
+      using errcode = '42501';
+  end if;
+
+  if p_total_sen is null or p_total_sen < 0
+    or jsonb_typeof(coalesce(p_participants, '[]'::jsonb)) <> 'array'
+    or jsonb_typeof(coalesce(p_allocations, '[]'::jsonb)) <> 'array' then
+    raise exception 'FINANCE_INVALID_INPUT: invalid bill amount, participants or allocations'
+      using errcode = '22023';
+  end if;
+
+  select count(*) into v_participant_count
+    from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb));
+  select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+    into v_allocation_count, v_allocated_total
+    from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  if v_participant_count = 0
+    or not exists (
+      select 1 from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item
+      where (item->>'userId')::uuid = p_paid_by_user_id
+    ) then
+    raise exception 'FINANCE_INVALID_PARTICIPANT: bill payer must be a participant'
+      using errcode = '22023';
+  end if;
+
+  if v_allocated_total <> p_total_sen
+    or (v_allocation_count = 0 and p_total_sen <> 0) then
+    raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: allocation total must equal bill total'
+      using errcode = 'P0003';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item
+    group by item->>'userId' having count(*) > 1
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item
+    where not exists (
+      select 1 from public.household_members hm
+      where hm.household_id = p_household_id
+        and hm.user_id = (item->>'userId')::uuid
+    )
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    group by item->>'userId' having count(*) > 1
+  ) or exists (
+    select 1 from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item
+    where not exists (
+      select 1 from public.household_members hm
+      where hm.household_id = p_household_id
+        and hm.user_id = (item->>'userId')::uuid
+    )
+  ) then
+    raise exception 'FINANCE_INVALID_PARTICIPANT: bill rows must reference unique household members'
+      using errcode = '42501';
+  end if;
+
+  insert into public.finance_utility_bills (
+    household_id, created_by, utility_type, description, total_sen,
+    period_start, period_end, issue_date, due_date, paid_by_user_id, status
+  ) values (
+    p_household_id, auth.uid(), p_utility_type, p_description, p_total_sen,
+    p_period_start, p_period_end, p_issue_date, p_due_date, p_paid_by_user_id, 'pending'
+  ) returning id into v_bill_id;
+
+  insert into public.finance_utility_bill_participants (
+    bill_id, household_id, user_id, occupancy_days
+  )
+  select
+    v_bill_id, p_household_id, (item->>'userId')::uuid,
+    nullif(item->>'occupancyDays', '')::integer
+  from jsonb_array_elements(coalesce(p_participants, '[]'::jsonb)) item;
+
+  insert into public.finance_utility_bill_allocations (
+    bill_id, household_id, user_id, allocated_sen, allocation_method
+  )
+  select
+    v_bill_id, p_household_id, (item->>'userId')::uuid,
+    (item->>'allocatedSen')::integer, item->>'method'
+  from jsonb_array_elements(coalesce(p_allocations, '[]'::jsonb)) item;
+
+  return v_bill_id;
+end;
+$$;
+
+create or replace function public.update_finance_expense(
+  p_expense_id uuid,
+  p_household_id uuid,
+  p_patch jsonb,
+  p_allocations jsonb default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_total_sen integer;
+  v_new_total_sen integer;
+  v_paid_sen bigint;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  select total_sen into v_total_sen
+    from public.finance_expenses
+    where id = p_expense_id and household_id = p_household_id
+    for update;
+  if not found then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such expense'
+      using errcode = 'P0002';
+  end if;
+
+  if jsonb_typeof(coalesce(p_patch, '{}'::jsonb)) <> 'object' then
+    raise exception 'FINANCE_INVALID_INPUT: expense patch must be an object'
+      using errcode = '22023';
+  end if;
+
+  v_new_total_sen := case when p_patch ? 'total_sen'
+    then (p_patch->>'total_sen')::integer else v_total_sen end;
+  if v_new_total_sen is null or v_new_total_sen < 0 then
+    raise exception 'FINANCE_INVALID_AMOUNT: expense total must be non-negative'
+      using errcode = '22023';
+  end if;
+
+  if p_allocations is null and v_new_total_sen <> v_total_sen then
+    raise exception 'FINANCE_ALLOCATION_MISMATCH: supply replacement allocations when changing the total'
+      using errcode = 'P0003';
+  end if;
+
+  select coalesce(sum(amount_sen), 0) into v_paid_sen
+    from public.finance_payments
+    where household_id = p_household_id and expense_id = p_expense_id;
+  if v_paid_sen > v_new_total_sen then
+    raise exception 'FINANCE_EXCEEDS_REMAINING: new expense total is below payments already recorded'
+      using errcode = 'P0003';
+  end if;
+
+  if p_allocations is not null then
+    if jsonb_typeof(p_allocations) <> 'array' then
+      raise exception 'FINANCE_INVALID_INPUT: allocations must be an array'
+        using errcode = '22023';
+    end if;
+    select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+      into v_allocation_count, v_allocated_total
+      from jsonb_array_elements(p_allocations) item;
+    if v_allocated_total <> v_new_total_sen
+      or (v_allocation_count = 0 and v_new_total_sen <> 0) then
+      raise exception 'FINANCE_ALLOCATION_MISMATCH: allocation total must equal expense total'
+        using errcode = 'P0003';
+    end if;
+    if exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      group by item->>'userId' having count(*) > 1
+    ) or exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      where not exists (
+        select 1 from public.household_members hm
+        where hm.household_id = p_household_id
+          and hm.user_id = (item->>'userId')::uuid
+      )
+    ) then
+      raise exception 'FINANCE_INVALID_PARTICIPANT: allocations must reference unique household members'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  update public.finance_expenses set
+    title = case when p_patch ? 'title' then p_patch->>'title' else title end,
+    description = case when p_patch ? 'description' then p_patch->>'description' else description end,
+    category = case when p_patch ? 'category' then p_patch->>'category' else category end,
+    expense_date = case when p_patch ? 'expense_date' then (p_patch->>'expense_date')::date else expense_date end,
+    due_date = case when p_patch ? 'due_date' then (p_patch->>'due_date')::date else due_date end,
+    total_sen = v_new_total_sen,
+    updated_at = now()
+  where id = p_expense_id and household_id = p_household_id;
+
+  if p_allocations is not null then
+    delete from public.finance_expense_allocations
+      where expense_id = p_expense_id and household_id = p_household_id;
+    insert into public.finance_expense_allocations (
+      expense_id, household_id, user_id, allocated_sen, allocation_method
+    )
+    select p_expense_id, p_household_id, (item->>'userId')::uuid,
+      (item->>'allocatedSen')::integer, item->>'method'
+    from jsonb_array_elements(p_allocations) item;
+  end if;
+
+  return p_expense_id;
+end;
+$$;
+
+create or replace function public.update_finance_utility_bill(
+  p_bill_id uuid,
+  p_household_id uuid,
+  p_patch jsonb,
+  p_allocations jsonb default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_total_sen integer;
+  v_new_total_sen integer;
+  v_paid_sen bigint;
+  v_allocation_count integer;
+  v_allocated_total bigint;
+begin
+  perform 1 from public.households where id = p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  select total_sen into v_total_sen
+    from public.finance_utility_bills
+    where id = p_bill_id and household_id = p_household_id
+    for update;
+  if not found then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such utility bill'
+      using errcode = 'P0002';
+  end if;
+
+  if jsonb_typeof(coalesce(p_patch, '{}'::jsonb)) <> 'object' then
+    raise exception 'FINANCE_INVALID_INPUT: bill patch must be an object'
+      using errcode = '22023';
+  end if;
+
+  v_new_total_sen := case when p_patch ? 'total_sen'
+    then (p_patch->>'total_sen')::integer else v_total_sen end;
+  if v_new_total_sen is null or v_new_total_sen < 0 then
+    raise exception 'FINANCE_INVALID_AMOUNT: bill total must be non-negative'
+      using errcode = '22023';
+  end if;
+
+  if p_allocations is null and v_new_total_sen <> v_total_sen then
+    raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: supply replacement allocations when changing the total'
+      using errcode = 'P0003';
+  end if;
+
+  select coalesce(sum(amount_sen), 0) into v_paid_sen
+    from public.finance_payments
+    where household_id = p_household_id and bill_id = p_bill_id;
+  if v_paid_sen > v_new_total_sen then
+    raise exception 'FINANCE_EXCEEDS_REMAINING: new bill total is below payments already recorded'
+      using errcode = 'P0003';
+  end if;
+
+  if p_allocations is not null then
+    if jsonb_typeof(p_allocations) <> 'array' then
+      raise exception 'FINANCE_INVALID_INPUT: allocations must be an array'
+        using errcode = '22023';
+    end if;
+    select count(*), coalesce(sum((item->>'allocatedSen')::bigint), 0)
+      into v_allocation_count, v_allocated_total
+      from jsonb_array_elements(p_allocations) item;
+    if v_allocated_total <> v_new_total_sen
+      or (v_allocation_count = 0 and v_new_total_sen <> 0) then
+      raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: allocation total must equal bill total'
+        using errcode = 'P0003';
+    end if;
+    if exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      group by item->>'userId' having count(*) > 1
+    ) or exists (
+      select 1 from jsonb_array_elements(p_allocations) item
+      where not exists (
+        select 1 from public.household_members hm
+        where hm.household_id = p_household_id
+          and hm.user_id = (item->>'userId')::uuid
+      )
+    ) then
+      raise exception 'FINANCE_INVALID_PARTICIPANT: allocations must reference unique household members'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  update public.finance_utility_bills set
+    description = case when p_patch ? 'description' then p_patch->>'description' else description end,
+    total_sen = v_new_total_sen,
+    due_date = case when p_patch ? 'due_date' then (p_patch->>'due_date')::date else due_date end,
+    period_start = case when p_patch ? 'period_start' then (p_patch->>'period_start')::date else period_start end,
+    period_end = case when p_patch ? 'period_end' then (p_patch->>'period_end')::date else period_end end,
+    status = case
+      when v_paid_sen >= v_new_total_sen then 'settled'
+      when v_paid_sen > 0 then 'partially_settled'
+      else 'pending'
+    end,
+    updated_at = now()
+  where id = p_bill_id and household_id = p_household_id;
+
+  if p_allocations is not null then
+    delete from public.finance_utility_bill_allocations
+      where bill_id = p_bill_id and household_id = p_household_id;
+    insert into public.finance_utility_bill_allocations (
+      bill_id, household_id, user_id, allocated_sen, allocation_method
+    )
+    select p_bill_id, p_household_id, (item->>'userId')::uuid,
+      (item->>'allocatedSen')::integer, item->>'method'
+    from jsonb_array_elements(p_allocations) item;
+  end if;
+
+  return p_bill_id;
+end;
+$$;
+
+revoke all on function public.create_finance_expense(uuid, uuid, text, text, integer, text, date, date, jsonb) from public, anon;
+grant execute on function public.create_finance_expense(uuid, uuid, text, text, integer, text, date, date, jsonb) to authenticated;
+revoke all on function public.create_finance_utility_bill(uuid, text, text, integer, date, date, date, date, uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.create_finance_utility_bill(uuid, text, text, integer, date, date, date, date, uuid, jsonb, jsonb) to authenticated;
+revoke all on function public.update_finance_expense(uuid, uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.update_finance_expense(uuid, uuid, jsonb, jsonb) to authenticated;
+revoke all on function public.update_finance_utility_bill(uuid, uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.update_finance_utility_bill(uuid, uuid, jsonb, jsonb) to authenticated;
+
+-- ------------------------------------------------------- atomic payment RPC
+-- Records a payment and updates the obligation status in ONE transaction,
+-- rejecting overpayments and duplicates atomically. The caller's household
+-- membership is validated inside the RPC (never trusts client household ids).
+
+create or replace function public.record_finance_payment(
+  p_obligation_type text,
+  p_obligation_id uuid,
+  p_amount_sen integer,
+  p_payment_date date,
+  p_payer_user_id uuid,
+  p_method text default null,
+  p_note text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_household_id uuid;
+  v_total_sen integer;
+  v_paid_sen bigint;
+  v_payment_id uuid;
+begin
+  if p_amount_sen is null or p_amount_sen <= 0 then
+    raise exception 'FINANCE_INVALID_AMOUNT: payment must be a positive integer of sen, got %', p_amount_sen
+      using errcode = '22023';
+  end if;
+
+  -- Read the household id first, then serialize Finance mutations for this
+  -- household before rechecking membership and locking the obligation row.
+  if p_obligation_type = 'expense' then
+    select household_id into v_household_id
+      from public.finance_expenses where id = p_obligation_id;
+  elsif p_obligation_type = 'utility_bill' then
+    select household_id into v_household_id
+      from public.finance_utility_bills where id = p_obligation_id;
+  else
+    raise exception 'FINANCE_INVALID_TYPE: unknown obligation type %', p_obligation_type
+      using errcode = '22023';
+  end if;
+
+  if v_household_id is null then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such obligation'
+      using errcode = 'P0002';
+  end if;
+
+  perform 1 from public.households where id = v_household_id for update;
+  if not found then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such household'
+      using errcode = 'P0002';
+  end if;
+
+  -- Membership is checked after the household lock to avoid a stale-membership
+  -- race with the Core membership-management RPCs.
+  if not public.is_finance_household_member(v_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a member of this household'
+      using errcode = '42501';
+  end if;
+
+  if p_payer_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: payer must be the authenticated caller'
+      using errcode = '42501';
+  end if;
+
+  -- Lock the obligation before summing payments. Concurrent payments against
+  -- the same obligation now serialize and cannot both spend the same balance.
+  if p_obligation_type = 'expense' then
+    select total_sen into v_total_sen
+      from public.finance_expenses
+      where id = p_obligation_id and household_id = v_household_id
+      for update;
+    if not found then
+      raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such expense'
+        using errcode = 'P0002';
+    end if;
+    if not exists (
+      select 1 from public.finance_expense_allocations
+      where expense_id = p_obligation_id and household_id = v_household_id
+        and user_id = auth.uid()
+    ) then
+      raise exception 'FINANCE_NOT_AUTHORISED: payer is not an expense participant'
+        using errcode = '42501';
+    end if;
+  else
+    select total_sen into v_total_sen
+      from public.finance_utility_bills
+      where id = p_obligation_id and household_id = v_household_id
+      for update;
+    if not found then
+      raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such utility bill'
+        using errcode = 'P0002';
+    end if;
+    if not exists (
+      select 1 from public.finance_utility_bill_participants
+      where bill_id = p_obligation_id and household_id = v_household_id
+        and user_id = auth.uid()
+    ) then
+      raise exception 'FINANCE_NOT_AUTHORISED: payer is not a utility-bill participant'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  -- Overpayment guard against current recorded payments.
+  select coalesce(sum(amount_sen), 0) into v_paid_sen
+    from public.finance_payments
+    where household_id = v_household_id
+      and obligation_type = p_obligation_type
+      and ((p_obligation_type = 'expense' and expense_id = p_obligation_id)
+        or (p_obligation_type = 'utility_bill' and bill_id = p_obligation_id));
+
+  if v_paid_sen + p_amount_sen > v_total_sen then
+    raise exception 'FINANCE_EXCEEDS_REMAINING: payment % sen exceeds remaining % sen of % sen',
+      p_amount_sen, v_total_sen - v_paid_sen, v_total_sen
+      using errcode = 'P0003';
+  end if;
+
+  -- Insert (the unique constraint rejects exact duplicates atomically).
+  insert into public.finance_payments (
+    household_id, obligation_type, expense_id, bill_id,
+    payer_user_id, amount_sen, payment_date, method, note
+  ) values (
+    v_household_id, p_obligation_type,
+    case when p_obligation_type = 'expense' then p_obligation_id end,
+    case when p_obligation_type = 'utility_bill' then p_obligation_id end,
+    p_payer_user_id, p_amount_sen, p_payment_date, p_method, p_note
+  )
+  returning id into v_payment_id;
+
+  -- Keep the bill status column in sync (expenses derive status dynamically;
+  -- bills persist it for history).
+  if p_obligation_type = 'utility_bill' then
+    select coalesce(sum(amount_sen), 0) into v_paid_sen
+      from public.finance_payments
+      where household_id = v_household_id and bill_id = p_obligation_id;
+    update public.finance_utility_bills
+      set status = case
+            when v_paid_sen >= total_sen then 'settled'
+            when v_paid_sen > 0 then 'partially_settled'
+            else 'pending'
+          end,
+          updated_at = now()
+      where id = p_obligation_id;
+  end if;
+
+  return v_payment_id;
+end;
+$$;
+
+revoke all on function public.record_finance_payment(text, uuid, integer, date, uuid, text, text) from public, anon;
+grant execute on function public.record_finance_payment(text, uuid, integer, date, uuid, text, text) to authenticated;
+
+-- Delete a payment and recompute a utility bill's persisted settlement status
+-- in one transaction. Only the authenticated original payer may delete it.
+create or replace function public.delete_finance_payment(
+  p_payment_id uuid,
+  p_household_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_household_id uuid;
+  v_obligation_type text;
+  v_obligation_id uuid;
+  v_payer_user_id uuid;
+  v_total_sen integer;
+  v_paid_sen bigint;
+begin
+  select household_id into v_household_id
+    from public.finance_payments
+    where id = p_payment_id;
+
+  if v_household_id is null or v_household_id is distinct from p_household_id then
+    raise exception 'FINANCE_PAYMENT_NOT_FOUND: no such payment'
+      using errcode = 'P0002';
+  end if;
+
+  perform 1 from public.households where id = v_household_id for update;
+  if not found then
+    raise exception 'FINANCE_PAYMENT_NOT_FOUND: no such household'
+      using errcode = 'P0002';
+  end if;
+
+  if not public.is_finance_household_member(v_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  select obligation_type, coalesce(expense_id, bill_id), payer_user_id
+    into v_obligation_type, v_obligation_id, v_payer_user_id
+    from public.finance_payments
+    where id = p_payment_id and household_id = v_household_id
+    for update;
+
+  if not found then
+    raise exception 'FINANCE_PAYMENT_NOT_FOUND: no such payment'
+      using errcode = 'P0002';
+  end if;
+
+  if v_payer_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: only the original payer may delete this payment'
+      using errcode = '42501';
+  end if;
+
+  delete from public.finance_payments
+    where id = p_payment_id and household_id = v_household_id;
+
+  if v_obligation_type = 'utility_bill' then
+    select total_sen into v_total_sen
+      from public.finance_utility_bills
+      where id = v_obligation_id and household_id = v_household_id
+      for update;
+
+    if found then
+      select coalesce(sum(amount_sen), 0) into v_paid_sen
+        from public.finance_payments
+        where household_id = v_household_id and bill_id = v_obligation_id;
+
+      update public.finance_utility_bills
+        set status = case
+              when v_paid_sen >= v_total_sen then 'settled'
+              when v_paid_sen > 0 then 'partially_settled'
+              else 'pending'
+            end,
+            updated_at = now()
+        where id = v_obligation_id and household_id = v_household_id;
+    end if;
+  end if;
+end;
+$$;
+
+revoke all on function public.delete_finance_payment(uuid, uuid) from public, anon;
+grant execute on function public.delete_finance_payment(uuid, uuid) to authenticated;
+
+-- SECURITY DEFINER function hardening (Core 00005 convention).
+revoke all on function public.is_finance_household_member(uuid) from public, anon;
+grant execute on function public.is_finance_household_member(uuid) to authenticated;
+
+
+-- Feature rows are written through the transaction-safe RPCs. Clients may
+-- read them and delete parent obligations; child allocations/participants
+-- are read-only to prevent cross-household or unreconciled direct writes.
+revoke insert, update on table public.finance_expenses, public.finance_utility_bills from public, anon, authenticated;
+grant select, delete on table public.finance_expenses, public.finance_utility_bills to authenticated;
+revoke insert, update, delete on table public.finance_expense_allocations,
+  public.finance_utility_bill_participants, public.finance_utility_bill_allocations
+  from public, anon, authenticated;
+grant select on table public.finance_expense_allocations,
+  public.finance_utility_bill_participants, public.finance_utility_bill_allocations
+  to authenticated;
+
+-- Client reads are allowed; all payment writes must go through the atomic RPCs.
+revoke insert, update, delete on table public.finance_payments from public, anon, authenticated;
+grant select on table public.finance_payments to authenticated;
+
+
+-- MIGRATION 00020_chores_schema.sql
+-- Homi migration 00020: Chores schema (Developer 03).
+--
+-- Approved design: docs/CHORES_DATABASE_DESIGN_PROPOSAL.md, Revision 2 final
+-- clarification (branch docs/chores-database-revision-2-final @ b19d219),
+-- approved by Developer 01 with decisions D1 (departure trigger), D2 (Lifestyle
+-- Mode) and D3 (history without profile foreign keys).
+--
+-- This migration creates the tables, constraints, indexes, triggers, RLS and
+-- privileges TOGETHER, so no Chores table ever exists without RLS.
+-- Chore Exchange is deliberately NOT part of 00020-00029.
+--
+-- Uniform lock order for every Chores write path and the D1 trigger
+-- (same household-first protocol as the Core membership RPCs in 00007):
+--   1. public.households row (for update)
+--   2. membership re-check after the lock
+--   3. public.chores row
+--   4. public.chore_assignments rows (ordered by due_date)
+--   5. public.chore_availability row
+-- No Chores path locks a later step before an earlier one, so Chores writes
+-- and Core membership changes in one household cannot deadlock each other.
+--
+-- Person columns (created_by, archived_by, assignee_id, credited_member_id,
+-- decided_by) hold AUTH user ids WITHOUT a foreign key to profiles (D3):
+-- completed history must survive membership removal and future account
+-- deletion. Write-time integrity is enforced by the RPCs (00021-00023), which
+-- require a CURRENT household member; clients have no write privileges.
+
+-- ---------------------------------------------------------------------------
+-- Tables
+-- ---------------------------------------------------------------------------
+
+create table public.chores (
+  id                 uuid primary key default gen_random_uuid(),
+  household_id       uuid not null references public.households (id),
+  title              text not null check (char_length(btrim(title)) between 1 and 80),
+  description        text check (description is null
+                                 or char_length(btrim(description)) between 1 and 500),
+  workload_points    integer not null check (workload_points >= 0),
+  start_date         date not null,
+  recurrence_pattern text not null
+    check (recurrence_pattern in ('one-time', 'daily', 'weekly', 'monthly')),
+  archived_at        timestamptz,
+  archived_by        uuid,
+  created_by         uuid not null,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  constraint chores_id_household_uq unique (id, household_id),
+  constraint chores_archive_pair_ck check ((archived_at is null) = (archived_by is null))
+);
+create index chores_household_idx on public.chores (household_id) where archived_at is null;
+
+comment on table public.chores is
+  'Chore definitions. Soft archive only (archived_at). Person columns hold auth user ids without profile FKs (D3).';
+
+-- One PERMANENT record per occurrence (chore_id, due_date). Records are
+-- created lazily on first assignment; reassignment updates the open record.
+-- States: open (both terminal columns null), completed, retired.
+create table public.chore_assignments (
+  id                 uuid primary key default gen_random_uuid(),
+  household_id       uuid not null,
+  chore_id           uuid not null,
+  due_date           date not null,
+  assignee_id        uuid,
+  workload_points    integer not null check (workload_points >= 0),
+  source             text not null default 'manual' check (source in ('manual', 'automatic')),
+  completed_date     date,
+  completed_at       timestamptz,
+  credited_member_id uuid,
+  retired_date       date,
+  created_by         uuid not null,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  constraint chore_assignments_occurrence_uq unique (chore_id, due_date),
+  constraint chore_assignments_chore_fk foreign key (chore_id, household_id)
+    references public.chores (id, household_id),
+  constraint chore_assignments_terminal_ck
+    check (completed_date is null or retired_date is null),
+  constraint chore_assignments_completion_ck
+    check ((completed_date is null) = (completed_at is null)
+       and (completed_date is null) = (credited_member_id is null))
+);
+create index chore_assignments_household_due_idx
+  on public.chore_assignments (household_id, due_date);
+create index chore_assignments_open_assignee_idx
+  on public.chore_assignments (household_id, assignee_id)
+  where completed_date is null and retired_date is null;
+create index chore_assignments_credit_idx
+  on public.chore_assignments (household_id, credited_member_id)
+  where completed_date is not null;
+
+comment on table public.chore_assignments is
+  'One permanent record per chore occurrence. Completed and retired rows are immutable; credited_member_id is the permanent contribution attribution.';
+
+-- Availability / Student Lifestyle Mode (D2). Only status = approved affects
+-- assignment. exam/assignment = reduced load (client-side +30 allocation
+-- penalty, never stored); semester-break/away/other/NULL = excluded.
+create table public.chore_availability (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null,
+  member_id    uuid not null,
+  start_date   date not null,
+  end_date     date not null,
+  mode         text check (mode in ('exam', 'assignment', 'semester-break', 'away', 'other')),
+  reason       text check (reason is null or char_length(btrim(reason)) between 1 and 120),
+  status       text not null default 'pending'
+    check (status in ('pending', 'approved', 'rejected', 'withdrawn', 'revoked')),
+  decided_by   uuid,
+  decided_at   timestamptz,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  -- References the EXISTING Core unique (household_id, user_id) from 00001;
+  -- no Core constraint is added. Removal of the membership removes the rows.
+  constraint chore_availability_member_fk foreign key (household_id, member_id)
+    references public.household_members (household_id, user_id) on delete cascade,
+  constraint chore_availability_dates_ck check (end_date >= start_date),
+  constraint chore_availability_other_reason_ck
+    check (mode is distinct from 'other' or reason is not null),
+  constraint chore_availability_decision_pair_ck
+    check ((decided_by is null) = (decided_at is null))
+);
+create index chore_availability_household_idx
+  on public.chore_availability (household_id, status);
+create index chore_availability_member_idx
+  on public.chore_availability (household_id, member_id, start_date, end_date)
+  where status = 'approved';
+
+comment on table public.chore_availability is
+  'Availability requests with Student Lifestyle Mode. Only approved rows affect assignment.';
+
+-- ---------------------------------------------------------------------------
+-- updated_at maintenance (Core 00002 function)
+-- ---------------------------------------------------------------------------
+
+create trigger chores_set_updated_at
+  before update on public.chores
+  for each row execute function public.set_updated_at();
+create trigger chore_assignments_set_updated_at
+  before update on public.chore_assignments
+  for each row execute function public.set_updated_at();
+create trigger chore_availability_set_updated_at
+  before update on public.chore_availability
+  for each row execute function public.set_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- Guard triggers (defence in depth; clients have no write privileges)
+-- Guard trigger names sort before *_set_updated_at, so guards fire first.
+-- ---------------------------------------------------------------------------
+
+-- Chores: never deleted; identity immutable; archived chores immutable.
+create function public.chores_guard()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'CHORE_DELETE_FORBIDDEN' using errcode = '42501';
+  end if;
+  if new.id <> old.id or new.household_id <> old.household_id
+     or new.created_by <> old.created_by or new.created_at <> old.created_at then
+    raise exception 'CHORE_IDENTITY_IMMUTABLE' using errcode = '42501';
+  end if;
+  if old.archived_at is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
+  end if;
+  return new;
+end $$;
+create trigger chores_guard_row
+  before update or delete on public.chores
+  for each row execute function public.chores_guard();
+
+-- Occurrences: never deleted; identity immutable; completed and retired rows
+-- fully immutable (points can never be re-awarded or moved); due_date may
+-- change only while open and only for a one-time chore.
+create function public.chore_assignments_guard()
+returns trigger language plpgsql set search_path = '' as $$
+declare v_pattern text;
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'CHORE_OCCURRENCE_DELETE_FORBIDDEN' using errcode = '42501';
+  end if;
+  if new.id <> old.id or new.household_id <> old.household_id or new.chore_id <> old.chore_id
+     or new.created_by <> old.created_by or new.created_at <> old.created_at then
+    raise exception 'CHORE_OCCURRENCE_IDENTITY_IMMUTABLE' using errcode = '42501';
+  end if;
+  if old.completed_date is not null or old.retired_date is not null then
+    raise exception 'CHORE_OCCURRENCE_IMMUTABLE' using errcode = 'P0001';
+  end if;
+  if new.due_date <> old.due_date then
+    select c.recurrence_pattern into v_pattern from public.chores c where c.id = old.chore_id;
+    if v_pattern is distinct from 'one-time' then
+      raise exception 'CHORE_OCCURRENCE_DATE_IMMUTABLE' using errcode = 'P0001';
+    end if;
+  end if;
+  return new;
+end $$;
+create trigger chore_assignments_guard_row
+  before update or delete on public.chore_assignments
+  for each row execute function public.chore_assignments_guard();
+
+-- Availability: identity immutable. DELETE is NOT guarded, because the
+-- membership foreign key cascade must always be able to remove these rows
+-- (removal must never be blocked); clients have no DELETE privilege.
+create function public.chore_availability_guard()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.id <> old.id or new.household_id <> old.household_id or new.member_id <> old.member_id
+     or new.created_at <> old.created_at then
+    raise exception 'CHORE_AVAILABILITY_IDENTITY_IMMUTABLE' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+create trigger chore_availability_guard_row
+  before update on public.chore_availability
+  for each row execute function public.chore_availability_guard();
+
+-- ---------------------------------------------------------------------------
+-- D1: release a departing member's OPEN assignments
+-- ---------------------------------------------------------------------------
+-- The only client deletion path for household_members is the Core RPC
+-- manage_household_member (00007: direct DELETE privileges revoked). That RPC
+-- locks the household row (00007 line 114) before the membership row, then
+-- deletes it, so this trigger runs with the household lock ALREADY HELD: the
+-- re-acquisition below is a no-op on that path and preserves the
+-- household-first order. The trigger only UPDATEs open Chores rows (no FK
+-- from chore_assignments to memberships or profiles), raises nothing of its
+-- own, and therefore cannot prevent the removal. Completed and retired rows
+-- are untouched; availability rows are removed by the FK cascade.
+create function public.chores_release_departed_member()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.households where id = old.household_id for update;
+
+  update public.chore_assignments
+     set assignee_id = null
+   where household_id   = old.household_id
+     and assignee_id    = old.user_id
+     and completed_date is null
+     and retired_date   is null;
+  return null;
+end $$;
+create trigger household_members_release_chores
+  after delete on public.household_members
+  for each row execute function public.chores_release_departed_member();
+
+-- ---------------------------------------------------------------------------
+-- RLS (members read their household's rows, including former members'
+-- history) and privileges (SELECT only; all writes through RPCs)
+-- ---------------------------------------------------------------------------
+
+alter table public.chores enable row level security;
+alter table public.chore_assignments enable row level security;
+alter table public.chore_availability enable row level security;
+
+create policy "chores_select_member" on public.chores
+  for select to authenticated
+  using (public.is_household_member(household_id));
+
+create policy "chore_assignments_select_member" on public.chore_assignments
+  for select to authenticated
+  using (public.is_household_member(household_id));
+
+create policy "chore_availability_select_member" on public.chore_availability
+  for select to authenticated
+  using (public.is_household_member(household_id));
+
+-- The base availability table is deliberately NOT client-readable: its
+-- free-text reason may contain sensitive personal information. This
+-- security-barrier view is the only client read surface. It exposes dates,
+-- mode and status to household members, while revealing the reason only to
+-- its requester and household owners/admins. The explicit membership
+-- predicate is required because this owner-rights view bypasses base-table RLS.
+create view public.chore_availability_visible
+with (security_barrier = true) as
+select
+  id, household_id, member_id, start_date, end_date, mode,
+  case
+    when member_id = auth.uid() or public.is_household_admin(household_id)
+      then reason
+    else null
+  end as reason,
+  status, decided_by, decided_at, created_at, updated_at
+from public.chore_availability
+where public.is_household_member(household_id);
+
+revoke all on public.chores, public.chore_assignments, public.chore_availability
+  from public, anon, authenticated;
+revoke all on public.chore_availability_visible from public, anon, authenticated;
+grant select on public.chores, public.chore_assignments to authenticated;
+grant select on public.chore_availability_visible to authenticated;
+
+-- Trigger functions are never client APIs.
+revoke all on function public.chores_guard() from public, anon, authenticated;
+revoke all on function public.chore_assignments_guard() from public, anon, authenticated;
+revoke all on function public.chore_availability_guard() from public, anon, authenticated;
+revoke all on function public.chores_release_departed_member() from public, anon, authenticated;
+
+
+-- MIGRATION 00021_chores_rpc_core.sql
+-- Homi migration 00021: Chores helpers and core RPCs (Developer 03).
+--
+-- Depends on 00020 (tables) and Core 00003 helpers is_household_member(uuid)
+-- / is_household_admin(uuid). Every RPC: security definer, empty search path,
+-- identity from auth.uid() only, household-first lock + membership re-check
+-- (chores_lock_household), then the lock order documented in 00020.
+--
+-- Error codes (same families as Core):
+--   28000 not authenticated          42501 not authorised
+--   22023 invalid input / assignee unavailable / not an occurrence
+--   23503 assignee not a household member
+--   P0001 stale write                P0002 not found
+--   P0003 already completed          55000 archived / retired / wrong state
+
+-- ---------------------------------------------------------------------------
+-- Internal helpers (no client EXECUTE)
+-- ---------------------------------------------------------------------------
+
+-- Household-first lock (same statement as Core 00007) and membership
+-- re-check AFTER the lock. Under READ COMMITTED each statement takes a new
+-- snapshot, so a removal that committed while this call waited for the lock
+-- is visible here and the caller is refused.
+create function public.chores_lock_household(p_household uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.households where id = p_household for update;
+  if not found then
+    raise exception 'HOUSEHOLD_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if not public.is_household_member(p_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+end $$;
+
+-- Server-side recurrence check mirroring src/utils/chores/recurrence.ts:
+-- every occurrence is anchored to the start date; weekly = multiples of 7
+-- days; monthly = same day-of-month clamped to the month length (PostgreSQL
+-- date + interval 'n months' clamps the same way).
+create function public.chores_occurs_on(p_start date, p_pattern text, p_date date)
+returns boolean language sql immutable set search_path = '' as $$
+  select case
+    when p_start is null or p_date is null or p_date < p_start then false
+    when p_pattern = 'one-time' then p_date = p_start
+    when p_pattern = 'daily' then true
+    when p_pattern = 'weekly' then (p_date - p_start) % 7 = 0
+    when p_pattern = 'monthly' then
+      (p_start + make_interval(months =>
+         (extract(year from p_date)::integer * 12 + extract(month from p_date)::integer)
+       - (extract(year from p_start)::integer * 12 + extract(month from p_start)::integer)
+      ))::date = p_date
+    else false
+  end
+$$;
+
+-- True when an APPROVED excluded-effect period covers the date (D2):
+-- NULL (legacy), semester-break, away, other. exam/assignment are reduced
+-- load only and never block assignment.
+create function public.chores_member_excluded_on(p_household uuid, p_member uuid, p_date date)
+returns boolean language sql stable set search_path = '' as $$
+  select exists (
+    select 1 from public.chore_availability a
+     where a.household_id = p_household
+       and a.member_id = p_member
+       and a.status = 'approved'
+       and p_date between a.start_date and a.end_date
+       and (a.mode is null or a.mode in ('semester-break', 'away', 'other'))
+  )
+$$;
+
+-- Today's calendar date in Asia/Kuala_Lumpur, independent of the session
+-- TimeZone setting. now() is fixed for the transaction.
+create function public.chores_today_myt()
+returns date language sql stable set search_path = '' as $$
+  select (now() at time zone 'Asia/Kuala_Lumpur')::date
+$$;
+
+-- Trims leading/trailing whitespace (including tabs/newlines) and maps empty
+-- text to null.
+create function public.chores_clean_text(p_value text)
+returns text language sql immutable set search_path = '' as $$
+  select nullif(regexp_replace(p_value, '^\s+|\s+$', '', 'g'), '')
+$$;
+
+-- Field rules shared by create_chore and update_chore (mirrors
+-- src/utils/chores/form.ts and operations.ts getChoreDraftError).
+create function public.chores_assert_chore_fields(
+  p_title text, p_description text, p_workload_points integer,
+  p_start_date date, p_recurrence_pattern text)
+returns void language plpgsql immutable set search_path = '' as $$
+begin
+  if p_title is null or char_length(p_title) > 80 then
+    raise exception 'INVALID_CHORE_TITLE' using errcode = '22023';
+  end if;
+  if p_description is not null and char_length(p_description) > 500 then
+    raise exception 'INVALID_CHORE_DESCRIPTION' using errcode = '22023';
+  end if;
+  if p_workload_points is null or p_workload_points < 0 then
+    raise exception 'INVALID_WORKLOAD_POINTS' using errcode = '22023';
+  end if;
+  if p_start_date is null then
+    raise exception 'INVALID_CHORE_DATE' using errcode = '22023';
+  end if;
+  if p_recurrence_pattern is null
+     or p_recurrence_pattern not in ('one-time', 'daily', 'weekly', 'monthly') then
+    raise exception 'INVALID_RECURRENCE' using errcode = '22023';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- create_chore
+-- ---------------------------------------------------------------------------
+-- Any member. Inserts the chore and, when an assignee is given, its first
+-- occurrence (due on the start date) in one transaction. The assignee must be
+-- a current member and not excluded on the start date.
+create function public.create_chore(
+  p_household_id uuid,
+  p_title text,
+  p_description text,
+  p_workload_points integer,
+  p_start_date date,
+  p_recurrence_pattern text,
+  p_assignee_id uuid default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_title text := public.chores_clean_text(p_title);
+  v_description text := public.chores_clean_text(p_description);
+  v_chore_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_household_id is null then
+    raise exception 'INVALID_HOUSEHOLD' using errcode = '22023';
+  end if;
+  perform public.chores_assert_chore_fields(
+    v_title, v_description, p_workload_points, p_start_date, p_recurrence_pattern);
+
+  perform public.chores_lock_household(p_household_id);
+
+  if p_assignee_id is not null then
+    if not exists (select 1 from public.household_members
+                    where household_id = p_household_id and user_id = p_assignee_id) then
+      raise exception 'ASSIGNEE_NOT_A_MEMBER' using errcode = '23503';
+    end if;
+    if public.chores_member_excluded_on(p_household_id, p_assignee_id, p_start_date) then
+      raise exception 'ASSIGNEE_UNAVAILABLE' using errcode = '22023';
+    end if;
+  end if;
+
+  insert into public.chores
+    (household_id, title, description, workload_points, start_date, recurrence_pattern, created_by)
+  values
+    (p_household_id, v_title, v_description, p_workload_points, p_start_date, p_recurrence_pattern, auth.uid())
+  returning id into v_chore_id;
+
+  if p_assignee_id is not null then
+    insert into public.chore_assignments
+      (household_id, chore_id, due_date, assignee_id, workload_points, source, created_by)
+    values
+      (p_household_id, v_chore_id, p_start_date, p_assignee_id, p_workload_points, 'manual', auth.uid());
+  end if;
+
+  return v_chore_id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- update_chore
+-- ---------------------------------------------------------------------------
+-- Any member edits the definition. Stale edits are refused (expected
+-- updated_at). Open occurrences take the new points and assignee; moving
+-- ANOTHER member's open occurrence requires owner/admin; the new assignee
+-- must be a current member and not excluded on each affected due date. A
+-- one-time chore's open occurrence moves to the new date. Completed and
+-- retired occurrences are never touched.
+create function public.update_chore(
+  p_chore_id uuid,
+  p_title text,
+  p_description text,
+  p_workload_points integer,
+  p_start_date date,
+  p_recurrence_pattern text,
+  p_assignee_id uuid,
+  p_expected_updated_at timestamptz)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_title text := public.chores_clean_text(p_title);
+  v_description text := public.chores_clean_text(p_description);
+  v_household uuid;
+  v_chore public.chores;
+  v_reschedule boolean;
+  v_is_admin boolean;
+  v_row public.chore_assignments;
+  v_due date;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_expected_updated_at is null then
+    raise exception 'EXPECTED_VERSION_REQUIRED' using errcode = '22023';
+  end if;
+  perform public.chores_assert_chore_fields(
+    v_title, v_description, p_workload_points, p_start_date, p_recurrence_pattern);
+
+  select household_id into v_household from public.chores where id = p_chore_id;
+  if v_household is null then
+    raise exception 'CHORE_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select * into v_chore from public.chores where id = p_chore_id for update;
+
+  if v_chore.archived_at is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
+  end if;
+  if v_chore.updated_at <> p_expected_updated_at then
+    raise exception 'STALE_CHORE' using errcode = 'P0001';
+  end if;
+  if p_assignee_id is not null and not exists (
+       select 1 from public.household_members
+        where household_id = v_household and user_id = p_assignee_id) then
+    raise exception 'ASSIGNEE_NOT_A_MEMBER' using errcode = '23503';
+  end if;
+
+  v_reschedule := v_chore.recurrence_pattern = 'one-time' and p_recurrence_pattern = 'one-time';
+  v_is_admin := public.is_household_admin(v_household);
+
+  for v_row in
+    select * from public.chore_assignments
+     where chore_id = v_chore.id and completed_date is null and retired_date is null
+     order by due_date
+     for update
+  loop
+    v_due := case when v_reschedule then p_start_date else v_row.due_date end;
+    if v_row.assignee_id is distinct from p_assignee_id
+       and v_row.assignee_id is not null
+       and v_row.assignee_id <> auth.uid()
+       and not v_is_admin then
+      raise exception 'NOT_AUTHORISED_REALLOCATION' using errcode = '42501';
+    end if;
+    if p_assignee_id is not null
+       and public.chores_member_excluded_on(v_household, p_assignee_id, v_due) then
+      raise exception 'ASSIGNEE_UNAVAILABLE' using errcode = '22023';
+    end if;
+  end loop;
+
+  update public.chores
+     set title = v_title,
+         description = v_description,
+         workload_points = p_workload_points,
+         start_date = p_start_date,
+         recurrence_pattern = p_recurrence_pattern
+   where id = v_chore.id;
+
+  update public.chore_assignments
+     set assignee_id = p_assignee_id,
+         workload_points = p_workload_points,
+         due_date = case when v_reschedule then p_start_date else due_date end
+   where chore_id = v_chore.id and completed_date is null and retired_date is null;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- assign_chore_occurrence (serves assignOccurrence and applyAllocation)
+-- ---------------------------------------------------------------------------
+-- One permanent record per occurrence: updates the existing open record in
+-- place, or creates it on first assignment. Completed/retired occurrences are
+-- refused. The caller MUST provide the last-seen assignee; NULL explicitly
+-- means "I saw it unassigned". The value is compared with the locked row on
+-- every call (stale-write protection). Reallocating ANOTHER member's open occurrence
+-- requires owner/admin. A date that is not an occurrence of the current
+-- recurrence is accepted only when its record already exists (an earlier,
+-- validated commitment kept after a recurrence edit, as in the client).
+create function public.assign_chore_occurrence(
+  p_chore_id uuid,
+  p_due_date date,
+  p_assignee_id uuid,
+  p_expected_assignee_id uuid,
+  p_source text default 'manual')
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_chore public.chores;
+  v_row public.chore_assignments;
+  v_exists boolean;
+  v_current uuid;
+  v_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_due_date is null or p_assignee_id is null
+     or p_source is null or p_source not in ('manual', 'automatic') then
+    raise exception 'INVALID_ASSIGNMENT' using errcode = '22023';
+  end if;
+
+  select household_id into v_household from public.chores where id = p_chore_id;
+  if v_household is null then
+    raise exception 'CHORE_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select * into v_chore from public.chores where id = p_chore_id for update;
+  if v_chore.archived_at is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
+  end if;
+
+  select * into v_row from public.chore_assignments
+   where chore_id = v_chore.id and due_date = p_due_date
+   for update;
+  v_exists := found;
+
+  if v_exists then
+    if v_row.completed_date is not null then
+      raise exception 'ALREADY_COMPLETED' using errcode = 'P0003';
+    end if;
+    if v_row.retired_date is not null then
+      raise exception 'OCCURRENCE_RETIRED' using errcode = '55000';
+    end if;
+    v_current := v_row.assignee_id;
+  else
+    v_current := null;
+  end if;
+
+  if v_current is distinct from p_expected_assignee_id then
+    raise exception 'STALE_ASSIGNMENT' using errcode = 'P0001';
+  end if;
+  if not v_exists
+     and not public.chores_occurs_on(v_chore.start_date, v_chore.recurrence_pattern, p_due_date) then
+    raise exception 'NOT_AN_OCCURRENCE' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.household_members
+                  where household_id = v_household and user_id = p_assignee_id) then
+    raise exception 'ASSIGNEE_NOT_A_MEMBER' using errcode = '23503';
+  end if;
+  if public.chores_member_excluded_on(v_household, p_assignee_id, p_due_date) then
+    raise exception 'ASSIGNEE_UNAVAILABLE' using errcode = '22023';
+  end if;
+  if v_current is not null and v_current <> p_assignee_id and v_current <> auth.uid()
+     and not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED_REALLOCATION' using errcode = '42501';
+  end if;
+
+  if v_exists then
+    update public.chore_assignments
+       set assignee_id = p_assignee_id,
+           workload_points = v_chore.workload_points,
+           source = p_source
+     where id = v_row.id;
+    return v_row.id;
+  end if;
+
+  insert into public.chore_assignments
+    (household_id, chore_id, due_date, assignee_id, workload_points, source, created_by)
+  values
+    (v_household, v_chore.id, p_due_date, p_assignee_id, v_chore.workload_points, p_source, auth.uid())
+  on conflict (chore_id, due_date) do nothing
+  returning id into v_id;
+  if v_id is null then
+    -- Unreachable while the household lock is held; defensive only.
+    raise exception 'STALE_ASSIGNMENT' using errcode = 'P0001';
+  end if;
+  return v_id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- complete_chore_assignment
+-- ---------------------------------------------------------------------------
+-- Assignee only. Exactly-once: a second completion raises P0003 and changes
+-- nothing. The completion date is generated server-side in Asia/Kuala_Lumpur;
+-- the client sends no date. credited_member_id fixes the attribution.
+create function public.complete_chore_assignment(p_assignment_id uuid)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_chore_id uuid;
+  v_archived timestamptz;
+  v_row public.chore_assignments;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id, chore_id into v_household, v_chore_id
+    from public.chore_assignments where id = p_assignment_id;
+  if v_household is null then
+    raise exception 'ASSIGNMENT_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select archived_at into v_archived from public.chores where id = v_chore_id for share;
+  select * into v_row from public.chore_assignments where id = p_assignment_id for update;
+
+  if v_row.completed_date is not null then
+    raise exception 'ALREADY_COMPLETED' using errcode = 'P0003';
+  end if;
+  if v_row.retired_date is not null or v_archived is not null then
+    raise exception 'CHORE_ARCHIVED' using errcode = '55000';
+  end if;
+  if v_row.assignee_id is distinct from auth.uid() then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+
+  update public.chore_assignments
+     set completed_date = public.chores_today_myt(),
+         completed_at = now(),
+         credited_member_id = v_row.assignee_id
+   where id = v_row.id;
+  return v_row.workload_points;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- get_chore_contribution_totals
+-- ---------------------------------------------------------------------------
+-- All-time totals for the household, independent of any client load window.
+-- Completed points are grouped by credited_member_id, so FORMER members'
+-- history stays included; outstanding points cover open, assigned rows.
+create function public.get_chore_contribution_totals(p_household_id uuid)
+returns table (member_id uuid, completed_count integer, completed_points integer, outstanding_points integer)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_household_id is null or not public.is_household_member(p_household_id) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  return query
+  with done as (
+    select a.credited_member_id as uid,
+           count(*)::integer as cnt,
+           coalesce(sum(a.workload_points), 0)::integer as pts
+      from public.chore_assignments a
+     where a.household_id = p_household_id and a.completed_date is not null
+     group by a.credited_member_id
+  ), open_work as (
+    select a.assignee_id as uid,
+           coalesce(sum(a.workload_points), 0)::integer as pts
+      from public.chore_assignments a
+     where a.household_id = p_household_id
+       and a.completed_date is null and a.retired_date is null
+       and a.assignee_id is not null
+     group by a.assignee_id
+  )
+  select coalesce(d.uid, o.uid), coalesce(d.cnt, 0), coalesce(d.pts, 0), coalesce(o.pts, 0)
+    from done d
+    full join open_work o on o.uid = d.uid
+   order by 1;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Privileges: helpers are internal; RPCs are callable by authenticated only.
+-- ---------------------------------------------------------------------------
+
+revoke all on function public.chores_lock_household(uuid) from public, anon, authenticated;
+revoke all on function public.chores_occurs_on(date, text, date) from public, anon, authenticated;
+revoke all on function public.chores_member_excluded_on(uuid, uuid, date) from public, anon, authenticated;
+revoke all on function public.chores_today_myt() from public, anon, authenticated;
+revoke all on function public.chores_clean_text(text) from public, anon, authenticated;
+revoke all on function public.chores_assert_chore_fields(text, text, integer, date, text) from public, anon, authenticated;
+
+revoke all on function public.create_chore(uuid, text, text, integer, date, text, uuid) from public, anon, authenticated;
+revoke all on function public.update_chore(uuid, text, text, integer, date, text, uuid, timestamptz) from public, anon, authenticated;
+revoke all on function public.assign_chore_occurrence(uuid, date, uuid, uuid, text) from public, anon, authenticated;
+revoke all on function public.complete_chore_assignment(uuid) from public, anon, authenticated;
+revoke all on function public.get_chore_contribution_totals(uuid) from public, anon, authenticated;
+
+grant execute on function
+  public.create_chore(uuid, text, text, integer, date, text, uuid),
+  public.update_chore(uuid, text, text, integer, date, text, uuid, timestamptz),
+  public.assign_chore_occurrence(uuid, date, uuid, uuid, text),
+  public.complete_chore_assignment(uuid),
+  public.get_chore_contribution_totals(uuid)
+to authenticated;
+
+
+-- MIGRATION 00022_chores_rpc_availability.sql
+-- Homi migration 00022: Chores availability / Student Lifestyle Mode RPCs
+-- (Developer 03). Depends on 00020 (chore_availability) and 00021
+-- (chores_lock_household, chores_clean_text).
+--
+-- State machine:
+--   submit:   -> pending                         (the member, for themselves)
+--   decide:   pending -> approved | rejected     (owner/admin)
+--   withdraw: pending | approved -> withdrawn    (the requesting member)
+--   revoke:   approved -> revoked                (owner/admin)
+-- Lock order: household (+ membership re-check) -> availability row.
+-- Approval never reassigns existing open occurrences; it affects later
+-- assignments (server-side exclusion check in 00021).
+
+-- ---------------------------------------------------------------------------
+-- submit_availability
+-- ---------------------------------------------------------------------------
+-- Mode NULL = legacy time away (excluded). 'other' requires a reason; for the
+-- named modes the reason is an optional note (max 120 characters).
+create function public.submit_availability(
+  p_household_id uuid,
+  p_start_date date,
+  p_end_date date,
+  p_mode text,
+  p_reason text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_reason text := public.chores_clean_text(p_reason);
+  v_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_household_id is null then
+    raise exception 'INVALID_HOUSEHOLD' using errcode = '22023';
+  end if;
+  if p_start_date is null or p_end_date is null or p_end_date < p_start_date then
+    raise exception 'INVALID_AVAILABILITY_DATES' using errcode = '22023';
+  end if;
+  if p_mode is not null
+     and p_mode not in ('exam', 'assignment', 'semester-break', 'away', 'other') then
+    raise exception 'INVALID_LIFESTYLE_MODE' using errcode = '22023';
+  end if;
+  if v_reason is not null and char_length(v_reason) > 120 then
+    raise exception 'INVALID_AVAILABILITY_REASON' using errcode = '22023';
+  end if;
+  if p_mode = 'other' and v_reason is null then
+    raise exception 'AVAILABILITY_REASON_REQUIRED' using errcode = '22023';
+  end if;
+
+  perform public.chores_lock_household(p_household_id);
+
+  insert into public.chore_availability
+    (household_id, member_id, start_date, end_date, mode, reason)
+  values
+    (p_household_id, auth.uid(), p_start_date, p_end_date, p_mode, v_reason)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- decide_availability (owner/admin; pending only)
+-- ---------------------------------------------------------------------------
+create function public.decide_availability(p_availability_id uuid, p_approve boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_row public.chore_availability;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  if p_approve is null then
+    raise exception 'INVALID_DECISION' using errcode = '22023';
+  end if;
+  select household_id into v_household from public.chore_availability where id = p_availability_id;
+  if v_household is null then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  if not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  select * into v_row from public.chore_availability where id = p_availability_id for update;
+  if not found then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if v_row.status <> 'pending' then
+    raise exception 'AVAILABILITY_NOT_PENDING' using errcode = '55000';
+  end if;
+
+  update public.chore_availability
+     set status = case when p_approve then 'approved' else 'rejected' end,
+         decided_by = auth.uid(),
+         decided_at = now()
+   where id = v_row.id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- withdraw_availability (the requesting member; pending or approved)
+-- ---------------------------------------------------------------------------
+-- Idempotent when already withdrawn. decided_by/decided_at keep the original
+-- admin decision (if any).
+create function public.withdraw_availability(p_availability_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_row public.chore_availability;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id into v_household from public.chore_availability where id = p_availability_id;
+  if v_household is null then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  select * into v_row from public.chore_availability where id = p_availability_id for update;
+  if not found then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if v_row.member_id <> auth.uid() then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  if v_row.status = 'withdrawn' then
+    return;
+  end if;
+  if v_row.status not in ('pending', 'approved') then
+    raise exception 'AVAILABILITY_NOT_ACTIVE' using errcode = '55000';
+  end if;
+
+  update public.chore_availability set status = 'withdrawn' where id = v_row.id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- revoke_availability (owner/admin; approved only)
+-- ---------------------------------------------------------------------------
+-- Idempotent when already revoked.
+create function public.revoke_availability(p_availability_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_row public.chore_availability;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id into v_household from public.chore_availability where id = p_availability_id;
+  if v_household is null then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  if not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  select * into v_row from public.chore_availability where id = p_availability_id for update;
+  if not found then
+    raise exception 'AVAILABILITY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if v_row.status = 'revoked' then
+    return;
+  end if;
+  if v_row.status <> 'approved' then
+    raise exception 'AVAILABILITY_NOT_APPROVED' using errcode = '55000';
+  end if;
+
+  update public.chore_availability
+     set status = 'revoked', decided_by = auth.uid(), decided_at = now()
+   where id = v_row.id;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Privileges
+-- ---------------------------------------------------------------------------
+
+revoke all on function public.submit_availability(uuid, date, date, text, text) from public, anon, authenticated;
+revoke all on function public.decide_availability(uuid, boolean) from public, anon, authenticated;
+revoke all on function public.withdraw_availability(uuid) from public, anon, authenticated;
+revoke all on function public.revoke_availability(uuid) from public, anon, authenticated;
+
+grant execute on function
+  public.submit_availability(uuid, date, date, text, text),
+  public.decide_availability(uuid, boolean),
+  public.withdraw_availability(uuid),
+  public.revoke_availability(uuid)
+to authenticated;
+
+
+-- MIGRATION 00023_chores_archive.sql
+-- Homi migration 00023: Chores soft archive (Developer 03).
+-- Depends on 00020 (tables, chores_guard) and 00021 (chores_lock_household,
+-- chores_today_myt). Soft archive only; there is no delete RPC.
+
+-- ---------------------------------------------------------------------------
+-- archive_chore (owner/admin)
+-- ---------------------------------------------------------------------------
+-- One-way and idempotent: an already archived chore returns 0. Retires every
+-- OPEN occurrence (retired_date = today in MYT) and then archives the chore,
+-- in one transaction. Completed history is untouched. Lock order: household
+-- (+ membership re-check) -> chore -> open occurrences ordered by due_date.
+-- Returns the number of occurrences retired.
+create function public.archive_chore(p_chore_id uuid)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_household uuid;
+  v_chore public.chores;
+  v_retired integer;
+begin
+  if auth.uid() is null then
+    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';
+  end if;
+  select household_id into v_household from public.chores where id = p_chore_id;
+  if v_household is null then
+    raise exception 'CHORE_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  perform public.chores_lock_household(v_household);
+  if not public.is_household_admin(v_household) then
+    raise exception 'NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  select * into v_chore from public.chores where id = p_chore_id for update;
+  if v_chore.archived_at is not null then
+    return 0;
+  end if;
+
+  perform 1 from public.chore_assignments
+   where chore_id = v_chore.id and completed_date is null and retired_date is null
+   order by due_date
+   for update;
+
+  -- Retire first: chores_guard makes an archived chore immutable afterwards.
+  update public.chore_assignments
+     set retired_date = public.chores_today_myt()
+   where chore_id = v_chore.id and completed_date is null and retired_date is null;
+  get diagnostics v_retired = row_count;
+
+  update public.chores
+     set archived_at = now(), archived_by = auth.uid()
+   where id = v_chore.id;
+  return v_retired;
+end $$;
+
+revoke all on function public.archive_chore(uuid) from public, anon, authenticated;
+grant execute on function public.archive_chore(uuid) to authenticated;
+
 COMMIT;

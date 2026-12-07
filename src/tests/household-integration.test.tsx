@@ -106,6 +106,8 @@ describe('Household setup integration through the shared provider (mocked Supaba
     expect(router.state.location.pathname).toBe('/household/setup')
     const rpcCalls = mock.rpc.mock.calls.filter((c) => c[0] === 'create_household').length
     expect(rpcCalls).toBe(1)
+    // A failed refresh must not continue into switchHousehold (another query).
+    expect(membershipQueries).toBe(2)
   })
 
   it('invitation data clears immediately when the active household changes', async () => {

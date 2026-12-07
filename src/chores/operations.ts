@@ -504,6 +504,11 @@ export function createChore(
   if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
+  // C2 guard. Only excluded lifestyle modes block; reduced-load modes keep
+  // the member eligible, matching manual assignment and allocation.
+  if (draft.assigneeId !== null && isExcludedOn(
+    state.availability.filter((a) => a.memberId === draft.assigneeId), draft.dueDate,
+  )) return { ok: false, message: 'That member is unavailable on this date.' }
   const chore: Chore = {
     id: newIds.choreId,
     title: draft.title.trim(),
@@ -591,6 +596,18 @@ export function updateChore(
   // A one-time task has only one occurrence, so changing its date moves its
   // open assignment with it. Completed history is immutable.
   const rescheduleOneTime = chore.recurrence.pattern === 'one-time' && draft.recurrencePattern === 'one-time'
+  // Editing is also an assignment operation. Validate every retained open
+  // occurrence, including dates that differ from the definition's start.
+  // Only excluded lifestyle modes block (see createChore).
+  const assigneePeriods = draft.assigneeId === null
+    ? []
+    : state.availability.filter((a) => a.memberId === draft.assigneeId)
+  if (draft.assigneeId !== null && state.assignments.some((assignment) =>
+    assignment.choreId === choreId && isAssignmentOpen(assignment) &&
+    isExcludedOn(assigneePeriods, rescheduleOneTime ? draft.dueDate : assignment.dueDate),
+  )) {
+    return { ok: false, message: 'That member is unavailable on an assignment date.' }
+  }
   const assignments = state.assignments.map((a) =>
     a.choreId === choreId && isAssignmentOpen(a)
       ? {
@@ -858,6 +875,8 @@ export function requestExchange(
     }
     wanted = requested.assignment
   }
+  const exclusionError = getExchangeExclusionError(state, targetMemberId, assignment, state.currentUserId, wanted)
+  if (exclusionError !== null) return { ok: false, message: exclusionError }
   const exchange: ChoreExchange = {
     id: exchangeId,
     requesterId: state.currentUserId,
@@ -908,6 +927,28 @@ export function cancelExchange(state: ChoresState, exchangeId: string): ChoresMu
     return { ok: false, message: 'Only the requester can cancel this exchange.' }
   }
   return { ok: true, next: withExchangeStatus(state, exchangeId, 'cancelled') }
+}
+
+/**
+ * An exchange moves chores between members, so it follows the same lifestyle
+ * rule as assignment: a member in an EXCLUDED period on the due date cannot
+ * receive the chore. Reduced-load periods do not block.
+ */
+function getExchangeExclusionError(
+  state: ChoresState,
+  targetMemberId: string,
+  offered: ChoreAssignment,
+  requesterId: string,
+  wanted: ChoreAssignment | null,
+): string | null {
+  const periodsOf = (memberId: string) => state.availability.filter((a) => a.memberId === memberId)
+  if (isExcludedOn(periodsOf(targetMemberId), offered.dueDate)) {
+    return `${memberName(state, targetMemberId)} is unavailable on that date.`
+  }
+  if (wanted !== null && isExcludedOn(periodsOf(requesterId), wanted.dueDate)) {
+    return `${memberName(state, requesterId)} is unavailable on the date of the requested chore.`
+  }
+  return null
 }
 
 function withExchangeStatus(state: ChoresState, exchangeId: string, status: ChoreExchange['status']): ChoresState {
@@ -963,6 +1004,13 @@ function decideExchange(
   if (!isExchangeStillValid(state, exchange)) {
     return { ok: true, next: withExchangeStatus(state, exchangeId, 'expired') }
   }
+  // Availability may have been approved after the offer was made.
+  const offered = state.assignments.find((a) => a.id === exchange.requesterAssignmentId)!
+  const wanted = exchange.targetAssignmentId === undefined
+    ? null
+    : state.assignments.find((a) => a.id === exchange.targetAssignmentId)!
+  const exclusionError = getExchangeExclusionError(state, exchange.targetMemberId, offered, exchange.requesterId, wanted)
+  if (exclusionError !== null) return { ok: false, message: exclusionError }
   const assignments = state.assignments.map((a) => {
     if (a.id === exchange.requesterAssignmentId) return { ...a, assigneeId: exchange.targetMemberId }
     if (a.id === exchange.targetAssignmentId) return { ...a, assigneeId: exchange.requesterId }

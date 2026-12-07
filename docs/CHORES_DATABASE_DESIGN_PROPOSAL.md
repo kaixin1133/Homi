@@ -1,8 +1,10 @@
+> Historical proposal (revision 2, Developer 03). It is superseded for the current SQL implementation: migrations 00020–00023 now exist in `main` (not deployed). See [the current database contract](CHORES_CURRENT_DATABASE_CONTRACT.md); do not deploy from this proposal.
+
 # Chores database design proposal (00020–00029) — revision 2
 
-**Status: DESIGN PROPOSAL ONLY.** Nothing here is created, deployed or executed. No SQL
-migration files exist for Chores. This revision applies Developer 01's schema review
-decisions (2026-12-06) and is resubmitted for approval.
+**Status: HISTORICAL DESIGN PROPOSAL.** The approved subset was implemented as migrations
+00020–00023 (in `main`, not deployed); the current contract document is authoritative. This revision applied Developer 01's schema review
+decisions (2026-12-06).
 
 Inputs: Developer 01's review; the deployed Core migrations `supabase/migrations/00001–00007`.
 Their helper signatures, lock pattern, grant pattern and error codes are reused here

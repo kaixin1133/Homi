@@ -1,8 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import ChoresPreview from '../dev/previews/ChoresPreview'
+import { getGreeting } from '../pages/home/greeting'
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-07T01:00:00Z'))
+})
+afterEach(() => vi.useRealTimers())
 
 // The preview shell mounts the single Chores demo provider; the demo
 // household is anchored at 2026-12-03 with Ben (member-2) signed in.
@@ -55,9 +62,9 @@ describe('App shell and navigation', () => {
 describe('Home screen', () => {
   it('greets the current member with a time-based greeting and date', () => {
     renderPreview()
-    expect(screen.getByText(/^(Good morning|Good afternoon|Good evening), Ben$/)).toBeInTheDocument()
-    // Date line like "Saturday 5 Dec" (real system date in MYT; en-MY omits the comma).
-    expect(screen.getByText(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) \d{1,2} \w{3}$/)).toBeInTheDocument()
+    expect(screen.getByText('Good morning, Ben')).toBeInTheDocument()
+    // ICU versions differ in comma punctuation; the MYT calendar date must match.
+    expect(screen.getByText(/^Monday,? 7 Dec$/)).toBeInTheDocument()
   })
 
   it('shows the today card with a completion summary and chore rows', () => {
@@ -98,5 +105,15 @@ describe('Home screen', () => {
     expect(screen.getAllByText('Shared bills are coming soon').length).toBeGreaterThan(0)
     expect(screen.getAllByText('House notes are coming soon').length).toBeGreaterThan(0)
     expect(screen.queryByText(/no authentication session/i)).not.toBeInTheDocument()
+  })
+})
+
+describe('MYT greeting boundaries', () => {
+  it.each([
+    ['2026-12-07T03:59:00Z', 'Good morning'],
+    ['2026-12-07T04:00:00Z', 'Good afternoon'],
+    ['2026-12-07T10:00:00Z', 'Good evening'],
+  ])('uses Malaysian time for %s', (iso, expected) => {
+    expect(getGreeting(new Date(iso))).toBe(expected)
   })
 })

@@ -90,7 +90,7 @@ export function createMockSupabase(options: { configured?: boolean } = {}) {
         emit('SIGNED_IN')
         return { data: { user: currentUser, session }, error: null }
       }),
-      signOut: vi.fn(async () => {
+      signOut: vi.fn(async (): Promise<{ error: { message: string } | null }> => {
         currentUser = null
         emit('SIGNED_OUT')
         return { error: null }

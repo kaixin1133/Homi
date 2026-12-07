@@ -25,7 +25,8 @@ import type { AvailabilityDraft } from './operations'
  *   NEVER membership ids.
  * - `scope.currentUserId` is useAuth().currentUser.id.
  *
- * No implementation persists data yet; the session-local implementation
+ * No implementation persists data yet (migrations 00020–00023 exist but are
+ * not deployed); the session-local implementation
  * (sessionLocalChoresRepository.ts) is clearly labelled as such.
  */
 

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Copy, Ban } from 'lucide-react'
 import { Button, Card, PageHeader, SelectInput, TextInput, StatusIndicator, LoadingIndicator, EmptyState } from '../components/ui'
 import { useAuth } from '../auth'
 import { useActiveHousehold } from '../household/useActiveHousehold'
+import { useHouseholdOperation } from '../household/useHouseholdOperation'
 import {
   createInvitation,
   fetchInvitations,
@@ -21,6 +22,12 @@ import { formatDate, formatDateTime } from '../utils/datetime'
  * immediately when the household or identity changes.
  */
 export function InvitationsPage() {
+  const { currentUser } = useAuth()
+  const { scopeGeneration, activeHouseholdId, status } = useActiveHousehold()
+  return <InvitationsContent key={`${currentUser?.id}:${scopeGeneration}:${status}:${activeHouseholdId}`} />
+}
+
+function InvitationsContent() {
   const { authLoading } = useAuth()
   const { memberships, activeHouseholdId, status, role, switchHousehold, refreshMemberships } = useActiveHousehold()
   const [invitations, setInvitations] = useState<HouseholdInvitationRecord[] | null>(null)
@@ -32,6 +39,26 @@ export function InvitationsPage() {
   const [copiedCode, setCopiedCode] = useState<string | null>(null)
 
   const [revokingId, setRevokingId] = useState<string | null>(null)
+  const [revokeError, setRevokeError] = useState<{ invitationId: string; message: string } | null>(null)
+  const beginOperation = useHouseholdOperation()
+  const listRevision = useRef(0)
+
+  const loadInvitations = useCallback(async () => {
+    if (!activeHouseholdId || status !== 'ready') return
+    const current = beginOperation(activeHouseholdId)
+    if (!current()) return
+    const request = ++listRevision.current
+    try {
+      const rows = await fetchInvitations(activeHouseholdId)
+      if (!current() || listRevision.current !== request) return
+      setInvitations(rows)
+      setInvitationsError(null)
+    } catch (error) {
+      if (!current() || listRevision.current !== request) return
+      setInvitations(null)
+      setInvitationsError(isHouseholdServiceError(error) ? error.message : 'Could not load invitations. Please try again.')
+    }
+  }, [activeHouseholdId, status, beginOperation])
 
   // Households the caller can manage invitations for (verified memberships).
   const manageable = memberships.filter((m) => m.role === 'owner' || m.role === 'admin')
@@ -39,70 +66,63 @@ export function InvitationsPage() {
   // Load invitations for the ACTIVE household from the shared context.
   // Cleared immediately when the active household or identity changes.
   useEffect(() => {
-    const hid = activeHouseholdId
-    const load = async () => {
-      if (!hid) {
-        setInvitations(null)
-        setInvitationsError(null)
-        return
-      }
-      try {
-        const rows = await fetchInvitations(hid)
-        setInvitations(rows)
-        setInvitationsError(null)
-      } catch (error) {
-        setInvitations(null)
-        setInvitationsError(isHouseholdServiceError(error) ? error.message : 'Could not load invitations. Please try again.')
-      }
-    }
-    void load()
-  }, [activeHouseholdId])
+    void Promise.resolve().then(loadInvitations)
+    return () => { listRevision.current += 1 }
+  }, [loadInvitations])
 
   async function handleCreate() {
-    if (creating || !activeHouseholdId) return
+    const current = beginOperation(activeHouseholdId ?? undefined)
+    if (creating || !activeHouseholdId || !current()) return
     setCreateError(null)
     setCreatedCode(null)
     setCopiedCode(null)
     setCreating(true)
     try {
       const code = await createInvitation({ householdId: activeHouseholdId })
+      if (!current()) return
       setCreatedCode(code)
       // Refresh the list for this household.
-      const rows = await fetchInvitations(activeHouseholdId)
-      setInvitations(rows)
+      await loadInvitations()
     } catch (error) {
+      if (!current()) return
       setCreateError(isHouseholdServiceError(error) ? error.message : 'Something went wrong. Please try again.')
     } finally {
-      setCreating(false)
+      if (current()) setCreating(false)
     }
   }
 
   async function handleCopy(code: string) {
+    const current = beginOperation(activeHouseholdId ?? undefined)
+    if (!activeHouseholdId || !current()) return
     setCopiedCode(null)
     try {
       await navigator.clipboard.writeText(code)
-      setCopiedCode(code)
+      if (current()) setCopiedCode(code)
     } catch {
-      setCopiedCode(null)
+      if (current()) setCopiedCode(null)
     }
   }
 
   async function handleRevoke(invitationId: string) {
-    if (revokingId) return
+    const current = beginOperation(activeHouseholdId ?? undefined)
+    if (revokingId || !activeHouseholdId || !current()) return
     setRevokingId(invitationId)
     try {
       await revokeInvitation({ invitationId })
-    } catch {
-      // Refresh anyway so the true row state is shown.
+      if (current()) setRevokeError(previous => previous?.invitationId === invitationId ? null : previous)
+    } catch (error) {
+      if (current()) setRevokeError({ invitationId,
+        message: isHouseholdServiceError(error) ? error.message : 'Could not revoke invitation. Refresh before trying again.' })
     } finally {
-      if (activeHouseholdId) {
-        try { setInvitations(await fetchInvitations(activeHouseholdId)) } catch { /* list state kept */ }
+      if (current()) {
+        await loadInvitations()
+        if (current()) setRevokingId(null)
       }
-      setRevokingId(null)
     }
   }
 
   async function handleSwitch(householdId: string) {
+    if (!activeHouseholdId || !beginOperation(activeHouseholdId)()) return
     // Selection stays in the shared context; data clears via the effect.
     await switchHousehold(householdId)
   }
@@ -196,6 +216,7 @@ export function InvitationsPage() {
           <div className="flex flex-col gap-3">
             <p className="text-sm font-semibold text-forest">Existing invitations</p>
             {invitationsError && <p role="alert" className="text-sm text-red-700">{invitationsError}</p>}
+            {revokeError && <p role="alert" className="text-sm text-red-700">{revokeError.message}</p>}
             {invitations === null && !invitationsError && <LoadingIndicator label="Loading invitations…" />}
             {invitations && invitations.length === 0 && (
               <p className="text-sm text-forest/60">No invitations yet for this household.</p>

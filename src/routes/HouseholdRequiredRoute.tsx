@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Navigate, useLocation, Link } from 'react-router-dom'
 import { Button, Card, LoadingIndicator } from '../components/ui'
 import { useActiveHousehold } from '../household/useActiveHousehold'
@@ -21,7 +21,7 @@ export interface HouseholdRequiredRouteProps {
  * - ready: render children with a validated active household.
  */
 export function HouseholdRequiredRoute({ children }: HouseholdRequiredRouteProps) {
-  const { status, refreshMemberships } = useActiveHousehold()
+  const { status, refreshMemberships, scopeGeneration } = useActiveHousehold()
   const location = useLocation()
 
   if (status === 'auth-loading' || status === 'loading' || status === 'household-loading') {
@@ -60,5 +60,5 @@ export function HouseholdRequiredRoute({ children }: HouseholdRequiredRouteProps
     return <Navigate to="/household/setup" replace />
   }
 
-  return <>{children}</>
+  return <Fragment key={scopeGeneration}>{children}</Fragment>
 }

@@ -1,8 +1,9 @@
 # Chores data requirements for the future Supabase schema
 
-Status: **requirements only. Nothing here is implemented in the database, deployed, or
-approved.** Reserved migration range: **00020–00029** (see docs/SHARED_CONTRACTS.md).
-Migrations need Developer 01's approval, and no SQL files exist yet.
+Status: **historical requirements.** The approved subset is implemented as migrations
+00020–00023 (in `main`, not deployed); see `docs/CHORES_CURRENT_DATABASE_CONTRACT.md`,
+which is authoritative. Lifestyle mode and Chore Exchange are not yet in the schema.
+Reserved migration range: **00020–00029** (see docs/SHARED_CONTRACTS.md).
 
 This revision applies Developer 01's schema review (2026-12-06). It lists what the Chores
 module (Developer 03) requires from the database. The concrete design that satisfies these
