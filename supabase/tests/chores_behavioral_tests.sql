@@ -340,6 +340,34 @@ select pg_temp.chores_check(
   (select count(*) from public.chores) + (select count(*) from public.chore_assignments) + (select count(*) from public.chore_availability_visible) = 0,
   'outsider sees no Chores rows');
 select pg_temp.chores_expect_error(format('select * from public.get_chore_contribution_totals(%L::uuid)', current_setting('t.h')), '42501', 'NOT_AUTHORISED');
+-- Outsider (X, member of no household holding these rows) is denied on EVERY
+-- write RPC, not only create_chore: each one locks the household and requires
+-- membership before touching a row. These pin the cross-household write
+-- boundary for the non-exchange RPCs (exchange coverage is in
+-- chores_exchange_behavioral_tests.sql).
+select pg_temp.chores_expect_error(format(
+  'select public.update_chore(%L::uuid, ''Dishes'', null, 1, date ''2026-12-07'', ''weekly'', null, now())',
+  current_setting('t.c')), '42501', 'NOT_AUTHORISED');
+select pg_temp.chores_expect_error(format(
+  'select public.assign_chore_occurrence(%L::uuid, date ''2026-12-21'', %L::uuid, null)',
+  current_setting('t.c'), '20000000-0000-0000-0000-00000000000b'), '42501', 'NOT_AUTHORISED');
+select pg_temp.chores_expect_error(format(
+  'select public.complete_chore_assignment(%L::uuid)', current_setting('t.a14')), '42501', 'NOT_AUTHORISED');
+select pg_temp.chores_expect_error(format(
+  'select public.archive_chore(%L::uuid)', current_setting('t.c')), '42501', 'NOT_AUTHORISED');
+select pg_temp.chores_expect_error(format(
+  'select public.submit_availability(%L::uuid, date ''2026-12-20'', date ''2026-12-21'', null, null)',
+  current_setting('t.h')), '42501', 'NOT_AUTHORISED');
+-- Availability RPCs resolve the request row FIRST (it is invisible to an
+-- outsider through RLS), so the outsider gets NOT_FOUND — equally secure:
+-- no household data is revealed and no state can change. update/assign/
+-- complete/archive/submit lock the household first and yield NOT_AUTHORISED.
+select pg_temp.chores_expect_error(format(
+  'select public.decide_availability(%L::uuid, true)', current_setting('t.away')), 'P0002', 'AVAILABILITY_NOT_FOUND');
+select pg_temp.chores_expect_error(format(
+  'select public.withdraw_availability(%L::uuid)', current_setting('t.away')), 'P0002', 'AVAILABILITY_NOT_FOUND');
+select pg_temp.chores_expect_error(format(
+  'select public.revoke_availability(%L::uuid)', current_setting('t.away')), 'P0002', 'AVAILABILITY_NOT_FOUND');
 set local role anon;
 select pg_temp.chores_expect_error('select * from public.chores', '42501');
 reset role;
