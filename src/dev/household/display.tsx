@@ -15,19 +15,20 @@ import {
 
 export function StockStatusBadge({ quantity, minimumStock }: { quantity: number; minimumStock: number }) {
   const meta = resolveStockStatus(quantity, minimumStock)
-  return <StatusIndicator tone={meta.tone}>{meta.label}</StatusIndicator>
+  return <StatusIndicator tone={meta.tone} icon={meta.statusIcon}>{meta.label}</StatusIndicator>
 }
 
 export function RequestStatusBadge({ status }: { status: keyof typeof REQUEST_STATUS_META }) {
-  return <StatusIndicator tone={REQUEST_STATUS_META[status].tone}>{REQUEST_STATUS_META[status].label}</StatusIndicator>
+  return <StatusIndicator tone={REQUEST_STATUS_META[status].tone} icon={REQUEST_STATUS_META[status].statusIcon}>{REQUEST_STATUS_META[status].label}</StatusIndicator>
 }
 
 export function IssueStatusBadge({ status }: { status: keyof typeof ISSUE_STATUS_META }) {
-  return <StatusIndicator tone={ISSUE_STATUS_META[status].tone}>{ISSUE_STATUS_META[status].label}</StatusIndicator>
+  return <StatusIndicator tone={ISSUE_STATUS_META[status].tone} icon={ISSUE_STATUS_META[status].statusIcon}>{ISSUE_STATUS_META[status].label}</StatusIndicator>
 }
 
 export function IssuePriorityBadge({ priority }: { priority: keyof typeof ISSUE_PRIORITY_META }) {
-  return <StatusIndicator tone={ISSUE_PRIORITY_META[priority].tone}>{ISSUE_PRIORITY_META[priority].label}</StatusIndicator>
+  const meta = ISSUE_PRIORITY_META[priority]
+  return <StatusIndicator tone={meta.tone} icon={priority === 'urgent' || priority === 'high' ? 'warning' : 'dot'}>{meta.label}</StatusIndicator>
 }
 
 export function MemberName({ userId, suffix = ' (demo)' }: { userId: string; suffix?: string }) {
