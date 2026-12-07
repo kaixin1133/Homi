@@ -9,7 +9,8 @@
     "supabase/migrations/00020_chores_schema.sql",
     "supabase/migrations/00021_chores_rpc_core.sql",
     "supabase/migrations/00022_chores_rpc_availability.sql",
-    "supabase/migrations/00023_chores_archive.sql"
+    "supabase/migrations/00023_chores_archive.sql",
+    "supabase/migrations/00024_chores_exchange.sql"
   ],
   "files": [
     {
@@ -73,8 +74,12 @@
       "sha256": "f61b1a7feceb9ec6c300d48f45add8d3c9f48073c73090ee139540227311e642"
     },
     {
+      "path": "supabase/migrations/00024_chores_exchange.sql",
+      "sha256": "c02a7d1b7be925614e29db91c4b77fb35c3d0f03f9bfbd8079d3190ac139dd91"
+    },
+    {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "0d35434533d6b76f879c6f0005d75d7292b1e815e55ae962b28889c362681aa7"
+      "sha256": "ce7ea0fe43fc746c42329f6b11aa9445f1f362d71f36372b3783f4d313116b24"
     }
   ]
 }

@@ -1,7 +1,9 @@
 # Chore Exchange persistence proposal (C4, Module 09)
 
-**Status: DESIGN PROPOSAL ONLY (Developer 03, 2026-12-07), revision 3.** No migration file,
-manifest entry, bundle change, SQL execution or deployment is part of this document. The SQL
+**Status: APPROVED DESIGN (Developer 03, 2026-12-07), revision 3.** Developer 01 approved the
+implementation, which is `supabase/migrations/00024_chores_exchange.sql` on
+`feature/chores-exchange-persistence`. It is **not deployed**. This document itself contains no
+executable migration. The SQL
 below is illustrative design text for review. Decisions E1–E6 were made by Developer 01
 (2026-12-07). Developer 01 accepted the C4 architecture in principle after revision 2, subject
 to the revision 3 corrections. Migration 00024 still needs a separate authorisation before it is

@@ -1,7 +1,8 @@
 # Migration 00024 implementation plan: Chore Exchange persistence (C4)
 
-**Status: PLAN ONLY (Developer 03, 2026-12-07).** No migration SQL file exists. The manifest, the
-database bundle and migrations 00020–00023 are unchanged. Nothing is executed or deployed. The
+**Status: IMPLEMENTED, NOT DEPLOYED (Developer 03, 2026-12-07).** Gate 1 was approved by
+Developer 01, and this plan is implemented on `feature/chores-exchange-persistence`. Migrations
+00020–00023 are unchanged, 00024 is listed as not deployed, and nothing ran on Supabase. The
 design is [CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md](CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md)
 (revision 3, including Developer 01's corrections in `3981f7e`). Developer 01 accepted its architecture and decisions E1–E6. Section references
 below (§n) point to that proposal.

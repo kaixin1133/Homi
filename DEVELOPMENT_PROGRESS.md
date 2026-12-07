@@ -1,15 +1,46 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Chore Exchange persistence: migration 00024 implemented, NOT deployed (Developer 03, 2026-12-07)
+
+Approved by Developer 01 (gate 1 of the implementation plan). Branch `feature/chores-exchange-persistence` from `main` `eb5cc6a`, with the approved docs branch merged in. Draft PR for review; not merged, not deployed.
+
+- New `supabase/migrations/00024_chores_exchange.sql`, all 17 planned objects:
+  - the E1 unique key `chore_assignments (id, household_id)`;
+  - the `chore_exchanges` table with composite household FKs, check constraints and four indexes (two partial unique indexes on pending offers);
+  - the guard and `updated_at` triggers;
+  - the departure-expiry trigger on `household_members`;
+  - the RPCs `request_`, `accept_`, `reject_` and `cancel_chore_exchange`;
+  - participant-only RLS (E2) and privileges.
+
+  The header records that E1 supersedes the historical 00020 statement. 00020–00023 are byte-identical to `main`.
+- Tests:
+  - New `supabase/tests/chores_exchange_behavioral_tests.sql` (B01–B22, single-session, rolled back). B19 injects a genuine failure in the second assignment update.
+  - `scripts/validate-postgresql.mjs` gains races R01–R17. They use `lock_timeout` probes for cross-household isolation and `pg_blocking_pids`/`pg_locks` checks for the E6 locking protocol.
+  - New static block S01–S14 in `src/tests/migrations.test.ts`.
+- Validator portability (test infrastructure only):
+  - Windows and macOS are both supported;
+  - PostgreSQL is found through `HOMI_PG_BIN` or `PATH`;
+  - the cluster lives under the OS temp directory (`HOMI_PG_TMP` overrides);
+  - existing validation is unchanged.
+- Existing tests adapted, not weakened:
+  - The SQL catalogue assertion `EXCHANGE_TABLE_MUST_NOT_EXIST` in `chores_behavioral_tests.sql` contradicts E1 once 00024 exists. It now requires `chore_exchanges` to have RLS and no client writes.
+  - The static test "keeps Chore Exchange out of 00020-00029" was renamed to "00020-00023". Its assertion (over 00020–00023) is unchanged.
+- Manifest lists 00024 under `notDeployed` with its SHA-256. Bundle regenerated (16 migrations). README Chores section updated.
+- Results (local disposable PostgreSQL 17.12, macOS, 2026-12-07):
+  - B01–B22 and R01–R17 pass on the individual-migration database and on the bundle database; schema dumps are equal. All earlier Core/Chores behavioural scripts and races still pass.
+  - Mutation check: three deliberately planted bugs (update order, missing household pre-check, missing cross-side duplicate check) were each detected, then reverted.
+- Nothing was run against hosted Supabase. Deployment is not authorised.
+
 ## Chore Exchange persistence proposal (Developer 03, 2026-12-07)
 
-Docs only, approved by Developer 01; branch `docs/chores-exchange-persistence` from `main` `eb5cc6a`.
+Docs only, approved by Developer 01; branch `docs/chores-exchange-persistence` from `main` `eb5cc6a`. Implemented in 00024 (entry above).
 
-- New `docs/CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md` (C4): proposed 00024 `chore_exchanges` table, request/accept/reject/cancel RPCs, stale-offer and departure expiry, hand-over and swap transactions, excluded-mode checks, duplicate prevention, lock order, rollback, RLS and a test plan. Decisions E1–E6 await Developer 01.
+- New `docs/CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md` (C4): proposed 00024 `chore_exchanges` table, request/accept/reject/cancel RPCs, stale-offer and departure expiry, hand-over and swap transactions, excluded-mode checks, duplicate prevention, lock order, rollback, RLS and a test plan. Decisions E1–E6 were later made by Developer 01 (revision 2) and approved for implementation after revision 3.
 - `docs/CHORES_SCHEMA_REQUIREMENTS.md` status corrected: Lifestyle Mode schema is already in 00020; 00020–00023 are not deployed; Chore Exchange needs the separate proposal.
 - Revision 2 (Developer 01 review): `chore_exchanges_set_updated_at` trigger defined; wanted assignment's household checked before any row lock (prevents cross-household deadlock); guard vs RPC responsibilities separated; E1–E6 recorded as decided (E2 participants-only reads); test plan extended with cross-household, concurrency, direct-write, atomic-swap, timestamp and membership-removal cases.
 - Revision 3 (Developer 01 final review of `ff5f9ad`, architecture and E1–E6 accepted in principle): §8.4 aligned with §4.1 (guard = immutability and lifecycle; RPCs = authorisation, business rules, atomic transfer); test 19 now injects a genuine failure during the second assignment update, separate from the exclusion-before-mutation test; `get_chore_contribution_totals` reclassified as a lock-free read; departure locking guarantee limited to Core `manage_household_member`.
 - New `docs/CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md`: approval gates, files to change, object inventory, RPC signatures, RLS and grants, error mapping, and executable test inventory (behavioural B01–B22, multi-session R01–R17, static S01–S14).
-- No migration file, manifest, bundle, SQL execution or deployment. PR #14 branch untouched at `e26c45a`.
+- The proposal branch itself contained no migration file, manifest, bundle, SQL execution or deployment. PR #14 branch untouched at `e26c45a`.
 
 ## Reviewed module integration candidate (2026-12-07)
 

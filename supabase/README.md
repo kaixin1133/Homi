@@ -56,9 +56,9 @@ Finance schema changes are present in the generated fresh-install bundle and man
 
 The Finance proposal is not approved for deployment. Before any hosted execution, run the complete local PostgreSQL validation against a disposable cluster, including payment impersonation denial, overpayment races, allocation reconciliation, payment deletion/status recalculation, and RLS checks for two unrelated households. Do not run the fresh-install bundle on the existing managed Supabase project.
 
-## Chores migrations 00020–00023 — authored for review, NOT deployed
+## Chores migrations 00020–00024 — authored for review, NOT deployed
 
-Developer 03 authored these from the approved Chores design (Revision 2 final, decisions D1–D3 approved by Developer 01). **They have not been executed on Supabase and are not authorised for deployment.** Chore Exchange is excluded, and 00024–00029 stay reserved. Everything above this section describes the deployed Core (00001–00007) and is unchanged.
+Developer 03 authored 00020–00023 from the approved Chores design (Revision 2 final, decisions D1–D3 approved by Developer 01), and 00024 from the approved Chore Exchange design (C4 revision 3, decisions E1–E6 approved by Developer 01). **None of them has been executed on Supabase, and none is authorised for deployment.** The 00020 header's statement that Chore Exchange is not part of 00020–00029 is historical; decision E1 places it in 00024. 00025–00029 stay reserved. Everything above this section describes the deployed Core (00001–00007) and is unchanged.
 
 | File | Contents |
 |---|---|
@@ -66,6 +66,7 @@ Developer 03 authored these from the approved Chores design (Revision 2 final, d
 | 00021_chores_rpc_core.sql | Internal helpers (`chores_lock_household`, `chores_occurs_on`, `chores_member_excluded_on`, `chores_today_myt`, `chores_clean_text`, `chores_assert_chore_fields`), plus RPCs `create_chore`, `update_chore`, `assign_chore_occurrence`, `complete_chore_assignment` and `get_chore_contribution_totals` |
 | 00022_chores_rpc_availability.sql | `submit_availability`, `decide_availability`, `withdraw_availability`, `revoke_availability` |
 | 00023_chores_archive.sql | `archive_chore` (soft archive; retires open occurrences) |
+| 00024_chores_exchange.sql | Table `chore_exchanges` (composite household FKs onto a new additive `chore_assignments (id, household_id)` unique key, partial unique indexes for pending offers), guard and `updated_at` triggers, the departure-expiry trigger on `household_members`, participant-only RLS, and RPCs `request_chore_exchange`, `accept_chore_exchange`, `reject_chore_exchange`, `cancel_chore_exchange`. Design: `docs/CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md`. |
 
 Key rules:
 - **One permanent record per occurrence:** `UNIQUE (chore_id, due_date)`. Reassignment updates the open record in place.
@@ -77,10 +78,11 @@ Key rules:
 - **Person columns** store auth user ids without `profiles` FKs (D3), so completed history survives departure and future account deletion.
 - **Availability privacy:** all household members can read dates, mode and status through `chore_availability_visible`; only the requester and owners/admins see the free-text reason. Direct SELECT on `chore_availability` is revoked.
 - **The availability FK** references the existing Core `unique (household_id, user_id)` with `ON DELETE CASCADE`. No Core constraint or Core migration is modified.
+- **Chore Exchange (00024):** only the current assignee offers an open occurrence; only the target accepts or rejects; only the requester cancels. Acceptance moves both owners in one transaction, or returns `'expired'` (committed, nothing moved) when a captured fact changed. An excluded mode at acceptance raises `ASSIGNEE_UNAVAILABLE` and leaves the offer pending. An occurrence is in at most one pending exchange, on either side. Removal through `manage_household_member` expires the member's pending exchanges. Only participants read exchange rows. Privileged roles must not write `chore_exchanges` or `chore_assignments` directly; the guard does not enforce RPC rules.
 
-**For a future authorised deployment on the existing project,** apply only 00020–00023, in order, never the fresh-install bundle. The bundle (`deploy_fresh_database.sql`) was regenerated to include them, for fresh-install and local testing only.
+**For a future authorised deployment on the existing project,** apply only 00020–00024, in order, never the fresh-install bundle. The bundle (`deploy_fresh_database.sql`) was regenerated to include them, for fresh-install and local testing only.
 
-**Local evidence:** `supabase/tests/chores_behavioral_tests.sql` runs after `tests/local_bootstrap.sql` and all migrations on a disposable database, and rolls back. It is single-session. `scripts/validate-postgresql.mjs` now runs six multi-session Chores races: assignment/departure, assignment/availability approval and completion/archive, each in both lock orders. The new race coverage is not yet executed or claimed as passing evidence; run the validator on a disposable local PostgreSQL cluster before deployment.
+**Local evidence:** `supabase/tests/chores_behavioral_tests.sql` and `supabase/tests/chores_exchange_behavioral_tests.sql` (cases B01–B22) run after `tests/local_bootstrap.sql` and all migrations on a disposable database, and roll back. They are single-session. `scripts/validate-postgresql.mjs` also runs six multi-session Chores races (assignment/departure, assignment/availability approval and completion/archive, each in both lock orders) and the Chore Exchange races R01–R17. The validator runs on Windows and macOS: it finds PostgreSQL through `HOMI_PG_BIN` or `PATH`, and creates its disposable cluster under the OS temporary directory (`HOMI_PG_TMP` overrides). Developer 03 ran it on 2026-12-07 with PostgreSQL 17.12 on macOS, and it passed for both the individual migrations and the bundle, including schema-dump equality. This is local evidence only; nothing was run on Supabase.
 
 ## Schema and identities
 
