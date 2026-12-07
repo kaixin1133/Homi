@@ -114,3 +114,16 @@ A targeted read-only comparison of repository migrations 00010–00013 against h
 
 These are confirmed catalog/source differences. They do not identify who made the changes or when. Do not attempt to make either side match the other by guessing. Preserve the hosted data and obtain a schema-only export plus the exact SQL/change provenance before preparing a forward-only reconciliation migration. Do not edit the historical 00010–00013 files in place.
 
+
+
+## Supabase security/performance advisor snapshot — 8 December 2026
+
+The Supabase project issue checks completed successfully for security, performance and health categories. The warning-level snapshot included:
+
+- **Auth configuration:** leaked-password protection is disabled. Enable it in Supabase Auth password-security settings after product-owner confirmation; no Auth configuration was changed during this inspection.
+- **SECURITY DEFINER RPCs:** 15 functions in the exposed `public` schema are executable by `authenticated`. Several are intended application operations (household invitation, membership, Finance writes, and helper RPCs), so the linter warning is not by itself proof of an exploit. Review each function's authorization checks, fixed search path, schema qualification, and whether direct RPC execution is part of the intended API. The Finance functions `record_finance_payment`, `delete_finance_payment`, `update_finance_payment`, `update_finance_expense_allocations`, `update_finance_bill_allocations`, and `is_finance_household_member` are among the affected functions.
+- **RLS performance:** five policies on Finance/Core tables re-evaluate auth/current-setting expressions per row; the linter recommends scalar subquery wrapping where semantically correct.
+- **Multiple permissive policies:** two allocation tables have overlapping authenticated SELECT policies. Review for redundant policy evaluation; do not merge policies without proving equivalent semantics.
+
+No policy, function, Auth setting, or database object was changed. These warnings are a review queue, not an instruction to indiscriminately revoke expected application RPCs. The complete issue output should be rechecked after any approved schema change.
+
