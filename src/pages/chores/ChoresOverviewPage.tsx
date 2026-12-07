@@ -608,10 +608,9 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
 }
 
 /**
- * Chores view — demo-data UI over the Prompt 03 core logic. Renders inside
- * an existing ChoresPageProvider (see ChoresOverviewPage / the preview shell).
- * The production /chores page (ChoresPage.tsx) reuses this view with the
- * household-context state source.
+ * Shared Chores view. The development preview supplies demo state through
+ * ChoresPageProvider; the production /chores page supplies the household-
+ * scoped repository adapter through the same provider contract.
  */
 export function ChoresOverviewView() {
   return <ChoresOverviewInner />
