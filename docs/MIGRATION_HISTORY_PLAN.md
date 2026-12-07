@@ -1,5 +1,32 @@
 # Prepared migration-history adoption — not executed
 
+## New read-only hosted findings — 8 December 2026 (STOP / reconcile before adoption)
+
+A fresh read-only inspection of the connected Supabase project **Homi** (PostgreSQL 17.12, `ap-northeast-1`) found additional schema state that was not represented by the previous seven-migration-only adoption narrative.
+
+Observed directly:
+
+- Supabase's migration-list API returned an empty application migration list.
+- `to_regclass('supabase_migrations.schema_migrations')` returned NULL; the standard Supabase CLI application migration ledger relation is absent.
+- Relations named `auth.schema_migrations`, `realtime.schema_migrations` and `storage.migrations` exist in their respective managed schemas. Do not mistake these subsystem relations for the missing application migration ledger.
+- All seven Finance relations currently exist in `public`: `finance_expenses`, `finance_expense_allocations`, `finance_utility_bills`, `finance_utility_bill_participants`, `finance_utility_bill_allocations`, `finance_payments` and `finance_budgets`. All seven have RLS enabled.
+- These Finance relations contain non-zero row counts (4 expenses, 4 expense allocations, 2 utility bills, 2 bill participants, 2 bill allocations, 1 payment and 5 budgets). No row contents were read, modified or deleted.
+- Finance RPCs and trigger/helper functions also exist, including `record_finance_payment`.
+- The hosted `record_finance_payment` identity signature has eight arguments and includes `p_idempotency_key uuid`. The current repository migration `00013_finance_budgets_and_rpc.sql` defines a seven-argument signature ending at `p_note text`. This is a concrete source-to-hosted signature discrepancy.
+- The Chores relations `chores`, `chore_assignments`, `chore_availability`, `chore_availability_visible` and `chore_exchanges` remain absent.
+
+Interpretation and required response:
+
+1. The earlier statement that only 00001–00007 were manually deployed is not sufficient to describe the current hosted schema. Finance objects and user data are present even though the repository manifest still lists 00010–00013 as not deployed.
+2. The Finance objects may have been created by a later manual deployment or by separately applied SQL; their provenance and exact source identity are not established by this read-only inspection.
+3. Do **not** mark 00010–00013 applied, replay them, drop/recreate them, alter their functions, or clean their data as part of Chores deployment preparation.
+4. Do **not** proceed with the earlier seven-version ledger-repair procedure until the Finance objects, their data, the eight-argument payment RPC and the actual deployed SQL provenance have been reconciled against immutable repository sources.
+5. Preserve all hosted Finance data. No table rows or schema objects were changed during this inspection.
+6. Chores 00020–00024 remain absent and undeployed. Their deployment remains blocked until a complete, reviewed application migration baseline and safe ledger adoption plan exist.
+
+This is a **read-only observation**, not a determination that any Finance feature is safe, correct or production-accepted. It is a newly discovered migration-history/schema-drift blocker. Obtain a schema-only backup/export and investigate source provenance before any metadata repair or DDL.
+
+
 This is a future metadata-only operation requiring separate explicit authorisation. Seven migrations were manually deployed as the reviewed bundle. Missing hosted history does not mean an empty schema. Do not replay DDL, run reset, perform an unreviewed pull/push, rename applied sources or manually INSERT fabricated ledger rows.
 
 ## Required tooling pin and version verification
