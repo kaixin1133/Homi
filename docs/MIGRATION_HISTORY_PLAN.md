@@ -127,3 +127,37 @@ The Supabase project issue checks completed successfully for security, performan
 
 No policy, function, Auth setting, or database object was changed. These warnings are a review queue, not an instruction to indiscriminately revoke expected application RPCs. The complete issue output should be rechecked after any approved schema change.
 
+
+
+## Backup prerequisite — Homi Free plan (8 December 2026)
+
+The connected Supabase organization reports the Homi project is on the **Free** plan. Supabase's current backup documentation states that automatic daily database backups are provided for Pro, Team and Enterprise projects; Free projects should maintain manual exports. Therefore, no daily restore point is assumed available for this project.
+
+Before any migration-ledger repair, ACL remediation or Chores DDL:
+
+1. In the Supabase Dashboard, confirm the project reference is `fftzeorgratpytjdntiw` and open **Connect** to obtain the database connection details. Do not paste the database password or connection URI into GitHub, ChatGPT, Codex prompts, logs or committed files.
+2. In a trusted local Windows environment, use the pinned/verified Supabase CLI and Docker Desktop to create a logical export using `supabase db dump`. The CLI's dump command filters Supabase-managed schemas; do not substitute a raw whole-project `pg_dump` and assume the same filtering.
+3. Produce separate role, public-schema and public-data exports. Store them outside the repository in an access-controlled backup folder. Record the CLI version, export time, project reference, file sizes and SHA-256 checksums. Do not commit the exports.
+4. Inspect the schema export for the exact hosted Finance table, index, policy, trigger and function definitions. Inspect the public-data export only locally; do not upload personal or household data into GitHub.
+5. Confirm the files are non-empty and can be read/inspected. A dump file existing is not equivalent to a tested restore. If practical, restore to an isolated disposable PostgreSQL 17 database and verify schema/data counts before authorising production changes.
+6. Preserve a separate copy of the exports and keep the existing hosted project untouched until the reconciliation plan is independently reviewed.
+
+Suggested command shape (run locally, substitute the connection URI privately, and keep all outputs outside the repository):
+
+~~~powershell
+supabase --version
+docker info
+supabase db dump --db-url "<PRIVATE_CONNECTION_URI>" -f "C:\Homi-backups\roles.sql" --role-only
+supabase db dump --db-url "<PRIVATE_CONNECTION_URI>" -f "C:\Homi-backups\public-schema.sql" --schema public
+supabase db dump --db-url "<PRIVATE_CONNECTION_URI>" -f "C:\Homi-backups\public-data.sql" --schema public --data-only --use-copy
+~~~
+
+The command syntax must first be confirmed against the installed, pinned CLI's `supabase db dump --help`. Do not put the URI literally in a saved script or shell history. Use a secure local credential method appropriate to the installed CLI; if it cannot avoid exposing the URI in process arguments, use a secure terminal session and clear the session afterwards.
+
+Supabase documentation:
+- [Database Backups](https://supabase.com/docs/guides/platform/backups)
+- [Backup and Restore using the CLI](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore)
+- [Supabase CLI db dump](https://supabase.com/docs/reference/cli/supabase-db-dump)
+
+**Current status:** backup export NOT obtained; no hosted restore point or export has been verified in this session. The Free-plan finding is why the backup step is an external operator prerequisite, not something the database connector can complete.
+
