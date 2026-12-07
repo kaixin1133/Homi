@@ -125,10 +125,18 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
     // response superseded by a local mutation does not clobber it.
     setState({ ...ops.emptyChoresState(scope), members: scopedMembers })
     void (async () => {
-      const snapshot = await repository.load(scope, memberViews)
-      if (generation.current !== generationAtSwitch) return // superseded scope
-      if (localRevision.current !== revisionAtLoad) return // superseded by a local mutation
-      setState((prev) => ({ ...prev, ...snapshot }))
+      try {
+        const snapshot = await repository.load(scope, memberViews)
+        if (generation.current !== generationAtSwitch) return // superseded scope
+        if (localRevision.current !== revisionAtLoad) return // superseded by a local mutation
+        setState((prev) => ({ ...prev, ...snapshot }))
+      } catch {
+        // Fail closed; a failed initial load must not produce an unhandled rejection.
+        // A visible retry/error state is required before production activation.
+        if (generation.current !== generationAtSwitch) return
+        if (localRevision.current !== revisionAtLoad) return
+        setState({ ...ops.emptyChoresState(scope), members: scopedMembers })
+      }
     })()
     // scopedMembers intentionally not a dependency: this effect must re-run
     // only on identity/household change; member list refreshes are handled
@@ -220,7 +228,7 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
       )
       if (!result.ok) return result
       if (!await reconcileIfCurrent(scope)) return { ok: false, message: 'Your household changed or chores could not refresh — this view is no longer active.' }
-      return { ok: true, awardedPoints: outcome.awardedPoints }
+      return { ok: true, awardedPoints: result.awardedPoints }
     },
     [state, currentScope, repository, reconcileIfCurrent],
   )

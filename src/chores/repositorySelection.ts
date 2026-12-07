@@ -22,7 +22,8 @@ import type { ChoresRepository } from './repository-types'
  */
 
 const DEV_SUPABASE_ADAPTER_FLAG =
-  import.meta.env.VITE_CHORES_SUPABASE_ADAPTER === '1' || import.meta.env.VITE_CHORES_SUPABASE_ADAPTER === 'true'
+  import.meta.env.DEV &&
+  (import.meta.env.VITE_CHORES_SUPABASE_ADAPTER === '1' || import.meta.env.VITE_CHORES_SUPABASE_ADAPTER === 'true')
 
 export function createChoresRepositoryForEnvironment(): ChoresRepository {
   if (DEV_SUPABASE_ADAPTER_FLAG) {

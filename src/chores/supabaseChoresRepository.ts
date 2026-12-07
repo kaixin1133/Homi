@@ -239,6 +239,7 @@ async function callRpc<T>(fn: string, args: Record<string, unknown>): Promise<T>
 
 export function createSupabaseChoresRepository(): ChoresRepository {
   let loadedScope: ChoresScope | null = null
+  let loadGeneration = 0
   /** The last LOADED snapshot — the observed state the expected versions come from. */
   let snapshot: ChoresSnapshot | null = null
 
@@ -283,6 +284,9 @@ export function createSupabaseChoresRepository(): ChoresRepository {
     kind: 'supabase',
 
     async load(scope: ChoresScope): Promise<ChoresSnapshot> {
+      const generation = ++loadGeneration
+      loadedScope = null
+      snapshot = null
       const supabase = requireClient()
       const householdId = scope.householdId
 
@@ -298,14 +302,16 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       // A failed or superseded read must not open the mutation gate; the
       // loaded snapshot becomes the OBSERVED state all expected versions
       // come from.
-      loadedScope = scope
-      snapshot = {
+      if (generation !== loadGeneration) throw new Error('Chores load superseded')
+      const nextSnapshot = {
         chores: ((choresRes.data ?? []) as unknown as ChoreRow[]).map(toChore),
         assignments: ((assignmentsRes.data ?? []) as unknown as AssignmentRow[]).map(toAssignment),
         availability: ((availabilityRes.data ?? []) as unknown as AvailabilityRow[]).map(toAvailability),
         exchanges: ((exchangesRes.data ?? []) as unknown as ExchangeRow[]).map(toExchange),
       }
-      return snapshot
+      snapshot = nextSnapshot
+      loadedScope = scope
+      return nextSnapshot
     },
 
     async contributionTotals(scope): Promise<ChoresTotalsResult> {

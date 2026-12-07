@@ -25,9 +25,8 @@ import type { AvailabilityDraft } from './operations'
  *   NEVER membership ids.
  * - `scope.currentUserId` is useAuth().currentUser.id.
  *
- * No implementation persists data yet (migrations 00020–00023 exist but are
- * not deployed); the session-local implementation
- * (sessionLocalChoresRepository.ts) is clearly labelled as such.
+ * The production default is session-local pending hosted deployment of
+ * migrations 00020–00024 and explicit activation approval.
  */
 
 /** Snapshot of a member's display identity for assignee labels. */
@@ -62,7 +61,7 @@ export interface ChoresSnapshot {
   chores: Chore[]
   assignments: ChoreAssignment[]
   availability: DemoAvailability[]
-  /** Chore exchange requests (Module 09, Phase 5 — session-local only). */
+  /** Chore exchange requests (Module 09, Phase 5). */
   exchanges: ChoreExchange[]
 }
 
@@ -114,8 +113,8 @@ export async function runRepositoryMutation<Result extends ChoresMutationResult 
    * - `expectedUpdatedAt` (when given) is the chore row version the caller
    *   SAW when they loaded the edit form — never a fresh reread: the value
    *   the user based their change on is the one compared server-side.
-   * - Chore Exchange methods are SESSION-LOCAL ONLY: excluded from migrations
-   *   00020–00029; a separate database proposal will follow.
+   * - Chore Exchange persistence is defined by migration 00024; production
+   *   remains session-local until deployment and activation are approved.
    */
 export interface ChoresRepository {
   /** Human-readable label for docs/tests (e.g. "demo", "session-local"). */
@@ -198,7 +197,7 @@ export interface ChoresRepository {
   revokeAvailability(scope: ChoresScope, availabilityId: string): Promise<ChoresMutationResult>
 
   /**
-   * SESSION-LOCAL ONLY (no migration authorised). The assignee offers an open assignment to another member (Module 09):
+   * The assignee offers an open assignment to another member (Module 09):
    * a hand-over, or a swap when `targetAssignmentId` (one of the target's
    * open chores) is given.
    */
