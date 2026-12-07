@@ -3,7 +3,7 @@
 **Status: PLAN ONLY (Developer 03, 2026-12-07).** No migration SQL file exists. The manifest, the
 database bundle and migrations 00020–00023 are unchanged. Nothing is executed or deployed. The
 design is [CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md](CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md)
-(revision 3). Developer 01 accepted its architecture and decisions E1–E6. Section references
+(revision 3, including Developer 01's corrections in `3981f7e`). Developer 01 accepted its architecture and decisions E1–E6. Section references
 below (§n) point to that proposal.
 
 Gates, in order. Each needs Developer 01's separate approval:
@@ -229,15 +229,16 @@ member X. There are open, completed and retired assignments and an archived chor
 | B16 | 13 | RLS: requester and target see the row; O, A, M3 and X see nothing; `anon` → permission denied | As stated |
 | B17 | 15 | Swap wanting an H2 assignment | `ASSIGNMENT_NOT_FOUND`; nothing inserted |
 | B18 | 18 | As `authenticated` and `anon`: direct insert, update (including `status = 'accepted'`) and delete on `chore_exchanges` and `chore_assignments` | `42501` permission denied |
-| B19 | 19 | **Fault injection on the second update.** Create a test-only schema `homi_test` with a trigger function. Attach it as a `before update` trigger on `chore_assignments`, firing when `new.id = wanted` and `assignee_id` changes. It checks that the offered row already has the target as assignee, then raises `TEST_FAULT_SECOND_UPDATE` (`P0001`). Otherwise it raises `TEST_FAULT_WRONG_ORDER`. Accept a valid swap. | `TEST_FAULT_SECOND_UPDATE`; both rows keep their original owners and `updated_at`; the exchange is `pending` with null `decided_*`; trigger and schema dropped afterwards (all inside the rolled-back transaction) |
+| B19 | 19 | **Fault injection on the second update.** Create a test-only schema `homi_test` with a trigger function. Attach it as a `before update` trigger on `chore_assignments`, firing when `new.id = wanted` and `assignee_id` changes. It checks that the offered row already has the target as assignee, then raises `TEST_FAULT_SECOND_UPDATE` (`P0001`). Otherwise it raises `TEST_FAULT_WRONG_ORDER`. Accept a valid swap. | `TEST_FAULT_SECOND_UPDATE`; both rows keep their original owners and `updated_at`; the exchange is `pending` with null `decided_*`; then the trigger and schema are dropped and the same swap is accepted successfully (all inside the rolled-back transaction) |
 | B20 | 21 | Removal with exchanges between other members also pending | Only exchanges involving the departed member expire |
 | B21 | — | Hand-over with a null wanted id; captured facts match the rows at request time; `requested_date = chores_today_myt()` | As stated |
 | B22 | — | Constraint shape: direct owner insert with requester = target, or a swap with missing captured facts | Check-constraint violation (`23514`) |
 
 ### 7.2 Multi-session: `scripts/validate-postgresql.mjs`
 
-These use `choresRace` (first session holds via `pg_sleep(1)`), plus the new helpers `holdLocks`
-and the `lock_timeout = '200ms'` probe. Every case also asserts no `40P01`.
+These use `choresRace` (first session holds via `pg_sleep(1)`), plus the new helpers `holdLocks`,
+a `lock_timeout = '200ms'` probe (R09, R10, R15) and a `pg_blocking_pids` / `pg_locks` wait check
+(R12–R14, as in the proposal's test 22). Every case also asserts no `40P01`.
 
 | ID | §12 | Race | Expected |
 |---|---|---|---|
@@ -252,9 +253,9 @@ and the `lock_timeout = '200ms'` probe. Every case also asserts no `40P01`.
 | R09 | 15 | `holdLocks` holds H2's household row and the wanted row; an H1 request wanting that row runs with `lock_timeout` | `ASSIGNMENT_NOT_FOUND`, **not** `55P03` |
 | R10 | 16 | Mirror of R09 (an H2 request wanting an H1 row), plus both cross-household requests started together | Both `ASSIGNMENT_NOT_FOUND`; no `55P03`, no `40P01` |
 | R11 | 20 | Request committed; then accept, reject, cancel, stale expiry and departure expiry, each in a later committed transaction | `updated_at` > `created_at`; `created_at`, `requested_date` and captured facts unchanged |
-| R12 | 22 | Each 00021–00023 write path holds the H1 lock in session 1; session 2 calls an exchange RPC with `lock_timeout` | `55P03` for every path (it waited on the household lock) |
-| R13 | 22 | Each exchange RPC holds the lock; session 2 calls `create_chore` with `lock_timeout` | `55P03` |
-| R14 | 22 | `manage_household_member` removal holds the lock (sleep after the delete); session 2 calls an exchange RPC with `lock_timeout` | `55P03` |
+| R12 | 22 | Each 00021–00023 write path holds the H1 lock in session 1; session 2 calls an exchange RPC | `pg_blocking_pids` of session 2 contains session 1, with a `pg_locks` wait on the household row; after release, session 2's expected outcome |
+| R13 | 22 | Each exchange RPC holds the lock; session 2 calls `create_chore` | Session 2 blocked by session 1 (`pg_blocking_pids`); succeeds after release |
+| R14 | 22 | `manage_household_member` removal holds the lock (sleep after the delete); session 2 calls an exchange RPC. Never a direct privileged DELETE | Session 2 blocked by session 1; after release, the exchange is already `expired` (`EXCHANGE_NOT_PENDING`) |
 | R15 | 22, R3 | `holdLocks` holds the H1 household row; session 2 calls `get_chore_contribution_totals` with `lock_timeout` | Succeeds: a read path that takes no lock |
 | R16 | 19 | Committed-data check after B19's scenario run as a real transaction: fault trigger installed, accept fails, session ends | A fresh session sees both original owners and a pending exchange |
 | R17 | 14 | Two accepts of the same exchange (double click) | One `'accepted'`; the other `EXCHANGE_NOT_PENDING`; each assignment moved once |

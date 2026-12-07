@@ -8,13 +8,15 @@ to the revision 3 corrections. Migration 00024 still needs a separate authorisat
 authored. The implementation plan is in
 [CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md](CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md).
 
-Revision 3 applies Developer 01's final review of `ff5f9ad`:
-- C4-R1: §8.4 now matches §4.1. The guard enforces immutability and lifecycle transitions; the
-  RPCs enforce authorisation, business rules and the atomic assignment transfer.
-- C4-R2: test 19 now injects a genuine failure during the second assignment update. The
+Revision 3 applies Developer 01's final review of `ff5f9ad`. It merges Developer 01's own
+corrections (`3981f7e`) with Developer 03's:
+- C4-R1: §8.4 now matches §4.1. The guard enforces immutable fields and permitted lifecycle
+  transitions; the RPCs enforce authorisation, business rules and atomic assignment transfers.
+- C4-R2: test 19 injects a genuine failure during the second assignment update. The
   exclusion-before-mutation check stays as a separate test (10).
-- C4-R3: `get_chore_contribution_totals` is classified as a read that takes no lock (§8.1). The
-  departure locking guarantee is limited to the supported Core removal operation (§4.2, §8.1).
+- C4-R3: `get_chore_contribution_totals` is classified as a read-only path that takes no lock
+  (§8.1). The departure locking guarantee is limited to the supported Core removal operation
+  (§4.2, §8.1).
 
 Revision 2 applied Developer 01's review:
 - the `updated_at` trigger is defined (§3);
@@ -172,21 +174,17 @@ unchanged. The design prevents that as follows:
 **`household_members_expire_chore_exchanges`** (after delete on `household_members`, security
 definer, empty search path). It is a new trigger; the D1 trigger in 00020 is not modified.
 - `perform 1 from public.households where id = old.household_id for update;` This is a no-op on
-  the supported removal path, Core `manage_household_member` (00007), which locks the household
-  before the membership row. That keeps the household-first order. Application roles have no
-  direct `DELETE` on `household_members` (revoked in 00007), so this is the only removal path
-  clients can use.
-- **Scope of the locking guarantee:** the household-first guarantee covers removals made through
-  `manage_household_member` only. A privileged direct `DELETE` on `household_members` (table
-  owner, `service_role`, dashboard SQL) locks the membership row before the trigger takes the
-  household lock. That is the reverse order, so deadlock freedom is not guaranteed for it. The
-  trigger still expires the departed member's pending exchanges in the same transaction. Removing
-  members through `manage_household_member` only is an operational rule, the same one that
-  already applies to the D1 trigger in 00020.
+  the supported Core removal path (`manage_household_member` already holds the lock).
+  Application roles have no direct `DELETE` on `household_members` (revoked in 00007), so this
+  is the only removal path clients can use. Arbitrary privileged DELETE statements may acquire
+  membership locks first and are outside this locking guarantee. The trigger still expires the
+  departed member's pending exchanges in their transaction. Removing members only through
+  `manage_household_member` is an operational rule, as it already is for the D1 trigger in 00020.
 - `update public.chore_exchanges set status = 'expired', decided_date = chores_today_myt(),
   decided_at = now() where household_id = old.household_id and status = 'pending' and
   (requester_id = old.user_id or target_member_id = old.user_id);`
-- It raises nothing of its own and cannot block the removal. Its name sorts before
+- It introduces no intentional business-rule rejection of removal. Unexpected SQL or trigger
+  failures can still abort the transaction; test successful removal explicitly. Its name sorts before
   `household_members_release_chores`, so it fires first. The order does not matter, because the
   two triggers touch different tables.
 
@@ -324,26 +322,22 @@ lock first (checked against `main` `eb5cc6a`). This is the condition attached to
 | 00021 `create_chore`, `update_chore`, `assign_chore_occurrence`, `complete_chore_assignment` | Yes, `chores_lock_household` |
 | 00022 `submit_availability`, `decide_availability`, `withdraw_availability`, `revoke_availability` | Yes, `chores_lock_household` |
 | 00023 `archive_chore` | Yes, `chores_lock_household` |
-| 00020 D1 trigger `chores_release_departed_member` | Yes, when fired by Core `manage_household_member`, which already holds the lock (see the scope note below) |
+| 00020 D1 trigger `chores_release_departed_member` | Yes, when fired by Core `manage_household_member`, which already holds the lock (scope: §4.2) |
 | 00024 `request_`, `accept_`, `reject_`, `cancel_chore_exchange` | Yes, `chores_lock_household` |
-| 00024 trigger `household_members_expire_chore_exchanges` | Yes, when fired by Core `manage_household_member`, which already holds the lock (see the scope note below) |
+| 00024 trigger `household_members_expire_chore_exchanges` | Yes, when fired by Core `manage_household_member`, which already holds the lock (scope: §4.2) |
 
 Read paths take **no** lock and are not part of the E6 condition:
 
 | Read path | Behaviour |
 |---|---|
-| 00021 `get_chore_contribution_totals` | `stable` function: membership check with `is_household_member`, then one `select` over `chore_assignments`. It takes no household or row lock, so it cannot block or deadlock a writer. It sees only committed data, from one statement snapshot. |
+| 00021 `get_chore_contribution_totals` | STABLE: checks membership with `is_household_member`, then aggregates `chore_assignments` without acquiring the household row lock. It is not a write path, so it is excluded from the write-lock inventory and waiting assertions. |
 | Direct `select` on `chores`, `chore_assignments`, `chore_exchanges` (RLS) and the `chore_availability_visible` view | Plain reads, no locks beyond the usual snapshot. |
 
-No write path locks a row in a household whose lock it does not hold: §5.2 step 5 checks the
-wanted assignment's household before locking it. So no exchange path can deadlock with another
-Chores path, with a request in another household, or with a membership removal made through
-`manage_household_member`. Any future write path on these tables must follow the same protocol.
-
-**Scope note on membership departure:** the departure guarantees above apply to the supported
-Core removal operation `manage_household_member`, the only path open to application roles. They
-do not cover arbitrary privileged SQL that deletes `household_members` rows directly, which takes
-the locks in the reverse order (§4.2).
+Supported exchange paths must lock only rows belonging to the held household; §5.2 step 5
+checks the wanted assignment's household before locking it. This protocol prevents the
+identified cross-household lock cycle and serialises supported same-household mutations.
+The guarantee is limited to supported RPCs and their triggers, not arbitrary privileged SQL
+or unrelated database activity. Any future write path must follow the same protocol.
 
 ### 8.2 Duplicate prevention
 
@@ -377,12 +371,9 @@ the locks in the reverse order (§4.2).
 - Expiry is the only "failure" that must persist, so `accept_chore_exchange` **returns**
   `'expired'` instead of raising. The client treats it as a completed call with a not-moved
   outcome, which matches the client's `ok: true` with status `expired`.
-- Responsibilities are split as in §4.1. The guard trigger enforces immutability and lifecycle
-  transitions for every writer: no delete, identity and captured facts unchanged, decided rows
-  final, status only leaves `pending`. The RPCs enforce authorisation, the business rules
-  (validity, stale-offer expiry, excluded modes) and the atomic assignment transfer. The guard
-  does not enforce the RPC rules. Clients have no write privilege on these tables, so every
-  client write goes through the RPCs (§9). Privileged direct writes are excluded by the
+- The guard enforces immutable fields and permitted lifecycle transitions. RPCs enforce
+  authorisation, business rules and atomic assignment transfers. Application roles have
+  no direct write privileges (§4.1, §9). Privileged direct writes are excluded by the
   operational rule in §4.1.
 
 ## 9. RLS, household isolation and privileges
@@ -483,17 +474,18 @@ Cases Developer 01 asked to be explicit:
 18. **Direct application-role write rejection:** as `authenticated` and `anon`, direct
     `insert`, `update` and `delete` on `chore_exchanges` and `chore_assignments` → permission
     denied (`42501`), including an attempt to set `status = 'accepted'`.
-19. **Atomic two-way swap rollback (fault injection):** in the disposable database only, inside
-    the rolled-back test transaction, attach a test-only `before update` trigger to
-    `chore_assignments` that fires only for the **wanted** row's `assignee_id` change. It first
-    confirms the offered row already has the target as assignee, which proves the first update
-    has run, and then raises `TEST_FAULT_SECOND_UPDATE` (`P0001`). If the offered row is not yet
-    updated, it raises a different message, so the test fails rather than passing for the wrong
-    reason. Call `accept_chore_exchange` on a valid swap and expect `TEST_FAULT_SECOND_UPDATE`.
-    Then check that both assignments keep their original owners and `updated_at`, the exchange
-    is `pending` with null `decided_*` and unchanged `updated_at`, and no other row changed.
-    Drop the test trigger before the next case. Test 10 stays as the separate
-    exclusion-before-mutation check.
+19. **Atomic two-way swap rollback:** in disposable PostgreSQL only, install a temporary
+    test-only BEFORE UPDATE trigger on `chore_assignments` that raises a distinctive test
+    exception (`TEST_FAULT_SECOND_UPDATE`) on the wanted assignment's ownership change. Use an
+    otherwise valid swap. Verify the injected failure is reached after the offered assignment
+    update: the trigger checks the offered row's new owner in the same transaction before
+    raising, and raises a different message if the offered row is not yet updated, so the test
+    cannot pass for the wrong reason. Invoke acceptance as the authenticated target and assert
+    the expected injected error. Then verify both original owners, unchanged assignment facts
+    and `updated_at`, and a pending exchange with null decision timestamps. Remove the test
+    trigger and function and verify the same valid swap succeeds. Never include the fault
+    injection in the migration or hosted deployment. Exclusion-before-mutation remains a
+    separate test (case 10).
 20. **Timestamp updates:** `updated_at` changes on accept, reject, cancel, expiry at acceptance
     and departure expiry; `created_at`, `requested_date` and the captured facts never change.
     `set_updated_at` uses `now()`, which is fixed for a whole transaction, so the request and the
@@ -503,11 +495,12 @@ Cases Developer 01 asked to be explicit:
     (via `manage_household_member`). Each pending exchange involving them is `expired`, with
     `decided_*` set; the removal itself succeeds; D1 still releases their open assignments;
     exchanges between other members are untouched.
-22. **Locking protocol (E6 condition):** for each **write** path in §8.1, a second session's
-    exchange RPC waits on the household lock while the first holds it. This is verified with
-    `lock_timeout`: the exchange RPC fails with `55P03` while the first session holds the lock.
-    For the read path `get_chore_contribution_totals`, the opposite holds: it completes while
-    another session holds the household lock, and it takes no lock itself.
+22. **Locking protocol (E6 condition):** for each supported mutation in §8.1, hold the first
+    transaction open after acquiring its household lock and verify a second session's exchange
+    RPC waits on that lock (using `pg_blocking_pids` and `pg_locks`), then verify the outcome
+    after release. Exercise departure triggers via the supported Core removal RPC, not direct
+    privileged DELETE. The read-only contribution aggregate is excluded from this waiting test.
+    It is checked separately: it completes while another session holds the household lock.
 
 Plus static tests in `src/tests/migrations.test.ts` once a migration is approved: object
 inventory, grants, RLS enabled, function search paths, lock-first ordering.
