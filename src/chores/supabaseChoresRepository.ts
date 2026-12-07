@@ -8,7 +8,7 @@ import type {
   ChoresSnapshot,
 } from './repository-types'
 import type { AvailabilityDraft } from './operations'
-import type { Chore, ChoreAssignment, ChoreExchange } from '../types/chores'
+import type { Chore, ChoreAssignment, ChoreExchange, LifestyleMode } from '../types/chores'
 import type { DemoAvailability } from '../types/chores-ui'
 import type { AllocationResult } from '../types/chores'
 import { todayMYT } from './today'
@@ -125,9 +125,21 @@ function toAssignment(row: AssignmentRow): ChoreAssignment {
 
 function toAvailability(row: AvailabilityRow): DemoAvailability {
   const status =
-    row.status === 'pending' || row.status === 'approved' || row.status === 'rejected' || row.status === 'revoked'
+    row.status === 'pending' ||
+    row.status === 'approved' ||
+    row.status === 'rejected' ||
+    row.status === 'withdrawn' ||
+    row.status === 'revoked'
       ? row.status
       : 'pending'
+  const mode: LifestyleMode | undefined =
+    row.mode === 'exam' ||
+    row.mode === 'assignment' ||
+    row.mode === 'semester-break' ||
+    row.mode === 'away' ||
+    row.mode === 'other'
+      ? row.mode
+      : undefined
   return {
     id: row.id,
     memberId: row.member_id,
@@ -135,6 +147,7 @@ function toAvailability(row: AvailabilityRow): DemoAvailability {
     endDate: row.end_date,
     approved: status === 'approved',
     status,
+    mode,
     reason: row.reason ?? undefined,
   }
 }
@@ -372,7 +385,7 @@ export function createSupabaseChoresRepository(): ChoresRepository {
           p_household_id: scope.householdId,
           p_start_date: draft.startDate,
           p_end_date: draft.endDate,
-          p_mode: null,
+          p_mode: draft.mode ?? null,
           p_reason: draft.reason.trim() === '' ? null : draft.reason,
         })
         return { ok: true as const }
@@ -391,11 +404,20 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       }, 'Could not update availability request. Please try again.')
     },
 
-    async revokeAvailability(scope, availabilityId): Promise<ChoresMutationResult> {
+    async withdrawAvailability(scope, availabilityId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       return wrapMutation(async () => {
         await callRpc<null>('withdraw_availability', { p_availability_id: availabilityId })
+        return { ok: true as const }
+      }, 'Could not withdraw availability. Please try again.')
+    },
+
+    async revokeAvailability(scope, availabilityId): Promise<ChoresMutationResult> {
+      const error = requireScope(scope)
+      if (error !== null) return { ok: false, message: error }
+      return wrapMutation(async () => {
+        await callRpc<null>('revoke_availability', { p_availability_id: availabilityId })
         return { ok: true as const }
       }, 'Could not revoke availability. Please try again.')
     },
