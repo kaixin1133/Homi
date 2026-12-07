@@ -1,3 +1,10 @@
+## Developer 01 — Chores hosted deployment and acceptance preparation (2026-12-07)
+
+- Added [the deployment, dashboard verification, dev-adapter activation and C01–C22 real-account acceptance plan](docs/CHORES_SUPABASE_DEPLOYMENT_AND_REAL_ACCOUNT_ACCEPTANCE.md).
+- Added `supabase/chores_post_deployment_verify.sql`, a read-only post-deployment catalogue/privilege check for Chores tables, RLS policies, reason-masked availability view, RPC grants/signatures, fixed-search-path SECURITY DEFINER RPCs, triggers and key constraints.
+- Linked both artifacts from `supabase/README.md`. The plan distinguishes local PostgreSQL/CI evidence from hosted acceptance and explicitly excludes Finance and separate Household Resources migrations.
+- No hosted SQL, migration-history write, adapter activation, test-account creation, real-account write, cleanup, or production-default change was performed. Migrations 00020–00024 remain not deployed and pending Developer 01 approval.
+
 ## Developer 01 — PR #18 integration review (2026-12-07)
 
 PR #18 remains a preparation-only integration: production still selects the session-local repository; migrations 00020–00024 remain undeployed; no hosted Supabase data or schema was changed.
