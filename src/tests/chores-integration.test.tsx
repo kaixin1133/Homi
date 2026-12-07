@@ -56,7 +56,9 @@ async function renderAt(path: string) {
 /** Opens the create-chore sheet and adds a chore assigned to a member. */
 async function addChoreViaForm(assigneeName: string, title = 'Wash the dishes') {
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Add chore' }))
+  const addButton = screen.getByRole('button', { name: 'Add chore' })
+  await waitFor(() => expect(addButton).toBeEnabled())
+  await user.click(addButton)
   await user.type(await screen.findByLabelText(/chore title/i), title)
   await user.selectOptions(await screen.findByLabelText(/assigned member/i), screen.getByRole('option', { name: assigneeName }))
   await user.type(await screen.findByLabelText(/due date/i), '2026-12-30')
