@@ -1,5 +1,15 @@
 import { expect, it } from 'vitest'
 import * as ops from '../chores/operations'
+it('rejects initial assignment during approved time away without creating a chore', () => {
+  const state: ops.ChoresState = {
+    ...ops.emptyChoresState({ householdId: 'house', currentUserId: 'alice', currentDate: '2026-12-01' }),
+    members: [{ id: 'alice', name: 'Alice' }],
+    availability: [{ id: 'away', memberId: 'alice', startDate: '2026-12-07', endDate: '2026-12-08', reason: 'Away', approved: true, status: 'approved' }],
+  }
+  expect(ops.createChore(state, { title: 'Clean', description: '', assigneeId: 'alice', dueDate: '2026-12-07', workloadPoints: 5, recurrencePattern: 'one-time' }, { choreId: 'chore', assignmentId: 'assignment' }).ok).toBe(false)
+  expect(state.chores).toHaveLength(0)
+  expect(state.assignments).toHaveLength(0)
+})
 it('independent audit: edit must reject an approved-unavailable assignee', () => {
   const state: ops.ChoresState = {
     members: [{ id: 'alice', name: 'Alice' }, { id: 'bob', name: 'Bob' }],

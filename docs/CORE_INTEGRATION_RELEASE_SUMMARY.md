@@ -190,3 +190,7 @@ gh pr merge 3 --repo kaixin1133/Homi --merge
 ## Potential shared-file conflicts with other developers' branches
 
 Files modified here that other developers may also have touched (no inspection of their branches has been performed — this is a list of RISK, not findings): `src/routes/routes.tsx`, `src/pages/index.ts`, `src/main.tsx`, `src/components/layout/AppLayout.tsx`, `src/components/layout/Navigation.tsx`, `src/components/layout/index.ts`, `src/types/database.ts`, `src/tests/shell.test.tsx`, `src/tests/routing.test.tsx`. Their preview files under `src/dev/` were NOT modified. Actual conflicts must be assessed against their branches directly before merge.
+
+## Reviewed module integration candidate (2026-12-07)
+
+The isolated fix/review-module-integration candidate preserves all 28 approved Core hardening source/test files and combines corrected Finance/Chores implementations with the DEV-only Household Resources preview. Full combined verification passed 1124/1124 tests across 66 files, plus lint/typecheck/build/preview exclusion and the 15-migration bundle. Seven deployed Core migration hashes remain unchanged; eight new Finance/Chores migrations are undeployed. Disposable PostgreSQL behaviour/concurrency and schema equality passed; no hosted acceptance is claimed. See [the module remediation verification](MODULE_REVIEW_REMEDIATION_VERIFICATION.md). Existing historical results above remain unchanged. The combined candidate is prepared for review; no automatic merge or deployment is authorised by this document.

@@ -565,9 +565,16 @@ describe('Finance proposal migrations (00010–00013)', () => {
   })
 
   it('blocks direct child-table writes and direct payment mutations', () => {
-    expect(rpc).toContain('revoke insert, update, delete on table public.finance_payments')
-    expect(rpc).toContain('revoke insert, update, delete on table public.finance_expense_allocations')
-    expect(rpc).toContain('revoke insert, update, delete on table public.finance_utility_bill_participants')
+    // REVOKE permits a comma-separated table list; verify every protected
+    // table rather than assuming each one begins a separate statement.
+    const revokedTables = [...rpc.matchAll(/revoke insert, update, delete on table ([\s\S]*?)\s+from public, anon, authenticated;/g)]
+      .flatMap(match => match[1].split(',').map(table => table.trim()))
+    expect(revokedTables).toEqual(expect.arrayContaining([
+      'public.finance_payments',
+      'public.finance_expense_allocations',
+      'public.finance_utility_bill_participants',
+      'public.finance_utility_bill_allocations',
+    ]))
   })
 
   it('deletes payments through a server-side RPC and recalculates utility-bill status', () => {

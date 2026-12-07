@@ -12,13 +12,25 @@ import { createMockSupabase, withMockedSupabase, type MockSupabase } from './aut
 let mock: MockSupabase
 let AuthProvider: typeof import('../auth/AuthProvider').AuthProvider
 let HouseholdProvider: typeof import('../household/HouseholdProvider').HouseholdProvider
+let fetchSpy: ReturnType<typeof vi.fn>
 
 beforeEach(async () => {
   vi.resetModules()
+  fetchSpy = vi.fn(() => { throw new Error('Preview attempted a network request') })
+  vi.stubGlobal('fetch', fetchSpy)
+  vi.spyOn(XMLHttpRequest.prototype, 'open')
   mock = createMockSupabase()
   await withMockedSupabase(mock)
   ;({ AuthProvider } = await import('../auth/AuthProvider'))
   ;({ HouseholdProvider } = await import('../household/HouseholdProvider'))
+  // Resolve the lazy graph in setup, with network guards already installed.
+  // DOM assertions still render the real routes without widened timeouts.
+  await import('../dev/devRoutes')
+  await Promise.all([
+    import('../dev/previews/FinancePreview'),
+    import('../dev/previews/ChoresPreview'),
+    import('../dev/previews/HouseholdPreview'),
+  ])
 })
 
 afterEach(() => {
@@ -30,9 +42,6 @@ afterEach(() => {
 
 describe('development preview isolation', () => {
   it.each(['/dev', '/dev/finance', '/dev/chores', '/dev/household'])('opens %s without a session', async (path) => {
-    const fetchSpy = vi.fn(() => { throw new Error('Preview attempted a network request') })
-    vi.stubGlobal('fetch', fetchSpy)
-    const xhrSpy = vi.spyOn(XMLHttpRequest.prototype, 'open')
     const { routes } = await import('../routes/routes')
     const router = createMemoryRouter(routes, { initialEntries: [path] })
     render(
@@ -42,13 +51,11 @@ describe('development preview isolation', () => {
         </HouseholdProvider>
       </AuthProvider>,
     )
-    // The /dev/* chunks grew with F5/F6 previews; under full-suite parallel load the
-    // lazy transform can exceed the 5s default, so allow a longer window.
-    expect(await screen.findByRole('navigation', { name: 'Development previews' }, { timeout: 15000 })).toBeInTheDocument()
+    expect(await screen.findByRole('navigation', { name: 'Development previews' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe(path)
     expect(screen.queryByRole('heading', { name: /welcome back/i })).not.toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
-    expect(xhrSpy).not.toHaveBeenCalled()
+    expect(XMLHttpRequest.prototype.open).not.toHaveBeenCalled()
   })
 
   it('keeps production route guards intact', async () => {

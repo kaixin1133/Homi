@@ -4,7 +4,7 @@
 
 Combines approved Core hardening with corrected Developer 02 Finance, Developer 03 Chores/frontend/database and Developer 04 development-only Household Resources. Original developer branches and historical commits remain preserved. Routes retain Core dashboard, profile, member administration and guards; Finance and Chores use their reviewed pages. Household Resources remains a DEV-only demo. Migration inventory is seven deployed Core files plus eight undeployed Finance/Chores files; all original Core hashes remain unchanged. Conflicting manifest, bundle and static suites are combined rather than choosing one developer version.
 
-Focused regressions and local database checks passed; combined full verification is pending. No hosted SQL, migration deployment, cleanup or merge is performed by preparing this candidate. See the per-module REVIEW_*_REMEDIATION documents for corrections and original audit failures.
+Final combined verification: 1124/1124 tests in 66 files PASS; lint, typecheck, build, preview exclusion, 15-migration bundle, 16 manifest hashes and whitespace PASS. Disposable PostgreSQL validations PASS. See docs/MODULE_REVIEW_REMEDIATION_VERIFICATION.md for the inventory, preserved failures and deployment limitations. No hosted SQL, migration deployment, cleanup or merge is performed by preparing this candidate. See the per-module REVIEW_*_REMEDIATION documents for corrections and original audit failures.
 
 Last updated: 7 December 2026 - Core hardening independently accepted; release verification complete and PR publication authorised.
 

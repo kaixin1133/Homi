@@ -448,6 +448,10 @@ export function createChore(
   if (draft.assigneeId !== null && !state.members.some((m) => m.id === draft.assigneeId)) {
     return { ok: false, message: 'That member is no longer in this household.' }
   }
+  if (draft.assigneeId !== null && state.availability.some(period =>
+    period.memberId === draft.assigneeId && period.approved && period.status !== 'revoked' &&
+    period.startDate <= draft.dueDate && draft.dueDate <= period.endDate,
+  )) return { ok: false, message: 'That member is unavailable on this date.' }
   const chore: Chore = {
     id: newIds.choreId,
     title: draft.title.trim(),
