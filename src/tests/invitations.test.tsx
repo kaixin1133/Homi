@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 
@@ -177,6 +177,30 @@ describe('InvitationsPage (mocked Supabase)', () => {
     expect(await screen.findByText('Active')).toBeInTheDocument()
   })
 
+  it('C3 preserves revocation failure through successful list refresh and clears it on successful retry', async () => {
+    seedOwner()
+    mock.__setInvitations([{
+      id: 'inv-1', household_id: 'hh-1', invitation_code: 'ABCDE234', created_by: 'user-alice',
+      expires_at: '2099-01-01T00:00:00Z', created_at: '2026-12-01T00:00:00Z', used_at: null, revoked_at: null,
+    }])
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    await renderAt('/household/invitations')
+    const first = await screen.findByRole('button', { name: /^revoke$/i })
+    mock.rpc.mockResolvedValueOnce({ data: null, error: { message: 'NOT_AUTHORISED' } })
+    const readsBefore = mock.from.mock.calls.filter(([table]) => table === 'household_invitations').length
+    await user.click(first)
+    await waitFor(() => expect(mock.from.mock.calls.filter(([table]) => table === 'household_invitations')).toHaveLength(readsBefore + 1))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^revoke$/i })).toBeEnabled())
+    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.queryByText('Revoked')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/not allowed/i)
+    await user.click(screen.getByRole('button', { name: /^revoke$/i }))
+    expect(await screen.findByText('Revoked')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(mock.rpc.mock.calls.filter(([fn]) => fn === 'revoke_household_invitation')).toHaveLength(2)
+  })
+
   it('offers only households where the caller is admin/owner', async () => {
     mock.__setUser(USER)
     mock.__setHouseholds([{ id: 'hh-1', name: 'Mine' }, { id: 'hh-2', name: 'MemberOnly' }])
@@ -204,15 +228,15 @@ describe('user switching discards stale household responses (mocked Supabase)', 
     expect(await screen.findByText('ABCDE234')).toBeInTheDocument()
 
     // A different user signs in with no admin rights: the code must vanish.
-    mock.__setUser({ id: 'user-bob', email: 'bob@example.edu', email_confirmed_at: '2026-12-01' })
-    mock.__setMemberships([])
-    mock.__emit('SIGNED_IN')
-    // The invitations page is unmounted by routing in a real switch; here the
-    // membership-less state means the list is never served to the new user.
-    await waitFor(async () => {
-      const isAdmin = mock.__getUser()?.id === 'user-alice'
-      expect(isAdmin).toBe(false)
+    await act(async () => {
+      mock.__setUser({ id: 'user-bob', email: 'bob@example.edu', email_confirmed_at: '2026-12-01' })
+      mock.__setMemberships([])
+      mock.__emit('SIGNED_IN')
     })
-    expect(screen.queryByText('ABCDE234')).toBeInTheDocument() // still cached from alice's session in THIS mounted page
+    expect(mock.__getUser()?.id).toBe('user-bob')
+    // The old code must not remain visible while the new identity is active.
+    expect(screen.queryByText('ABCDE234')).not.toBeInTheDocument()
+    await screen.findByRole('heading', { name: /set up your household/i })
+    expect(screen.queryByText('ABCDE234')).not.toBeInTheDocument()
   })
 })

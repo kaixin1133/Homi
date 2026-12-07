@@ -10,5 +10,11 @@ export default defineConfig({
     globals: true,
     setupFiles: './src/tests/setup.ts',
     css: false,
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/cypress/**',
+      '**/.{idea,git,cache,output,temp}/**',
+    ],
   },
 })

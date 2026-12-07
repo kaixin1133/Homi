@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronsUpDown, Plus } from 'lucide-react'
 import { useActiveHousehold } from '../../household/useActiveHousehold'
+import { useHouseholdOperation } from '../../household/useHouseholdOperation'
 
 /**
  * Core-owned household switcher: shows the active household's actual name and
@@ -12,11 +13,22 @@ import { useActiveHousehold } from '../../household/useActiveHousehold'
  * knows the previously shown household is no longer active.
  */
 export function HouseholdSwitcher() {
+  const { scopeGeneration } = useActiveHousehold()
+  return <HouseholdSwitcherContent key={scopeGeneration} />
+}
+
+function HouseholdSwitcherContent() {
   const { memberships, activeHousehold, activeHouseholdId, status, error, switchHousehold } = useActiveHousehold()
   const [open, setOpen] = useState(false)
   const [switchingTo, setSwitchingTo] = useState<string | null>(null)
   const [switchFailed, setSwitchFailed] = useState(false)
+  const beginOperation = useHouseholdOperation()
   const rootRef = useRef<HTMLDivElement>(null)
+  const alive = useRef(false)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
 
   // Keyboard: Escape closes the popup from anywhere inside it.
   useEffect(() => {
@@ -45,19 +57,16 @@ export function HouseholdSwitcher() {
   }
 
   const handleSwitch = async (householdId: string) => {
-    if (switchingTo) return
+    if (switchingTo || !activeHouseholdId || !beginOperation(activeHouseholdId)()) return
     setSwitchFailed(false)
-    if (householdId === activeHouseholdId) {
-      setOpen(false)
-      return
-    }
     setSwitchingTo(householdId)
     try {
       const ok = await switchHousehold(householdId)
+      if (!alive.current) return
       setSwitchFailed(!ok)
       if (ok) setOpen(false)
     } finally {
-      setSwitchingTo(null)
+      if (alive.current) setSwitchingTo(null)
     }
   }
 

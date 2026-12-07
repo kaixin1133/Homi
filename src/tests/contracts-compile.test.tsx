@@ -13,6 +13,8 @@ describe('Shared contracts (compile-level)', () => {
     // Structural assignment proves every documented field exists with the
     // documented type on the ACTUAL exported interface.
     const value: HouseholdContextValue = {
+      scopeGeneration: 0,
+      captureScope: () => () => true,
       memberships: [] as MembershipWithHousehold[],
       activeHousehold: null,
       activeHouseholdId: null,
@@ -23,13 +25,13 @@ describe('Shared contracts (compile-level)', () => {
       loading: true,
       error: null,
       switchHousehold: async () => false,
-      refreshMemberships: async () => undefined,
-      refreshMembers: async () => undefined,
+      refreshMemberships: async () => ({ ok: true }),
+      refreshMembers: async () => ({ ok: true }),
     }
     expect(Object.keys(value).sort()).toEqual([
       'activeHousehold', 'activeHouseholdId', 'currentMembership', 'error',
       'loading', 'members', 'memberships', 'refreshMembers',
-      'refreshMemberships', 'role', 'status', 'switchHousehold',
+      'refreshMemberships', 'role', 'status', 'switchHousehold', 'scopeGeneration', 'captureScope',
     ].sort())
   })
 
@@ -40,6 +42,7 @@ describe('Shared contracts (compile-level)', () => {
       authLoading: false,
       error: null,
       configMissing: false,
+      signingOut: false,
       signUp: async () => ({ ok: true }),
       signIn: async () => ({ ok: true }),
       signOut: async () => undefined,
@@ -47,7 +50,7 @@ describe('Shared contracts (compile-level)', () => {
     }
     expect(Object.keys(value).sort()).toEqual([
       'authLoading', 'configMissing', 'currentUser', 'error', 'profile',
-      'refreshProfile', 'signIn', 'signOut', 'signUp',
+      'refreshProfile', 'signIn', 'signOut', 'signUp', 'signingOut',
     ].sort())
   })
 

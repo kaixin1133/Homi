@@ -1,0 +1,548 @@
+/*
+ * Home app-shell theme — warm MUJI-inspired presentation for the Developer 03
+ * development preview. Chores-scoped equivalent of chores.css: the global
+ * tokens in src/styles/index.css stay untouched; the shared DevPreviewLayout
+ * banner is intentionally preserved (Developer 01 owns it) and this theme
+ * renders inside it.
+ *
+ * Palette: cream canvas #F3EFE7, white cards, terracotta #B87961 accents,
+ * dark green #183B32 active states, taupe #A99A88 hairlines.
+ *
+ * All animations are fast entrance effects, disabled under
+ * prefers-reduced-motion.
+ */
+
+.homi-app {
+  --home-cream: #f3efe7;
+  --home-card: #ffffff;
+  --home-green: #183b32;
+  --home-terracotta: #b87961;
+  --home-terracotta-deep: #9c5f49;
+  --home-terracotta-tint: #f1e3da;
+  --home-taupe: #a99a88;
+  --home-charcoal: #393631;
+  --home-text-soft: #6e675d;
+  --home-text-faint: #8a8177;
+  --home-hairline: #e7e0d4;
+  --home-line: #d0c3b2;
+
+  --home-shadow-card: 0 1px 2px rgb(57 54 49 / 0.04);
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--home-cream);
+  color: var(--home-charcoal);
+}
+
+.homi-app :focus-visible {
+  outline: 2px solid var(--home-terracotta);
+  outline-offset: 2px;
+}
+
+/* Content column — mobile-first, centred with a capped width on desktop. */
+.homi-app-body {
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+  padding: 1.25rem 1.25rem 6.5rem;
+  flex: 1;
+}
+
+@media (min-width: 1024px) {
+  .homi-app-body {
+    padding-bottom: 3rem;
+  }
+}
+
+/* Top bar ------------------------------------------------------------------ */
+
+.homi-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--home-cream) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--home-hairline);
+}
+
+.homi-topbar-inner {
+  max-width: 720px;
+  margin-inline: auto;
+  min-height: 56px;
+  padding: 0.5rem 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.homi-app-title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--home-green);
+}
+
+.home-demo-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--home-line);
+  background: var(--home-terracotta-tint);
+  color: var(--home-terracotta-deep);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.home-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: var(--home-green);
+  color: #f7f4ed;
+  font-size: 0.875rem;
+  font-weight: 600;
+  box-shadow: 0 0 0 2px var(--home-cream), 0 0 0 3.5px var(--home-line);
+}
+
+/* Bottom navigation ----------------------------------------------------------- */
+
+.homi-bottomnav {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--home-card) 94%, transparent);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--home-hairline);
+}
+
+.homi-bottomnav ul {
+  max-width: 480px;
+  margin-inline: auto;
+  display: flex;
+  align-items: stretch;
+  padding-inline: 0.5rem;
+  padding-block: 0.375rem;
+  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+}
+
+.homi-bottomnav a,
+.homi-bottomnav button {
+  flex: 1;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  padding: 0.375rem 0.25rem;
+  border-radius: 0.625rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--home-text-faint);
+  transition: color 0.15s ease;
+}
+
+.homi-bottomnav a:hover,
+.homi-bottomnav button:hover {
+  color: var(--home-text-soft);
+}
+
+.homi-bottomnav a[aria-current='page'],
+.homi-bottomnav button[aria-current='page'] {
+  color: var(--home-terracotta);
+  font-weight: 600;
+}
+
+.homi-bottomnav a[aria-current='page'] .home-nav-dot,
+.homi-bottomnav button[aria-current='page'] .home-nav-dot {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.home-nav-dot {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: 999px;
+  background: var(--home-terracotta);
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+@media (min-width: 1024px) {
+  .homi-bottomnav {
+    display: none;
+  }
+}
+
+/* Desktop sidebar ---------------------------------------------------------------- */
+
+.homi-sidebar {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  /* Two-column grid: sticky 240px sidebar + fluid main column. The app
+     container sits inside the preview layout, so the sidebar scrolls with
+     the page rather than pinning to the browser window, and the preview
+     banner above stays visible. */
+  .homi-app {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    min-height: 0;
+  }
+
+  .homi-sidebar {
+    grid-column: 1;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 1.25rem 0.875rem;
+    background: var(--home-card);
+    border-right: 1px solid var(--home-hairline);
+  }
+
+  .homi-sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.375rem 0.625rem 1.25rem;
+  }
+
+  .homi-sidebar a,
+  .homi-sidebar button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 44px;
+    padding: 0 0.875rem;
+    border: 0;
+    border-radius: 0.625rem;
+    background: transparent;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    text-align: left;
+    color: var(--home-text-soft);
+    cursor: pointer;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+
+  .homi-sidebar a:hover,
+  .homi-sidebar button:hover {
+    background: var(--home-cream);
+    color: var(--home-charcoal);
+  }
+
+  .homi-sidebar a[aria-current='page'],
+  .homi-sidebar button[aria-current='page'] {
+    background: var(--home-cream);
+    color: var(--home-terracotta);
+    font-weight: 600;
+  }
+
+  .homi-sidebar-foot {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.75rem 0.625rem 0.25rem;
+    border-top: 1px solid var(--home-hairline);
+  }
+
+  .homi-sidebar-foot-name {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--home-charcoal);
+  }
+
+  .homi-app-body {
+    grid-column: 2;
+    max-width: 960px;
+    width: 100%;
+    min-width: 0;
+    margin-inline: 0;
+    padding: 1.5rem 2rem 3rem;
+  }
+
+  /* Keep the desktop content column centred once the viewport is wide
+     enough to exceed the 960px cap. */
+  @supports (display: grid) {
+    .homi-app-body {
+      justify-self: center;
+    }
+  }
+
+  .homi-topbar {
+    display: none;
+  }
+}
+
+/* Cards -------------------------------------------------------------------------- */
+
+.home-card {
+  background: var(--home-card);
+  border: 1px solid var(--home-hairline);
+  border-radius: 1rem;
+  box-shadow: var(--home-shadow-card);
+}
+
+.home-card-label {
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--home-text-faint);
+}
+
+.home-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.75rem;
+  background: var(--home-cream);
+  color: var(--home-text-soft);
+  flex-shrink: 0;
+}
+
+.home-tile--accent {
+  background: var(--home-terracotta-tint);
+  color: var(--home-terracotta-deep);
+}
+
+/* Pills and status ------------------------------------------------------------------ */
+
+.home-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  background: var(--home-cream);
+  color: var(--home-text-soft);
+}
+
+.home-pill--soon {
+  background: var(--home-terracotta-tint);
+  color: var(--home-terracotta-deep);
+}
+
+/* Progress meter --------------------------------------------------------------------- */
+
+.home-meter {
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--home-hairline);
+  overflow: hidden;
+}
+
+.home-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--home-terracotta);
+  transition: width 0.4s ease;
+}
+
+/* Today rows ---------------------------------------------------------------------------- */
+
+.home-chore-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.625rem 0;
+  text-align: left;
+  border-bottom: 1px solid var(--home-hairline);
+}
+
+.home-chore-row:last-child {
+  border-bottom: 0;
+}
+
+.home-chore-row:active {
+  background: color-mix(in srgb, var(--home-cream) 60%, transparent);
+}
+
+.home-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--home-line);
+  background: transparent;
+  color: #fdfbf7;
+  flex-shrink: 0;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.home-check[aria-pressed='true'] {
+  background: var(--home-terracotta);
+  border-color: var(--home-terracotta);
+}
+
+.home-check svg {
+  opacity: 0;
+  transform: scale(0.5);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+
+.home-check[aria-pressed='true'] svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Empty states ------------------------------------------------------------------------------ */
+
+.home-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+}
+
+.home-empty-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--home-charcoal);
+}
+
+.home-empty-text {
+  max-width: 18rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--home-text-soft);
+}
+
+.home-art {
+  color: var(--home-taupe);
+}
+
+/* Motion -------------------------------------------------------------------------------------- */
+
+@keyframes home-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes home-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes home-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+.home-fade {
+  animation: home-fade-in 0.18s ease-out both;
+}
+
+.home-rise {
+  animation: home-fade-up 0.3s ease-out both;
+}
+
+.home-pop {
+  animation: home-pop 0.28s ease-out both;
+}
+
+.home-stagger > * {
+  animation: home-fade-up 0.3s ease-out both;
+}
+
+.home-stagger > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+
+.home-stagger > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+
+.home-stagger > *:nth-child(4) {
+  animation-delay: 135ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .homi-app,
+  .homi-app *,
+  .home-fade,
+  .home-rise,
+  .home-pop,
+  .home-stagger > *,
+  .home-meter-fill,
+  .home-check,
+  .home-check svg,
+  .home-nav-dot {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* --- Desktop two-column Home layout ---------------------------------------- */
+
+/* Column spacing: one consistent vertical rhythm (1.25rem) so the Money card
+   never crowds the Today card, on mobile (single column) and desktop alike.
+   The right column gets extra top margin on mobile so Money sits clearly
+   below Today rather than near the card above it. */
+.home-two-col-left,
+.home-two-col-right {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.home-two-col-right {
+  margin-top: 1.25rem;
+}
+
+@media (min-width: 1024px) {
+  .home-two-col {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .home-two-col-right {
+    margin-top: 0;
+  }
+}

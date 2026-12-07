@@ -1,4 +1,5 @@
-import { useNavigate, Link } from 'react-router-dom'
+import { Link } from 'react-router-dom'
+import { useSignOutAction } from '../auth/useSignOutAction'
 import { LogOut, Plus, UserPlus, Settings2 } from 'lucide-react'
 import { Button, Card, PageHeader, StatusIndicator, LoadingIndicator } from '../components/ui'
 import { useAuth } from '../auth'
@@ -14,16 +15,9 @@ import { formatDate } from '../utils/datetime'
  * authorised contracts and are deliberately omitted.
  */
 export function ProfilePage() {
-  const { profile, currentUser, authLoading, signOut } = useAuth()
+  const { profile, currentUser, authLoading } = useAuth()
   const { activeHousehold, memberships, role, status, loading: householdLoading } = useActiveHousehold()
-  const navigate = useNavigate()
-
-  async function handleSignOut() {
-    await signOut()
-    // The provider reset makes /profile unauthenticated; navigate for an
-    // immediate return to the public area instead of waiting for the guard.
-    navigate('/login', { replace: true })
-  }
+  const { signingOut, handleSignOut, logoutError } = useSignOutAction()
 
   if (authLoading) {
     return <LoadingIndicator label="Loading your profile…" />
@@ -129,7 +123,8 @@ export function ProfilePage() {
           </Card>
         )}
 
-        <Button variant="secondary" className="w-full" onClick={handleSignOut}>
+        {logoutError && <p role="alert" className="text-sm text-red-700">{logoutError}</p>}
+        <Button variant="secondary" className="w-full" loading={signingOut} onClick={handleSignOut}>
           <LogOut size={16} aria-hidden="true" />
           Log out
         </Button>

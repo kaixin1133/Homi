@@ -67,3 +67,9 @@ export interface TransferOwnershipInput {
 export type HouseholdResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: HouseholdError }
+
+/** A refresh may finish, fail, or yield to a newer identity/scope request. */
+export type HouseholdRefreshResult =
+  | { ok: true }
+  | { ok: false; reason: 'superseded' }
+  | { ok: false; reason: 'failed'; error: HouseholdError }

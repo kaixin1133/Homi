@@ -1,5 +1,5 @@
 import type { Household, HouseholdRole, SharedHouseholdMember } from '../types/database'
-import type { MembershipWithHousehold } from './household.types'
+import type { HouseholdRefreshResult, MembershipWithHousehold } from './household.types'
 import type { HouseholdError } from './household.errors'
 
 /**
@@ -23,8 +23,8 @@ export type ActiveHousehold = Pick<Household, 'id' | 'name'>
  *                         list still loading.
  * - `ready`             — validated active household + member list exposed.
  * - `invalidated`       — the previously active household is no longer
- *                         authorised for the current user; memberships are
- *                         being refreshed.
+ *                         authorised for the current user; validated scope
+ *                         is cleared until an explicit refresh/retry succeeds.
  */
 export type HouseholdStatus =
   | 'auth-loading'
@@ -37,7 +37,13 @@ export type HouseholdStatus =
   | 'invalidated'
 
 export interface HouseholdContextValue {
-  /** All of the current user's memberships (empty array when status='empty'). */
+  /** Monotonic data-scope boundary; changes on identity, selection or invalidation. */
+  scopeGeneration: number
+  /** Capture BEFORE async work. Pass household id for household data/mutations.
+   * No id is reserved for Core onboarding/selection follow-up; the returned
+   * guard can additionally require a ready active target at invocation. */
+  captureScope: (householdId?: string) => (activeHouseholdId?: string) => boolean
+  /** Validated current-user memberships; empty outside status='ready'. */
   memberships: MembershipWithHousehold[]
   /** The validated active household record, or null outside status='ready'. */
   activeHousehold: ActiveHousehold | null
@@ -51,19 +57,23 @@ export interface HouseholdContextValue {
   role: HouseholdRole | null
   /** Explicit status discriminator — see HouseholdStatus. */
   status: HouseholdStatus
-  /** True while any household-related retrieval is in flight. */
+  /** True for auth-loading, loading or household-loading status. */
   loading: boolean
-  /** Last retrieval failure (status='error'); null otherwise. */
+  /** Current identity's retrieval failure in error/invalidated state, otherwise null. */
   error: HouseholdError | null
   /**
    * Switches the active household. Resolves true only after the given
    * household was validated against the CURRENT user's memberships and its
-   * member list loaded. Unauthorised/unknown ids resolve false and change
-   * nothing. A failed switch RETAINS the previously validated household.
+   * member list loaded. Load/revalidation failures clear validated scope and
+   * expose error/invalidated; the previous household is not restored.
+   * An unknown id rejected during membership discovery retains a ready
+   * previous household only if its membership is still confirmed. Superseded
+   * switches resolve false without overwriting the newer request's state.
+   * Recovery after failure is an explicit refresh/retry.
    */
   switchHousehold: (householdId: string) => Promise<boolean>
-  /** Re-fetches memberships; revalidates/reselects the active household. */
-  refreshMemberships: () => Promise<void>
-  /** Re-fetches the active household's member list. */
-  refreshMembers: () => Promise<void>
+  /** Revalidates scope. Failed and superseded requests resolve explicitly, never as success. */
+  refreshMemberships: () => Promise<HouseholdRefreshResult>
+  /** Revalidates the member list and the caller's own membership/role. */
+  refreshMembers: () => Promise<HouseholdRefreshResult>
 }
