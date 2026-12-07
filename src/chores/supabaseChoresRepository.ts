@@ -6,6 +6,7 @@ import type {
   ChoresRepository,
   ChoresScope,
   ChoresSnapshot,
+  ChoresTotalsResult,
 } from './repository-types'
 import type { AvailabilityDraft } from './operations'
 import type { Chore, ChoreAssignment, ChoreExchange, LifestyleMode } from '../types/chores'
@@ -28,6 +29,14 @@ import { todayMYT } from './today'
  * - the observing date (scope.currentDate) is client-supplied; the server
  *   derives its own MYT dates (chores_today_myt) for completed/decided dates.
  *
+ * Optimistic concurrency (Developer 01 direction, 2026-12-07): the expected
+ * versions the RPCs compare against are the ones the USER OBSERVED, never a
+ * fresh reread. update_chore uses the snapshot's chore row version (or the
+ * caller-supplied expectedUpdatedAt); assign_chore_occurrence uses the
+ * snapshot's open assignee for that (chore, dueDate). A concurrent change by
+ * another member therefore surfaces as a stale-write rejection the user can
+ * act on, instead of being silently accepted.
+ *
  * Identity mapping: assignee/target/requester ids are AUTH user ids both in
  * the UI and in the schema's person columns (D3) — 1:1, no translation.
  */
@@ -44,6 +53,7 @@ interface ChoreRow {
   start_date: string
   recurrence_pattern: Chore['recurrence']['pattern']
   archived_at: string | null
+  updated_at: string
 }
 
 /** Row of public.chore_assignments exactly as selected below. */
@@ -107,6 +117,8 @@ function toChore(row: ChoreRow): Chore {
     startDate: row.start_date,
     recurrence: { pattern: row.recurrence_pattern },
     archivedAt: row.archived_at === null ? null : mytDateOnly(row.archived_at),
+    // The observed row version — the optimistic-concurrency token for edits.
+    expectedUpdatedAt: row.updated_at,
   }
 }
 
@@ -196,7 +208,7 @@ function mytDateOnly(timestamp: string): string {
 }
 
 const CHORE_FIELDS =
-  'id, household_id, title, description, workload_points, start_date, recurrence_pattern, archived_at' as const
+  'id, household_id, title, description, workload_points, start_date, recurrence_pattern, archived_at, updated_at' as const
 const ASSIGNMENT_FIELDS =
   'id, household_id, chore_id, due_date, assignee_id, workload_points, source, completed_date, credited_member_id, retired_date' as const
 const AVAILABILITY_FIELDS = 'id, household_id, member_id, start_date, end_date, mode, reason, status' as const
@@ -227,6 +239,9 @@ async function callRpc<T>(fn: string, args: Record<string, unknown>): Promise<T>
 
 export function createSupabaseChoresRepository(): ChoresRepository {
   let loadedScope: ChoresScope | null = null
+  let loadGeneration = 0
+  /** The last LOADED snapshot — the observed state the expected versions come from. */
+  let snapshot: ChoresSnapshot | null = null
 
   function requireScope(scope: ChoresScope): string | null {
     if (loadedScope === null) return 'Your household is not ready yet.'
@@ -236,40 +251,42 @@ export function createSupabaseChoresRepository(): ChoresRepository {
     return null
   }
 
-  /** Re-reads the chore row to supply update_chore's optimistic-version arg. */
-  async function expectedUpdatedAt(choreId: string): Promise<string> {
-    const supabase = requireClient()
-    if (loadedScope === null) throw choresError('INVALID_HOUSEHOLD')
-    const { data, error } = await supabase
-      .from('chores')
-      .select('updated_at')
-      .eq('id', choreId)
-      .eq('household_id', loadedScope.householdId)
-      .maybeSingle()
-    if (error) throw classifyChoresError(error)
-    if (data === null) throw choresError('CHORE_NOT_FOUND')
-    return (data as { updated_at: string }).updated_at
+  /**
+   * The chore row version the user observed: the caller's explicit value, or
+   * the version in the last loaded snapshot. NEVER a fresh reread — a
+   * concurrent change must surface as STALE_CHORE, not be adopted silently.
+   */
+  function observedChoreVersion(choreId: string, explicit?: string): string {
+    if (explicit !== undefined) return explicit
+    const chore = snapshot?.chores.find((c) => c.id === choreId)
+    if (chore?.expectedUpdatedAt !== undefined) return chore.expectedUpdatedAt
+    // No observed version available (e.g. chore created outside this view's
+    // snapshot): refuse rather than guessing the server's current value.
+    throw choresError('STALE_CHORE')
   }
 
-  /** Re-reads the occurrence row's assignee for the stale-write guard arg. */
-  async function expectedAssignee(choreId: string, dueDate: string): Promise<string | null> {
-    const supabase = requireClient()
-    if (loadedScope === null) throw choresError('INVALID_HOUSEHOLD')
-    const { data, error } = await supabase
-      .from('chore_assignments')
-      .select('assignee_id')
-      .eq('chore_id', choreId)
-      .eq('due_date', dueDate)
-      .eq('household_id', loadedScope.householdId)
-      .maybeSingle()
-    if (error) throw classifyChoresError(error)
-    return data === null ? null : (data as { assignee_id: string | null }).assignee_id
+  /**
+   * The open occurrence's assignee the user observed in the last loaded
+   * snapshot; null when no record exists for (choreId, dueDate) in it. When
+   * the snapshot has no row AND the caller supplies no explicit value, the
+   * honest answer is "not observed" — refuse rather than rereading.
+   */
+  function observedAssignee(choreId: string, dueDate: string, explicit?: string | null): string | null | undefined {
+    if (explicit !== undefined) return explicit
+    const row = snapshot?.assignments.find((a) => a.choreId === choreId && a.dueDate === dueDate)
+    if (row === undefined) return undefined // not observed in this snapshot
+    // Completed/retired rows carry their last assignee; the server refuses
+    // them anyway (ALREADY_COMPLETED / OCCURRENCE_RETIRED).
+    return row.assigneeId
   }
 
   return {
     kind: 'supabase',
 
     async load(scope: ChoresScope): Promise<ChoresSnapshot> {
+      const generation = ++loadGeneration
+      loadedScope = null
+      snapshot = null
       const supabase = requireClient()
       const householdId = scope.householdId
 
@@ -282,13 +299,37 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       const failure = choresRes.error ?? assignmentsRes.error ?? availabilityRes.error ?? exchangesRes.error
       if (failure) throw classifyChoresError(failure)
 
-      // A failed or superseded read must not open the mutation gate.
-      loadedScope = scope
-      return {
+      // A failed or superseded read must not open the mutation gate; the
+      // loaded snapshot becomes the OBSERVED state all expected versions
+      // come from.
+      if (generation !== loadGeneration) throw new Error('Chores load superseded')
+      const nextSnapshot = {
         chores: ((choresRes.data ?? []) as unknown as ChoreRow[]).map(toChore),
         assignments: ((assignmentsRes.data ?? []) as unknown as AssignmentRow[]).map(toAssignment),
         availability: ((availabilityRes.data ?? []) as unknown as AvailabilityRow[]).map(toAvailability),
         exchanges: ((exchangesRes.data ?? []) as unknown as ExchangeRow[]).map(toExchange),
+      }
+      snapshot = nextSnapshot
+      loadedScope = scope
+      return nextSnapshot
+    },
+
+    async contributionTotals(scope): Promise<ChoresTotalsResult> {
+      const error = requireScope(scope)
+      if (error !== null) return { error }
+      try {
+        const rows = await callRpc<Array<{ member_id: string; completed_count: number; completed_points: number; outstanding_points: number }>>(
+          'get_chore_contribution_totals',
+          { p_household_id: scope.householdId },
+        )
+        return (rows ?? []).map((r) => ({
+          memberId: r.member_id,
+          completedCount: r.completed_count,
+          completedPoints: r.completed_points,
+          outstandingPoints: r.outstanding_points,
+        }))
+      } catch (err) {
+        return { error: toUserMessage(err, 'Could not load contribution totals. Please try again.') }
       }
     },
 
@@ -317,11 +358,13 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       }, 'Could not create chore. Please try again.')
     },
 
-    async updateChore(scope, choreId, draft): Promise<ChoresMutationResult> {
+    async updateChore(scope, choreId, draft, _members, expectedUpdatedAt): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       return wrapMutation(async () => {
-        const expected = await expectedUpdatedAt(choreId)
+        // The version the user OBSERVED (explicit, else the loaded snapshot);
+        // never reread — a concurrent edit must surface as STALE_CHORE.
+        const expected = observedChoreVersion(choreId, expectedUpdatedAt)
         await callRpc<null>('update_chore', {
           p_chore_id: choreId,
           p_title: draft.title,
@@ -345,14 +388,18 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       }, 'Could not archive chore. Please try again.')
     },
 
-    async applyAllocation(scope, result: AllocationResult, dueDate): Promise<ChoresMutationResult> {
+    async applyAllocation(scope, result: AllocationResult, dueDate, _members, _assignmentId, expectedAssigneeId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       return wrapMutation(async () => {
         if (result.outcome !== 'assigned' || result.assignedMemberId === null) {
           throw choresError('UNKNOWN')
         }
-        const expected = await expectedAssignee(result.choreId, dueDate)
+        // The open assignee the user OBSERVED (explicit, else the loaded
+        // snapshot); when the occurrence is not in the snapshot at all the
+        // write is refused rather than guessed.
+        const expected = observedAssignee(result.choreId, dueDate, expectedAssigneeId)
+        if (expected === undefined) throw choresError('STALE_ASSIGNMENT')
         await callRpc<string>('assign_chore_occurrence', {
           p_chore_id: result.choreId,
           p_due_date: dueDate,
@@ -364,11 +411,12 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       }, 'Could not apply chore assignment. Please try again.')
     },
 
-    async assignOccurrence(scope, choreId, assigneeId, dueDate): Promise<ChoresMutationResult> {
+    async assignOccurrence(scope, choreId, assigneeId, dueDate, _members, _assignmentId, expectedAssigneeId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       return wrapMutation(async () => {
-        const expected = await expectedAssignee(choreId, dueDate)
+        const expected = observedAssignee(choreId, dueDate, expectedAssigneeId)
+        if (expected === undefined) throw choresError('STALE_ASSIGNMENT')
         await callRpc<string>('assign_chore_occurrence', {
           p_chore_id: choreId,
           p_due_date: dueDate,
@@ -460,7 +508,9 @@ export function createSupabaseChoresRepository(): ChoresRepository {
         if (outcome !== 'accepted' && outcome !== 'expired') {
           throw choresError('UNKNOWN')
         }
-        return { ok: true as const }
+        // The RPC's own verdict travels with the success so the UI can give
+        // the distinct expiry feedback ('expired': committed, nothing moved).
+        return { ok: true as const, outcome }
       }, 'Could not accept chore exchange. Please try again.')
     },
 
@@ -491,7 +541,7 @@ export function createSupabaseChoresRepository(): ChoresRepository {
  * throw) falls back to the operation's failure message.
  */
 async function wrapMutation(
-  operation: () => Promise<{ ok: true }>,
+  operation: () => Promise<Extract<ChoresMutationResult, { ok: true }>>,
   failureMessage: string,
 ): Promise<ChoresMutationResult> {
   try {

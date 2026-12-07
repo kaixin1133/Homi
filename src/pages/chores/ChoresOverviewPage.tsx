@@ -483,6 +483,7 @@ function TeamSection() {
       <ContributionSummaryBoard
         rows={chores.contributionRows}
         currentUserId={chores.state.currentUserId}
+        authoritativeTotals={chores.authoritativeTotals}
       />
       <ChoreHistory entries={chores.history} />
       <ExchangePanel
@@ -529,6 +530,7 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
         <div className="flex items-center gap-3">
           <ChoreButton
             onClick={page.openCreate}
+            disabled={page.chores.loadPhase === 'loading' || page.chores.loadPhase === 'error'}
             aria-label="Add chore"
             className="chore-btn--round"
             style={{ borderRadius: 999, padding: 0, width: 44, height: 44, minWidth: 44 }}
@@ -544,6 +546,28 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
           </span>
         </div>
       </header>
+      {page.chores.loadPhase === 'loading' && (
+        <div role="status" className="chore-panel mb-3 py-3 text-center text-sm text-[var(--chores-text-soft)]">
+          Loading your household chores…
+        </div>
+      )}
+      {page.chores.loadPhase === 'error' && (
+        <div role="alert" className="chore-panel mb-3 flex flex-col items-center gap-2 py-4 text-center">
+          <p className="text-sm font-semibold text-[var(--chores-error)]">
+            Could not load your household chores.
+          </p>
+          <p className="max-w-xs text-xs text-[var(--chores-text-faint)]">
+            Your chores could not be loaded. Changes are disabled until the view loads successfully.
+          </p>
+          <button
+            type="button"
+            className="chore-btn chore-btn--primary min-h-touch px-4 py-2 text-sm"
+            onClick={() => page.chores.retryLoad?.()}
+          >
+            Retry loading chores
+          </button>
+        </div>
+      )}
       <div role="tablist" aria-label="Chores sections" className="pb-3">
         <div className="chore-sections">
           {SECTIONS.map((s) => (
@@ -560,11 +584,13 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
           ))}
         </div>
       </div>
-      <div role="tabpanel" aria-label={SECTIONS.find((s) => s.id === section)!.label}>
-        {section === 'todo' && <TodoSection />}
-        {section === 'next' && <NextSection />}
-        {section === 'team' && <TeamSection />}
-      </div>
+      {page.chores.loadPhase === 'loading' || page.chores.loadPhase === 'error' ? null : (
+        <div role="tabpanel" aria-label={SECTIONS.find((s) => s.id === section)!.label}>
+          {section === 'todo' && <TodoSection />}
+          {section === 'next' && <NextSection />}
+          {section === 'team' && <TeamSection />}
+        </div>
+      )}
       {footer ?? (
         <p className="chore-info-tip mt-4 flex items-center justify-center gap-1.5">
           <span className="text-xs text-[var(--chores-text-faint)]">Demo household</span>
@@ -582,10 +608,9 @@ export function ChoresOverviewInner({ footer }: { footer?: React.ReactNode }) {
 }
 
 /**
- * Chores view — demo-data UI over the Prompt 03 core logic. Renders inside
- * an existing ChoresPageProvider (see ChoresOverviewPage / the preview shell).
- * The production /chores page (ChoresPage.tsx) reuses this view with the
- * household-context state source.
+ * Shared Chores view. The development preview supplies demo state through
+ * ChoresPageProvider; the production /chores page supplies the household-
+ * scoped repository adapter through the same provider contract.
  */
 export function ChoresOverviewView() {
   return <ChoresOverviewInner />

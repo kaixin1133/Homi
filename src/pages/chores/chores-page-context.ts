@@ -12,7 +12,19 @@ import type { ChoreDraft, MaybePromise, MutationResult, UseChoresDemoStateReturn
 export type Overlay =
   | { kind: 'none' }
   | { kind: 'create' }
-  | { kind: 'edit'; choreId: string }
+  | {
+      kind: 'edit'
+      choreId: string
+      /**
+       * The chore row version OBSERVED when the edit form was opened — the
+       * optimistic-concurrency token the eventual submit compares against.
+       * Captured at open time (not read at submit time) so a background
+       * refresh between opening and submitting cannot silently revalidate
+       * the user's edit against a newer version. Undefined for session-local
+       * state (no server rows).
+       */
+      observedVersion?: string
+    }
   | { kind: 'detail'; assignmentId: string }
   /**
    * Archive confirmation for a chore (explicit Confirm/Cancel; archival is
