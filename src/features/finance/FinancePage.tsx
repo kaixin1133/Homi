@@ -13,7 +13,7 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { EmptyState, ErrorState, LoadingIndicator } from '../../components/ui/Feedback'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { identityToken, useFinanceReadiness } from './financeContext'
+import { identityToken, useFinanceReadiness, type FinanceReadiness } from './financeContext'
 import { listExpenses } from './services/expenseService'
 import { ExpenseSection } from './ExpenseSection'
 import { BillSection } from './BillSection'
@@ -25,6 +25,7 @@ import type { ExpenseRow, ExpenseAllocationRow } from './services/expenseService
 import type { PaymentRow } from './services/paymentService'
 import type { UtilityBillRow } from './services/billBudgetService'
 import { formatMYR } from '../../utils/currency'
+import './ui/muji.css'
 
 export interface FinanceDataSnapshot {
   expenses: (ExpenseRow & { allocations: ExpenseAllocationRow[] })[]
@@ -52,7 +53,17 @@ const REASON_MESSAGES: Record<string, { title: string; description: string }> = 
 
 export function FinancePage() {
   const readiness = useFinanceReadiness()
+  // A new identity gets a new request/state owner, even for A -> B -> A.
+  return <FinanceScope key={`${identityToken(readiness.userId, readiness.activeHouseholdId)}:${readiness.isReady}`} readiness={readiness} />
+}
+
+function FinanceScope({ readiness }: { readiness: FinanceReadiness }) {
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'idle' })
+  const [reloadRevision, setReloadRevision] = useState(0)
+  const reload = () => {
+    setLoadState({ kind: 'idle' })
+    setReloadRevision(revision => revision + 1)
+  }
   // Stale-response guard: async results from a previous user/household are
   // discarded when the identity token changes (Phase A requirement 10).
   const identityRef = useRef<string>(identityToken(readiness.userId, readiness.activeHouseholdId))
@@ -61,8 +72,7 @@ export function FinancePage() {
     const token = identityToken(readiness.userId, readiness.activeHouseholdId)
     identityRef.current = token
     if (!readiness.isReady) {
-      // Hide the previous household's data as soon as readiness is lost.
-      setLoadState({ kind: 'idle' })
+      // The keyed scope remount has already invalidated the previous data.
       return
     }
     const householdId = readiness.activeHouseholdId
@@ -97,7 +107,7 @@ export function FinancePage() {
     return () => {
       cancelled = true
     }
-  }, [readiness.isReady, readiness.userId, readiness.activeHouseholdId, readiness.reason])
+  }, [readiness.isReady, readiness.userId, readiness.activeHouseholdId, readiness.reason, reloadRevision])
 
   if (!readiness.isReady) {
     if (readiness.reason === 'error') {
@@ -124,7 +134,7 @@ export function FinancePage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="finance-muji space-y-4">
       <PageHeader
         title="Finance"
         actions={
@@ -141,15 +151,13 @@ export function FinancePage() {
         <ErrorState
           title="Finance data could not load"
           description={loadState.error.message}
-          action={<Button onClick={() => setLoadState({ kind: 'idle' })}>Retry</Button>}
-        />
-      ) : loadState.data.expenses.length === 0 && loadState.data.payments.length === 0 && loadState.data.bills.length === 0 ? (
-        <EmptyState
-          title="Nothing here yet"
-          description="Your household has no expenses, bills or payments recorded yet. Add your first expense to get started."
+          action={<Button onClick={reload}>Retry</Button>}
         />
       ) : (
         <div className="space-y-4">
+          {loadState.data.expenses.length === 0 && loadState.data.payments.length === 0 && loadState.data.bills.length === 0 && (
+            <EmptyState title="Nothing here yet" description="Your household has no expenses, bills or payments recorded yet. Add your first expense below." />
+          )}
           <FinanceSummary data={loadState.data} memberNames={Object.fromEntries(readiness.members.map((m) => [m.userId, m.displayName]))} />
           <ExpenseSection
             householdId={readiness.activeHouseholdId!}
@@ -157,7 +165,7 @@ export function FinancePage() {
             members={readiness.members}
             expenses={loadState.data.expenses}
             paymentsByExpense={paymentsByExpenseMap(loadState.data.payments)}
-            onDataChanged={() => setLoadState({ kind: 'idle' })}
+            onDataChanged={reload}
             onError={(message) => setLoadState({ kind: 'error', error: { code: 'UNKNOWN', message } })}
           />
           <BillSection
@@ -166,7 +174,7 @@ export function FinancePage() {
             members={readiness.members}
             bills={loadState.data.bills}
             paymentsByBill={paymentsByBillMap(loadState.data.payments)}
-            onDataChanged={() => setLoadState({ kind: 'idle' })}
+            onDataChanged={reload}
             onError={(message) => setLoadState({ kind: 'error', error: { code: 'UNKNOWN', message } })}
           />
         </div>

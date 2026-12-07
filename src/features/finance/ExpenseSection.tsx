@@ -201,7 +201,7 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
       )}
       {domainExpenses.length === 0 ? (
         <EmptyState
-          title="Nothing here yet"
+          title="No expenses yet"
           description="Add your first household expense to start tracking shared costs."
           action={<Button onClick={() => setScreen({ name: 'form' })}>Add expense</Button>}
         />

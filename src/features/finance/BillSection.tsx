@@ -154,7 +154,7 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
           />
           {filtered.length === 0 && (
             <EmptyState
-              title="Nothing here yet"
+              title="No utility bills yet"
               description="Add your first utility bill to start smart splitting."
               action={<Button onClick={() => setScreen({ name: 'form' })}>Add bill</Button>}
             />

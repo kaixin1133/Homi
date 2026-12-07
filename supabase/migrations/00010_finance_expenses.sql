@@ -62,7 +62,7 @@ create or replace function public.finance_check_allocation_reconciliation()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   expense_total integer;
@@ -98,3 +98,9 @@ alter table public.finance_expense_allocations
 -- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
 -- internal, never client APIs.
 revoke all on function public.finance_check_allocation_reconciliation() from public, anon;
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_expenses enable row level security;
+revoke all on table public.finance_expenses from public, anon;
+alter table public.finance_expense_allocations enable row level security;
+revoke all on table public.finance_expense_allocations from public, anon;

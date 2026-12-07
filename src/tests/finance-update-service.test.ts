@@ -13,6 +13,7 @@ const expenseRow = {
   id: 'exp-1',
   household_id: 'house-1',
   created_by: 'user-a',
+  paid_by_user_id: 'user-b',
   title: 'Updated title',
   description: null,
   total_sen: 10000,
@@ -73,6 +74,7 @@ describe('transactional Finance update services', () => {
     })
 
     expect('expense' in result && result.expense.id).toBe('exp-1')
+    expect('expense' in result && result.expense.paidByUserId).toBe('user-b')
     expect(rpcMock).toHaveBeenCalledWith('update_finance_expense', {
       p_expense_id: 'exp-1',
       p_household_id: 'house-1',

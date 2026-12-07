@@ -508,6 +508,20 @@ describe('Finance proposal migrations (00010–00013)', () => {
   const payments = read('00012_finance_payments.sql')
   const rpc = read('00013_finance_budgets_and_rpc.sql')
 
+  it('enables RLS in each table-creation migration before later policies exist', () => {
+    for (const [sql, tables] of [
+      [expenses, ['finance_expenses', 'finance_expense_allocations']],
+      [bills, ['finance_utility_bills', 'finance_utility_bill_participants', 'finance_utility_bill_allocations']],
+      [payments, ['finance_payments']],
+    ] as const) {
+      for (const table of tables) {
+        expect(sql).toContain(`alter table public.${table} enable row level security;`)
+        expect(sql).toContain(`revoke all on table public.${table} from public, anon;`)
+      }
+    }
+    expect(expenses + bills).not.toContain('set search_path = public')
+  })
+
   it('stores expense creator and payer as separate identities', () => {
     expect(expenses).toContain('created_by uuid not null references public.profiles (id)')
     expect(expenses).toContain('paid_by_user_id uuid not null references public.profiles (id)')

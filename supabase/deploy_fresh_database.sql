@@ -1353,7 +1353,7 @@ create or replace function public.finance_check_allocation_reconciliation()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   expense_total integer;
@@ -1389,6 +1389,12 @@ alter table public.finance_expense_allocations
 -- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
 -- internal, never client APIs.
 revoke all on function public.finance_check_allocation_reconciliation() from public, anon;
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_expenses enable row level security;
+revoke all on table public.finance_expenses from public, anon;
+alter table public.finance_expense_allocations enable row level security;
+revoke all on table public.finance_expense_allocations from public, anon;
 
 
 -- MIGRATION 00011_finance_utility_bills.sql
@@ -1449,7 +1455,7 @@ create or replace function public.finance_check_bill_allocation_reconciliation()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   bill_total integer;
@@ -1477,6 +1483,14 @@ create constraint trigger finance_bill_allocation_reconciliation_trigger
 -- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
 -- internal, never client APIs.
 revoke all on function public.finance_check_bill_allocation_reconciliation() from public, anon;
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_utility_bills enable row level security;
+revoke all on table public.finance_utility_bills from public, anon;
+alter table public.finance_utility_bill_participants enable row level security;
+revoke all on table public.finance_utility_bill_participants from public, anon;
+alter table public.finance_utility_bill_allocations enable row level security;
+revoke all on table public.finance_utility_bill_allocations from public, anon;
 
 
 -- MIGRATION 00012_finance_payments.sql
@@ -1526,6 +1540,10 @@ create index finance_payments_household_idx on public.finance_payments (househol
 create index finance_payments_expense_idx on public.finance_payments (expense_id) where expense_id is not null;
 create index finance_payments_bill_idx on public.finance_payments (bill_id) where bill_id is not null;
 create index finance_payments_payer_idx on public.finance_payments (payer_user_id);
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_payments enable row level security;
+revoke all on table public.finance_payments from public, anon;
 
 
 -- MIGRATION 00013_finance_budgets_and_rpc.sql

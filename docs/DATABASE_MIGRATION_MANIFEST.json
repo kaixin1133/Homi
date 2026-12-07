@@ -38,15 +38,15 @@
     },
     {
       "path": "supabase/migrations/00010_finance_expenses.sql",
-      "sha256": "ce4a00036401345237fd2a2f61a4229d507fd2ef10fd277d9b09def403f02643"
+      "sha256": "78d54f22cafd35644af5213e2453f82dacfc18c24455df0b2d34dc471c06b13f"
     },
     {
       "path": "supabase/migrations/00011_finance_utility_bills.sql",
-      "sha256": "7b6a47219de22210a69416a6779bc5b9c2f8d7b12a9b940246c4c24dac04ee29"
+      "sha256": "09aea6f575b65d34e1a9b59afe464da039152319c712c8e5912b70fbc4706b94"
     },
     {
       "path": "supabase/migrations/00012_finance_payments.sql",
-      "sha256": "85f00001d653c1c8088ad60a9083cce91da9f3f71d42ab6fba96f1d53aa8d7d9"
+      "sha256": "e53392eaf22cda3b9d9e179ea8c7a62be28d69262d2e97cfe79d04a6ac36885b"
     },
     {
       "path": "supabase/migrations/00013_finance_budgets_and_rpc.sql",
@@ -54,7 +54,7 @@
     },
     {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "59047b0cce3accd8be7804ee3fe962d76e09bef2e9b84d353a37d8b0bf6ff4f9"
+      "sha256": "8b54937198e64e5c21b9acb75975924822db6c9129ccc16061fe418c159fde3e"
     }
   ]
 }

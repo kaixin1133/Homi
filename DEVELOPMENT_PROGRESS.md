@@ -1,5 +1,11 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Finance review remediation (2026-12-07)
+
+Reload revisions drive retry and mutation follow-up; empty households keep creation controls. Production /finance uses FinancePage. Identity-keyed state and cancellation prevent previous-owner responses from publishing. Proposed Finance table-creation migrations enable RLS immediately and revoke anonymous access; trigger search paths are empty. Core migrations remain unchanged.
+
+Original developer branches and worktrees are preserved. Corrections are isolated on fix/review-finance. Regression and release verification is in progress; no merge/deployment is claimed.
+
 Last updated: 5 December 2026 — Core integration release readiness review (Prompts 03–05).
 
 ## Release readiness review (2026-12-05, this session)

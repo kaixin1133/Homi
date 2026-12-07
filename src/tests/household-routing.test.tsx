@@ -128,7 +128,7 @@ describe('Membership-aware routing (mocked Supabase)', () => {
     seedMembership()
     const router = await renderAt('/finance')
     await waitFor(() => expect(router.state.location.pathname).toBe('/finance'))
-    expect(await screen.findByText('Finance module')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Finance', level: 1 })).toBeInTheDocument()
   })
 
   it('keeps /profile reachable without a household (auth-only route)', async () => {

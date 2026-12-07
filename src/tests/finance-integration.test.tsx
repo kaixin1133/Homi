@@ -136,6 +136,7 @@ describe('FinancePage readiness gating (Phase A)', () => {
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
     await renderFinancePage()
     expect(await screen.findByText('Nothing here yet')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Add expense' }).length).toBeGreaterThan(0)
   })
 
   it('renders service errors and never falls back to demo data', async () => {
@@ -178,12 +179,13 @@ describe('FinancePage readiness gating (Phase A)', () => {
     listExpensesMock.mockResolvedValue({ expenses: [] })
     listPaymentsMock.mockResolvedValue({ payments: [] })
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
-    await renderFinancePage()
+    const view = await renderFinancePage()
     await screen.findByText('Nothing here yet')
 
     authState.currentUser = null
     householdState.status = 'unauthenticated'
-    await renderFinancePage()
+    const { FinancePage } = await import('../features/finance/FinancePage')
+    view.rerender(<MemoryRouter><FinancePage /></MemoryRouter>)
     expect(screen.getByText('Sign in required')).toBeInTheDocument()
     expect(screen.queryByText('Household spending')).not.toBeInTheDocument()
   })

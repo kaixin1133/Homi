@@ -55,7 +55,7 @@ create or replace function public.finance_check_bill_allocation_reconciliation()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   bill_total integer;
@@ -83,3 +83,11 @@ create constraint trigger finance_bill_allocation_reconciliation_trigger
 -- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
 -- internal, never client APIs.
 revoke all on function public.finance_check_bill_allocation_reconciliation() from public, anon;
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_utility_bills enable row level security;
+revoke all on table public.finance_utility_bills from public, anon;
+alter table public.finance_utility_bill_participants enable row level security;
+revoke all on table public.finance_utility_bill_participants from public, anon;
+alter table public.finance_utility_bill_allocations enable row level security;
+revoke all on table public.finance_utility_bill_allocations from public, anon;

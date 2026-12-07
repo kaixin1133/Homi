@@ -44,3 +44,7 @@ create index finance_payments_household_idx on public.finance_payments (househol
 create index finance_payments_expense_idx on public.finance_payments (expense_id) where expense_id is not null;
 create index finance_payments_bill_idx on public.finance_payments (bill_id) where bill_id is not null;
 create index finance_payments_payer_idx on public.finance_payments (payer_user_id);
+
+-- Fail closed between individually applied migrations. Policies arrive in 00013.
+alter table public.finance_payments enable row level security;
+revoke all on table public.finance_payments from public, anon;
