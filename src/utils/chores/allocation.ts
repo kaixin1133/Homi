@@ -4,10 +4,14 @@
  * Member Load Score = Completed Contribution Points
  *                   + Outstanding Workload Points
  *                   + Same-Chore Recency Penalty
+ *                   + Reduced-Load Lifestyle Penalty (Module 10)
  *
  * Lower score = higher priority. The recency penalty is a flat, configurable
  * number of points applied when the member was assigned the same chore within
- * the recency window (in calendar days) of the allocation date.
+ * the recency window (in calendar days) of the allocation date. The lifestyle
+ * penalty is a flat, configurable number of points applied while an approved
+ * reduced-load lifestyle mode (e.g. Exam) covers the due date; members on an
+ * approved excluded mode (e.g. Away) are not eligible at all.
  *
  * Tie-breaking (§5.4 of the prompt):
  * 1. The member who has gone the longest without receiving this chore.
@@ -26,8 +30,9 @@ import type {
   MultiChoreAllocationInput,
   MultiChoreAllocationResult,
 } from '../../types/chores'
-import { compareChoreDates, daysBetween, isDateInRange, isValidChoreDate } from './dates'
+import { compareChoreDates, daysBetween, isValidChoreDate } from './dates'
 import { getPointValueError } from './contribution'
+import { isExcludedOn, isLifestyleMode, isReducedOn } from './lifestyle'
 
 /** Documented default tuning for the allocation algorithm. */
 export const DEFAULT_ALLOCATION_CONFIG: AllocationConfig = {
@@ -35,6 +40,9 @@ export const DEFAULT_ALLOCATION_CONFIG: AllocationConfig = {
   // gets +20 points, roughly "two average chores" of extra load.
   sameChoreRecencyPenaltyPoints: 20,
   sameChoreRecencyWindowDays: 7,
+  // Reduced-load lifestyle mode (Exam/Assignment): +30 points, enough to
+  // prefer other members for typical chores without excluding the member.
+  reducedLoadPenaltyPoints: 30,
 }
 
 function resolveConfig(overrides?: Partial<AllocationConfig>): AllocationConfig {
@@ -49,7 +57,7 @@ function getConfigError(config: AllocationConfig): string | null {
   if (!Number.isFinite(window) || !Number.isInteger(window) || window < 0) {
     return `sameChoreRecencyWindowDays must be a non-negative integer, received: ${window}`
   }
-  return null
+  return getPointValueError(config.reducedLoadPenaltyPoints, 'reducedLoadPenaltyPoints')
 }
 
 /**
@@ -76,15 +84,21 @@ function getAvailabilityError(member: ChoreMemberInput): string | null {
     if (compareChoreDates(period.endDate, period.startDate) < 0) {
       return `${label} has an end date "${period.endDate}" earlier than its start date "${period.startDate}".`
     }
+    if (period.mode !== undefined && !isLifestyleMode(period.mode)) {
+      return `${label} has an unknown lifestyle mode "${String(period.mode)}".`
+    }
   }
   return null
 }
 
-/** True when an APPROVED availability period covers the due date. */
+/** True when an APPROVED excluded-effect availability period covers the due date. */
 function isUnavailable(member: ChoreMemberInput, dueDate: ChoreDateOnly): boolean {
-  return member.availability.some(
-    (period) => period.approved && isDateInRange(dueDate, period.startDate, period.endDate),
-  )
+  return isExcludedOn(member.availability, dueDate)
+}
+
+/** Flat penalty while an approved reduced-load lifestyle mode covers the due date. */
+function lifestylePenalty(member: ChoreMemberInput, dueDate: ChoreDateOnly, config: AllocationConfig): number {
+  return isReducedOn(member.availability, dueDate) ? config.reducedLoadPenaltyPoints : 0
 }
 
 /**
@@ -107,6 +121,7 @@ interface ScoredMember {
   member: ChoreMemberInput
   loadScore: number
   recency: number
+  lifestyle: number
 }
 
 function validateAllocationInput(
@@ -160,6 +175,9 @@ function buildExplanation(chosen: ScoredMember, runnerUp: ScoredMember | null, e
   } else {
     parts.push('they have not received this chore recently')
   }
+  if (chosen.lifestyle > 0) {
+    parts.push(`their approved lighter-load mode added ${chosen.lifestyle} points to their score`)
+  }
 
   return {
     selectedMemberId: chosen.member.memberId,
@@ -167,6 +185,7 @@ function buildExplanation(chosen: ScoredMember, runnerUp: ScoredMember | null, e
     completedPoints: chosen.member.completedPoints,
     outstandingPoints: chosen.member.outstandingPoints,
     recencyPenalty: chosen.recency,
+    lifestylePenalty: chosen.lifestyle,
     runnerUpMemberId: runnerUp?.member.memberId ?? null,
     runnerUpLoadScore: runnerUp?.loadScore ?? null,
     eligibleMemberCount: eligibleCount,
@@ -214,10 +233,12 @@ export function allocateChore(input: AllocationInput): AllocationResult {
 
   const scored: ScoredMember[] = eligible.map((member) => {
     const recency = recencyPenalty(member, input.choreId, input.allocationDate, config)
+    const lifestyle = lifestylePenalty(member, input.dueDate, config)
     return {
       member,
       recency,
-      loadScore: member.completedPoints + member.outstandingPoints + recency,
+      lifestyle,
+      loadScore: member.completedPoints + member.outstandingPoints + recency + lifestyle,
     }
   })
 

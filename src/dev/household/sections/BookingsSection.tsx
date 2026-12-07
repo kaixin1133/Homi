@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { CalendarDays, Pencil, Plus } from 'lucide-react'
+import { CalendarDays, Pencil, Plus, X } from 'lucide-react'
 import { Button, Card, EmptyState, Modal, StatusIndicator, TextInput, SelectInput } from '../../../components/ui'
 import {
   BOOKING_HOUR_END,
@@ -33,13 +33,13 @@ function bookingSlotLabel(date: string, hour: number): string {
 }
 
 const BOOKING_STATUS_META = {
-  upcoming: { label: 'Upcoming', tone: 'info' as const },
-  completed: { label: 'Completed', tone: 'neutral' as const },
-  cancelled: { label: 'Cancelled', tone: 'danger' as const },
+  upcoming: { label: 'Upcoming', tone: 'info' as const, statusIcon: 'clock' as const },
+  completed: { label: 'Completed', tone: 'neutral' as const, statusIcon: 'check' as const },
+  cancelled: { label: 'Cancelled', tone: 'danger' as const, statusIcon: 'danger' as const },
 }
 
 function BookingStatusBadge({ status }: { status: DemoFacilityBooking['status'] }) {
-  return <StatusIndicator tone={BOOKING_STATUS_META[status].tone}>{BOOKING_STATUS_META[status].label}</StatusIndicator>
+  return <StatusIndicator tone={BOOKING_STATUS_META[status].tone} icon={BOOKING_STATUS_META[status].statusIcon}>{BOOKING_STATUS_META[status].label}</StatusIndicator>
 }
 
 interface BookingFormValues {
@@ -191,7 +191,7 @@ export function BookingsSection({ store }: { store: HouseholdDemoStore }) {
                   <p className="text-xs text-forest/60">{facility.description}</p>
                 </button>
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusIndicator tone={facility.available ? 'success' : 'danger'}>{facility.available ? 'Available' : 'Maintenance'}</StatusIndicator>
+                  <StatusIndicator tone={facility.available ? 'success' : 'danger'} icon={facility.available ? 'check' : 'warning'}>{facility.available ? 'Available' : 'Maintenance'}</StatusIndicator>
                   <StatusIndicator tone="neutral">{upcoming} upcoming</StatusIndicator>
                   <Button size="md" disabled={!facility.available} aria-label={`Book ${facility.name}`} onClick={() => setBookingFacilityId(facility.id)}>
                     <CalendarDays size={14} aria-hidden="true" /> Book
@@ -268,10 +268,14 @@ export function BookingsSection({ store }: { store: HouseholdDemoStore }) {
                       </Button>
                     )}
                     {mine && booking.status === 'upcoming' && !past && (
-                      <Button variant="secondary" onClick={() => { setCancelling({ booking, admin: false }); setCancelReason('') }}>Cancel booking</Button>
+                      <Button variant="secondary" onClick={() => { setCancelling({ booking, admin: false }); setCancelReason('') }}>
+                        <X size={14} aria-hidden="true" /> Cancel booking
+                      </Button>
                     )}
                     {actingAdmin && !mine && booking.status === 'upcoming' && !past && (
-                      <Button variant="secondary" onClick={() => { setCancelling({ booking, admin: true }); setCancelReason('') }}>Cancel as admin</Button>
+                      <Button variant="secondary" onClick={() => { setCancelling({ booking, admin: true }); setCancelReason('') }}>
+                        <X size={14} aria-hidden="true" /> Cancel as admin
+                      </Button>
                     )}
                     {past && booking.status === 'upcoming' && <StatusIndicator tone="neutral">Completed (past)</StatusIndicator>}
                   </div>
@@ -371,7 +375,7 @@ export function BookingsSection({ store }: { store: HouseholdDemoStore }) {
           <div className="space-y-2">
             <p className="text-sm">{viewingFacility.description || 'No description.'}</p>
             <Field label="Status">
-              <StatusIndicator tone={viewingFacility.available ? 'success' : 'danger'}>{viewingFacility.available ? 'Available' : 'Under maintenance'}</StatusIndicator>
+              <StatusIndicator tone={viewingFacility.available ? 'success' : 'danger'} icon={viewingFacility.available ? 'check' : 'warning'}>{viewingFacility.available ? 'Available' : 'Under maintenance'}</StatusIndicator>
             </Field>
             <Field label="Bookable slots">1-hour slots between {BOOKING_HOUR_START}:00 and {BOOKING_HOUR_END}:00</Field>
             <Field label="Added by"><MemberName userId={viewingFacility.createdBy} /></Field>

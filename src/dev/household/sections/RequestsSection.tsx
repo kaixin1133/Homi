@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Check, Hand, PackageCheck, Plus, ThumbsDown, Undo2, UserPlus, X } from 'lucide-react'
 import { Button, Card, EmptyState, Modal, SelectInput, TextInput } from '../../../components/ui'
 import { DEMO_CURRENT_USER_ID, DEMO_MEMBERS, isDemoMemberActive, type DemoItemRequest, type DemoMember, type DemoRequestStatus } from '../demoData'
 import type { HouseholdDemoStore } from '../useHouseholdDemoStore'
@@ -94,7 +95,7 @@ export function RequestsSection({ store }: { store: HouseholdDemoStore }) {
     <div className="space-y-4">
       <Card
         title="Item requests"
-        actions={<Button onClick={() => setFormOpen(true)}>New request</Button>}
+        actions={<Button onClick={() => setFormOpen(true)}><Plus size={16} aria-hidden="true" /> New request</Button>}
       >
         <select
           value={statusFilter}
@@ -137,21 +138,31 @@ export function RequestsSection({ store }: { store: HouseholdDemoStore }) {
                     </p>
                   )}
                   {request.status === 'pending' && !requesterDeparted && (
-                    <div className="mt-3 flex gap-2">
-                      <Button onClick={() => store.actions.setRequestStatus(request.id, 'approved')}>Approve</Button>
-                      <Button variant="secondary" onClick={() => store.actions.setRequestStatus(request.id, 'rejected')}>Reject</Button>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button onClick={() => store.actions.setRequestStatus(request.id, 'approved')}>
+                        <Check size={14} aria-hidden="true" /> Approve
+                      </Button>
+                      <Button variant="secondary" onClick={() => store.actions.setRequestStatus(request.id, 'rejected')}>
+                        <ThumbsDown size={14} aria-hidden="true" /> Reject
+                      </Button>
                       {/* Gap 5: cancel-own-request — requester only, with confirmation. */}
                       {request.requestedBy === DEMO_CURRENT_USER_ID && (
-                        <Button variant="secondary" onClick={() => setCancelling(request)}>Cancel my request</Button>
+                        <Button variant="secondary" onClick={() => setCancelling(request)}>
+                          <X size={14} aria-hidden="true" /> Cancel my request
+                        </Button>
                       )}
                     </div>
                   )}
                   {request.status === 'approved' && !requesterDeparted && item && (
                     <div className="mt-3">
                       {item.itemKind === 'consumable' ? (
-                        <Button onClick={() => store.actions.setRequestStatus(request.id, 'fulfilled')}>Mark fulfilled</Button>
+                        <Button onClick={() => store.actions.setRequestStatus(request.id, 'fulfilled')}>
+                          <PackageCheck size={14} aria-hidden="true" /> Mark fulfilled
+                        </Button>
                       ) : (
-                        <Button onClick={() => store.actions.setRequestStatus(request.id, 'borrowed')}>Mark borrowed</Button>
+                        <Button onClick={() => store.actions.setRequestStatus(request.id, 'borrowed')}>
+                          <Hand size={14} aria-hidden="true" /> Mark borrowed
+                        </Button>
                       )}
                     </div>
                   )}
@@ -160,7 +171,9 @@ export function RequestsSection({ store }: { store: HouseholdDemoStore }) {
                       {requesterDeparted ? (
                         <p className="text-xs text-forest/60">Ordinary return unavailable — requester has departed. Use the recovery panel below.</p>
                       ) : (
-                        <Button onClick={() => store.actions.setRequestStatus(request.id, 'returned')}>Mark returned</Button>
+                        <Button onClick={() => store.actions.setRequestStatus(request.id, 'returned')}>
+                          <Undo2 size={14} aria-hidden="true" /> Mark returned
+                        </Button>
                       )}
                     </div>
                   )}
@@ -278,7 +291,7 @@ function DepartureRecoveryPanel({ store }: { store: HouseholdDemoStore }) {
                   disabled={!actingAdmin}
                   title={actingAdmin ? undefined : 'Only active admins can recover departed records'}
                 >
-                  Recover records
+                  <UserPlus size={14} aria-hidden="true" /> Recover records
                 </Button>
               </li>
             )

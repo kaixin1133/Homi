@@ -1,15 +1,16 @@
 import { useState, type ReactElement } from 'react'
 import { ArrowLeftRight } from 'lucide-react'
-import type { ChoreAssignment, ChoreExchange } from '../../types/chores'
-import type { DemoMember } from '../../types/chores-ui'
+import type { ChoreExchange } from '../../types/chores'
+import type { DemoMember, SwapChoreOption } from '../../types/chores-ui'
 import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoState'
-import { formatChoreDateLabel } from '../../utils/chores/display'
+import { describePointChange, formatChoreDateLabel } from '../../utils/chores/display'
 import { ChoreAvatar, ChoreButton, ChoreEmpty, ChorePanel, ChorePill } from './ui'
 
 export interface ExchangePanelProps {
-  /** Incoming (targeted at the user) + own outgoing requests. */
+  /** Incoming (targeted at the user) + own outgoing requests, any status. */
   exchanges: ChoreExchange[]
-  getAssignmentById: (assignmentId: string) => ChoreAssignment | undefined
+  /** Chore title, points and due date for an assignment id (display only). */
+  describeAssignment: (assignmentId: string) => SwapChoreOption | undefined
   members: DemoMember[]
   memberName: (memberId: string | null) => string
   currentUserId: string
@@ -19,21 +20,37 @@ export interface ExchangePanelProps {
   onCancel: (exchangeId: string) => MaybePromise<MutationResult>
 }
 
-const STATUS_PILL: Record<string, { label: string; variant: 'pending' | 'completed' | 'overdue' | 'attention' }> = {
-  pending: { label: 'Waiting', variant: 'pending' },
-  accepted: { label: 'Swapped', variant: 'completed' },
-  rejected: { label: 'Declined', variant: 'overdue' },
+const HISTORY_PILL: Record<
+  Exclude<ChoreExchange['status'], 'pending'>,
+  { label: string; variant: 'completed' | 'overdue' | 'attention' }
+> = {
+  accepted: { label: 'Done', variant: 'completed' },
+  rejected: { label: 'Passed', variant: 'overdue' },
   cancelled: { label: 'Cancelled', variant: 'attention' },
+  expired: { label: 'Expired', variant: 'attention' },
+}
+
+function ChoreLine({ option }: { option: SwapChoreOption | undefined }): ReactElement {
+  if (option === undefined) return <span>a chore that no longer exists</span>
+  return (
+    <span>
+      <strong>{option.title}</strong>
+      <span className="text-[var(--chores-text-faint)]">
+        {' '}· {option.workloadPoints} pts · due {formatChoreDateLabel(option.dueDate)}
+      </span>
+    </span>
+  )
 }
 
 /**
- * Chore Exchange (Module 09, Phase 5): incoming swap offers with Accept /
- * Reject, and the user's own outgoing offers with their status and Cancel.
- * Assignments change hands only on the target's acceptance.
+ * Chore Exchange (Module 09). Incoming offers show exactly what moves in each
+ * direction and how the user's workload changes, with Take it / Pass. The
+ * user's own pending offers show who they are waiting for, with Cancel. Every
+ * decided exchange stays in "Past swaps" (exchange history).
  */
 export function ExchangePanel({
   exchanges,
-  getAssignmentById,
+  describeAssignment,
   members,
   memberName,
   currentUserId,
@@ -42,16 +59,16 @@ export function ExchangePanel({
   onReject,
   onCancel,
 }: ExchangePanelProps): ReactElement {
-  const incoming = exchanges.filter(
-    (e) => e.targetMemberId === currentUserId && e.status === 'pending',
-  )
-  const own = exchanges.filter((e) => e.requesterId === currentUserId)
+  const incoming = exchanges.filter((e) => e.targetMemberId === currentUserId && e.status === 'pending')
+  const outgoing = exchanges.filter((e) => e.requesterId === currentUserId && e.status === 'pending')
+  const history = exchanges
+    .filter((e) => e.status !== 'pending')
+    .sort((a, b) => (b.decidedDate ?? '').localeCompare(a.decidedDate ?? ''))
   const [error, setError] = useState<string | null>(null)
 
   const handle = async (fn: (id: string) => MaybePromise<MutationResult>, id: string): Promise<void> => {
     const outcome = await fn(id)
-    if (!outcome.ok) setError(outcome.message)
-    else setError(null)
+    setError(outcome.ok ? null : outcome.message)
   }
 
   return (
@@ -60,23 +77,36 @@ export function ExchangePanel({
         {incoming.length === 0 ? (
           <ChoreEmpty
             title="No swaps waiting"
-            description="When someone offers you a chore, you can take it or pass here."
+            description="To offer one of your chores, open it from To do and tap Offer to swap."
             art="leaf"
           />
         ) : (
           <ul className="space-y-3">
             {incoming.map((exchange) => {
-              const assignment = getAssignmentById(exchange.requesterAssignmentId)
+              const offered = describeAssignment(exchange.requesterAssignmentId)
+              const isSwap = exchange.targetAssignmentId !== undefined
+              const wanted = isSwap ? describeAssignment(exchange.targetAssignmentId!) : undefined
+              const from = memberName(exchange.requesterId)
+              const delta = (offered?.workloadPoints ?? 0) - (wanted?.workloadPoints ?? 0)
               return (
                 <li key={exchange.id} className="rounded-xl border border-[var(--chores-hairline)] px-3.5 py-3">
                   <p className="text-sm text-[var(--chores-charcoal)]">
-                    <strong>{memberName(exchange.requesterId)}</strong> offers you{' '}
-                    <strong>{assignment ? `${assignment.workloadPoints} pts` : 'a chore'}</strong>
-                    {assignment !== undefined && (
-                      <span className="text-[var(--chores-text-faint)]">
-                        {' '}· due {formatChoreDateLabel(assignment.dueDate)}
-                      </span>
+                    <strong>{from}</strong> {isSwap ? 'wants to swap with you' : 'offers you a chore'}
+                  </p>
+                  <dl className="mt-2 space-y-1 text-sm text-[var(--chores-charcoal)]">
+                    <div>
+                      <dt className="inline text-[var(--chores-text-soft)]">You take: </dt>
+                      <dd className="inline"><ChoreLine option={offered} /></dd>
+                    </div>
+                    {isSwap && (
+                      <div>
+                        <dt className="inline text-[var(--chores-text-soft)]">{from} takes: </dt>
+                        <dd className="inline"><ChoreLine option={wanted} /></dd>
+                      </div>
                     )}
+                  </dl>
+                  <p className="mt-1.5 text-xs text-[var(--chores-text-faint)]" data-testid="swap-comparison">
+                    If you take it, {describePointChange(delta, 'you')}.
                   </p>
                   <div className="mt-2 flex justify-end gap-2">
                     <ChoreButton
@@ -102,47 +132,73 @@ export function ExchangePanel({
         )}
       </ChorePanel>
 
-      {own.length > 0 && (
+      {outgoing.length > 0 && (
         <ChorePanel label="Your offers">
-          <ul className="space-y-2">
-            {own.map((exchange) => {
-              const assignment = getAssignmentById(exchange.requesterAssignmentId)
-              const status = STATUS_PILL[exchange.status] ?? STATUS_PILL.pending!
+          <ul className="space-y-3">
+            {outgoing.map((exchange) => {
+              const offered = describeAssignment(exchange.requesterAssignmentId)
+              const wanted = exchange.targetAssignmentId !== undefined ? describeAssignment(exchange.targetAssignmentId) : undefined
+              const to = memberName(exchange.targetMemberId)
               return (
-                <li key={exchange.id} className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <ChoreAvatar memberId={exchange.targetMemberId} name={memberName(exchange.targetMemberId)} />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm text-[var(--chores-charcoal)]">
-                        Offered to {memberName(exchange.targetMemberId)}
-                        {assignment !== undefined && (
-                          <span className="text-[var(--chores-text-faint)]"> · {assignment.workloadPoints} pts</span>
-                        )}
+                <li key={exchange.id} className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <ChoreAvatar memberId={exchange.targetMemberId} name={to} />
+                    <div className="min-w-0 text-sm text-[var(--chores-charcoal)]">
+                      <p>
+                        {offered?.title ?? 'A chore'} → {to}
+                        {wanted !== undefined && <> for {wanted.title}</>}
                       </p>
-                      <ChorePill variant={status.variant}>{status.label}</ChorePill>
+                      <p className="text-xs text-[var(--chores-text-faint)]">Waiting for {to} to answer</p>
                     </div>
                   </div>
-                  {exchange.status === 'pending' && (
-                    <ChoreButton
-                      variant="ghost"
-                      aria-label="Cancel your swap offer"
-                      onClick={() => void handle(onCancel, exchange.id)}
-                    >
-                      Cancel
-                    </ChoreButton>
-                  )}
+                  <ChoreButton
+                    variant="ghost"
+                    aria-label="Cancel your swap offer"
+                    onClick={() => void handle(onCancel, exchange.id)}
+                  >
+                    Cancel
+                  </ChoreButton>
                 </li>
               )
             })}
           </ul>
         </ChorePanel>
       )}
+
+      {history.length > 0 && (
+        <ChorePanel label="Past swaps">
+          <ul className="space-y-2">
+            {history.map((exchange) => {
+              const status = HISTORY_PILL[exchange.status as Exclude<ChoreExchange['status'], 'pending'>]
+              const offered = describeAssignment(exchange.requesterAssignmentId)
+              const wanted = exchange.targetAssignmentId !== undefined ? describeAssignment(exchange.targetAssignmentId) : undefined
+              const from = exchange.requesterId === currentUserId ? 'You' : memberName(exchange.requesterId)
+              const to = exchange.targetMemberId === currentUserId ? 'you' : memberName(exchange.targetMemberId)
+              return (
+                <li key={exchange.id} className="flex items-start justify-between gap-3 text-sm text-[var(--chores-charcoal)]">
+                  <div className="min-w-0">
+                    <p>
+                      {from} → {to}: {offered?.title ?? 'a chore'}
+                      {wanted !== undefined && <> for {wanted.title}</>}
+                    </p>
+                    {exchange.status === 'expired' && (
+                      <p className="text-xs text-[var(--chores-text-faint)]">A chore changed before the swap was accepted, so nothing moved.</p>
+                    )}
+                  </div>
+                  <ChorePill variant={status.variant}>{status.label}</ChorePill>
+                </li>
+              )
+            })}
+          </ul>
+        </ChorePanel>
+      )}
+
       {error !== null && (
         <p role="alert" className="text-sm text-[var(--chores-error)]">{error}</p>
       )}
       {members.length > 0 && (
         <p className="sr-only" aria-live="polite">
-          {incoming.length} incoming and {own.length} outgoing swap offers as of{' '}
+          {incoming.length} incoming and {outgoing.length} outgoing swap offers as of{' '}
           {formatChoreDateLabel(currentDate)}.
         </p>
       )}

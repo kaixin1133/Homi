@@ -6,6 +6,7 @@
  */
 import { createContext, useContext } from 'react'
 import type { ChoreCardData } from '../../types/chores-ui'
+import { isAssignmentOpen, type ChoreAssignment } from '../../types/chores'
 import type { ChoreDraft, MaybePromise, MutationResult, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
 
 export type Overlay =
@@ -22,7 +23,14 @@ export type Overlay =
    * Assign an open occurrence (chore + due date) to a member — the explicit
    * action that turns an unassigned/missed occurrence into an assignment.
    */
-  | { kind: 'assign'; choreId: string; dueDate: string; missed: boolean }
+  | {
+      kind: 'assign'
+      choreId: string
+      dueDate: string
+      missed: boolean
+      /** Open assignee seen when the sheet opened (null = none) — stale-write guard. */
+      expectedAssigneeId: string | null
+    }
 
 export interface ChoresPageContextValue {
   chores: UseChoresDemoStateReturn
@@ -159,3 +167,12 @@ export function addWeeks(date: string, weeks: number): string {
 
 /** Short Monday-first weekday labels for the week pills/columns. */
 export const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+
+/**
+ * The OPEN assignee of an occurrence (chore + due date), or null when it is
+ * unassigned. Captured when a user starts an assign/allocate action and sent
+ * back as `expectedAssigneeId`, so a stale action cannot overwrite a newer one.
+ */
+export function openAssigneeId(assignments: ReadonlyArray<ChoreAssignment>, choreId: string, dueDate: string): string | null {
+  return assignments.find((a) => a.choreId === choreId && a.dueDate === dueDate && isAssignmentOpen(a))?.assigneeId ?? null
+}

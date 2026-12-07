@@ -121,15 +121,18 @@ export interface DemoAvailability extends ChoreAvailability {
 }
 
 const DEMO_AVAILABILITY: DemoAvailability[] = [
-  // APPROVED — excludes Ben from chores due 2026-12-10..17.
-  { id: 'avail-1', memberId: 'member-2', startDate: '2026-12-10', endDate: '2026-12-17', approved: true, status: 'approved', reason: 'Exam week' },
-  // PENDING — must never affect allocation (not approved); awaits review.
-  { id: 'avail-2', memberId: 'member-4', startDate: '2026-12-01', endDate: '2026-12-20', approved: false, status: 'pending', reason: 'Away for internship (awaiting approval)' },
+  // APPROVED Exam mode (Module 10) — Ben stays eligible for chores due
+  // 2026-12-10..17 but carries the reduced-load penalty, so others go first.
+  { id: 'avail-1', memberId: 'member-2', startDate: '2026-12-10', endDate: '2026-12-17', approved: true, status: 'approved', mode: 'exam', reason: 'Final exams' },
+  // PENDING Internship/Away — must never affect allocation until approved.
+  { id: 'avail-2', memberId: 'member-4', startDate: '2026-12-01', endDate: '2026-12-20', approved: false, status: 'pending', mode: 'away', reason: 'Internship in Penang' },
 ]
 
 const DEMO_EXCHANGES: ChoreExchange[] = [
-  // Pending incoming request FOR the demo user (Ben): Chloe offers her
-  // dishes assignment (due today) to Ben.
+  // Pending incoming SWAP for the demo user (Ben): Chloe gives Ben her
+  // dishes (asgn-11, 10 pts, due today) and takes Ben's fan covers
+  // (asgn-16, 25 pts, due 4 Dec). Facts are captured exactly as the
+  // request flow does, so acceptance validates them like a real offer.
   {
     id: 'exch-1',
     requesterId: 'member-3',
@@ -138,6 +141,12 @@ const DEMO_EXCHANGES: ChoreExchange[] = [
     status: 'pending',
     requestedDate: '2026-12-02',
     decidedDate: null,
+    requestedAssigneeId: 'member-3',
+    requestedDueDate: '2026-12-03',
+    requestedWorkloadPoints: 10,
+    targetAssignmentId: 'asgn-16',
+    requestedTargetDueDate: '2026-12-04',
+    requestedTargetWorkloadPoints: 25,
   },
 ]
 

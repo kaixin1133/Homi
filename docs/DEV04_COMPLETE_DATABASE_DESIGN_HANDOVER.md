@@ -19,19 +19,24 @@ Supporting: `DEV04_DATABASE_PROPOSAL_COMPARISON.md`, `DEV04_FIVE_MODULE_DATABASE
 
 ## 1. Five-module summary
 
-| Module | Phase | Tables | RPCs | Status |
-|---|---|---|---|---|
-| Shared Inventory (items, requests, activity) | 3 | `household_items`, `item_requests`, `item_activity` | 13 (create/update/adjust/archive/submit/approve/reject/cancel/fulfil/borrow/return/recover/correct) | PROPOSED (r5) |
-| Maintenance Reporting (issues, updates) | 2 | `household_issues`, `issue_updates` | 4 (report/comment/assign/set-status) + recover | PROPOSED (r5) |
-| Shared Shopping Lists | 2 | `shopping_lists`, `shopping_items` | 8 | PROPOSED (new) |
-| Facility Bookings | 2 | `facilities`, `facility_bookings` | 6 | PROPOSED (new) |
-| House Rules | 2 | `house_rules`, `house_rule_revisions`, `rule_acknowledgements` | 5 | PROPOSED (new; acknowledgement strategy corrected) |
-| **Total** | | **13 tables** | **36 RPCs** | |
+| Module | Phase | Tables (count) | Table list | RPCs | Status |
+|---|---|---|---|---|---|
+| Shared Inventory (items, requests, activity) | **1** | 3 | `household_items`, `item_requests`, `item_activity` | 13 (create/update/adjust/archive/submit/approve/reject/cancel/fulfil/borrow/return/recover/correct — **includes the shared `recover_departed_member_records` RPC, allocated to this module's count**) | PROPOSED (r5) |
+| Maintenance Reporting (issues, updates) | **1** | 2 | `household_issues`, `issue_updates` | 4 (report/comment/assign/status — `recover_departed_member_records` is a **shared RPC counted once, under Inventory**; it also unassigns this module's issues) | PROPOSED (r5) |
+| Shared Shopping Lists | 2 | 2 | `shopping_lists`, `shopping_items` | 8 | PROPOSED (new) |
+| Facility Bookings | 2 | 2 | `facilities`, `facility_bookings` | 6 | PROPOSED (new) |
+| House Rules | 2 | 3 | `house_rules`, `house_rule_revisions`, `rule_acknowledgements` | 5 | PROPOSED (new; acknowledgement strategy corrected) |
+| **Total** | | **13 tables** | | **36 RPCs** (Phase 1: 17 = 13 + 4; Phase 2: 19 = 8 + 6 + 5) | |
 
-Phase 1 = 17 RPCs (13 item-domain incl. `correct_asset_quantity` + 4
-issue-domain; exact justification in the mapping doc §2). Phase 2 = 19 RPCs
-(Shopping 8 + Bookings 6 + Rules 5 — H-14.1 reconciled the Bookings count to
-6; slot completion is read-derived). Total **36**.
+Phase 1 = **17 RPCs** (13 item-domain incl. `correct_asset_quantity` + 4
+issue-domain; exact justification in the mapping doc §2). **Note on
+`recover_departed_member_records`: it is ONE shared RPC — counted once, in the
+Phase 1 total, and allocated to the Inventory module's count of 13. It serves
+both modules (closes requests AND unassigns issues), but is NOT counted again
+under Maintenance (4 RPCs). Phase 2 = 19 RPCs (Shopping 8 + Bookings 6 +
+Rules 5 — H-14.1 reconciled the Bookings count to 6; slot completion is
+read-derived). Total **36**. Module sums (13 + 4 + 8 + 6 + 5) equal the
+total exactly because recovery is counted once.
 
 ## 2. Table inventory (13 tables)
 

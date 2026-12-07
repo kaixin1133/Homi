@@ -48,18 +48,28 @@ export interface UseChoresDemoStateReturn {
   editChore: (choreId: string, draft: ChoreDraft) => MutationResult | Promise<MutationResult>
   /** Archives a chore: retires open assignments, preserves completed history. */
   archiveChore: (choreId: string) => MutationResult | Promise<MutationResult>
-  /** Assigns an open occurrence (chore + due date) to a member. */
-  assignOccurrence: (choreId: string, assigneeId: string, dueDate: string) => MaybePromise<MutationResult>
+  /**
+   * Assigns an occurrence (chore + due date) to a member. `expectedAssigneeId`
+   * is the open assignee the caller saw (null = none); stale calls are refused.
+   */
+  assignOccurrence: (choreId: string, assigneeId: string, dueDate: string, expectedAssigneeId?: string | null) => MaybePromise<MutationResult>
   /** Submits the current user's own availability request (pending). */
   submitAvailability: (draft: ops.AvailabilityDraft) => MaybePromise<MutationResult>
   /** Admin decision on a pending availability request. */
   decideAvailability: (availabilityId: string, approved: boolean) => MaybePromise<MutationResult>
-  /** The current user revokes their own availability request. */
+  /** The current user withdraws their own availability request. */
+  withdrawAvailability: (availabilityId: string) => MaybePromise<MutationResult>
+  /** Owner/admin revokes an approved availability request. */
   revokeAvailability: (availabilityId: string) => MaybePromise<MutationResult>
   /** True when the observing member may decide availability requests (owner/admin). */
   canDecideAvailability: () => boolean
-  /** Offers one of the user's OWN open assignments to another member. */
-  requestExchange: (assignmentId: string, targetMemberId: string) => MaybePromise<MutationResult>
+  /**
+   * Offers one of the user's OWN open assignments to another member — a
+   * hand-over, or a swap when `targetAssignmentId` is one of their chores.
+   */
+  requestExchange: (assignmentId: string, targetMemberId: string, targetAssignmentId?: string | null) => MaybePromise<MutationResult>
+  /** The target member's open chores that can be requested back in a swap. */
+  swapCandidates: (targetMemberId: string) => ChoreAssignment[]
   /** Accepts an incoming exchange request (target only; reassigns on accept). */
   acceptExchange: (exchangeId: string) => MaybePromise<MutationResult>
   /** Rejects an incoming exchange request (target only). */
@@ -73,7 +83,7 @@ export interface UseChoresDemoStateReturn {
   /** Live member inputs for the allocation engine. */
   buildMemberInputs: () => ChoreMemberInput[]
   suggestAllocation: (choreId: string, dueDate: string) => AllocationResult
-  applyAllocation: (result: AllocationResult, dueDate: string) => MaybePromise<MutationResult>
+  applyAllocation: (result: AllocationResult, dueDate: string, expectedAssigneeId?: string | null) => MaybePromise<MutationResult>
 }
 
 export function useChoresDemoState(): UseChoresDemoStateReturn {
@@ -127,7 +137,8 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
 
   const editChore = useCallback(
     (choreId: string, draft: ChoreDraft): MutationResult => {
-      const outcome = ops.updateChore(state, choreId, draft)
+      // DEMO: no real roles, every member has owner/admin authority (labelled demo).
+      const outcome = ops.updateChore({ ...state, canManageChores: true }, choreId, draft)
       if (!outcome.ok) return outcome
       setState(outcome.next)
       return { ok: true }
@@ -146,8 +157,8 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
   )
 
   const assignOccurrence = useCallback(
-    (choreId: string, assigneeId: string, dueDate: string): MutationResult => {
-      const outcome = ops.applyAssignmentToState(state, choreId, assigneeId, dueDate, nextDemoId('asgn'))
+    (choreId: string, assigneeId: string, dueDate: string, expectedAssigneeId?: string | null): MutationResult => {
+      const outcome = ops.applyAssignmentToState({ ...state, canManageChores: true }, choreId, assigneeId, dueDate, nextDemoId('asgn'), expectedAssigneeId)
       if (!outcome.ok) return outcome
       setState(outcome.next)
       return { ok: true }
@@ -178,9 +189,19 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
     [state],
   )
 
+  const withdrawAvailability = useCallback(
+    (availabilityId: string): MutationResult => {
+      const outcome = ops.withdrawAvailability(state, availabilityId, state.currentUserId)
+      if (!outcome.ok) return outcome
+      setState(outcome.next)
+      return { ok: true }
+    },
+    [state],
+  )
+
   const revokeAvailability = useCallback(
     (availabilityId: string): MutationResult => {
-      const outcome = ops.revokeAvailability(state, availabilityId, state.currentUserId)
+      const outcome = ops.revokeAvailability({ ...state, canManageChores: true }, availabilityId)
       if (!outcome.ok) return outcome
       setState(outcome.next)
       return { ok: true }
@@ -191,8 +212,8 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
   const canDecideAvailability = useCallback((): boolean => true, [])
 
   const requestExchange = useCallback(
-    (assignmentId: string, targetMemberId: string): MutationResult => {
-      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, nextDemoId('exch'))
+    (assignmentId: string, targetMemberId: string, targetAssignmentId?: string | null): MutationResult => {
+      const outcome = ops.requestExchange(state, assignmentId, targetMemberId, nextDemoId('exch'), targetAssignmentId)
       if (!outcome.ok) return outcome
       setState(outcome.next)
       return { ok: true }
@@ -232,6 +253,11 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
 
   const visibleExchanges = useCallback((): ChoreExchange[] => ops.visibleExchanges(state), [state])
 
+  const swapCandidates = useCallback(
+    (targetMemberId: string): ChoreAssignment[] => ops.swapCandidates(state, targetMemberId),
+    [state],
+  )
+
   const getChoreById = useCallback(
     (choreId: string): Chore | undefined => state.chores.find((c) => c.id === choreId),
     [state.chores],
@@ -250,8 +276,8 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
   )
 
   const applyAllocation = useCallback(
-    (result: AllocationResult, dueDate: string): MutationResult => {
-      const outcome = ops.applyAllocationToState(state, result, dueDate, nextDemoId('asgn'))
+    (result: AllocationResult, dueDate: string, expectedAssigneeId?: string | null): MutationResult => {
+      const outcome = ops.applyAllocationToState({ ...state, canManageChores: true }, result, dueDate, nextDemoId('asgn'), expectedAssigneeId)
       if (!outcome.ok) return outcome
       setState(outcome.next)
       return { ok: true }
@@ -275,6 +301,7 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
     assignOccurrence,
     submitAvailability,
     decideAvailability,
+    withdrawAvailability,
     revokeAvailability,
     canDecideAvailability,
     requestExchange,
@@ -282,6 +309,7 @@ export function useChoresDemoState(): UseChoresDemoStateReturn {
     rejectExchange,
     cancelExchange,
     visibleExchanges,
+    swapCandidates,
     getChoreById,
     getAssignmentById,
     buildMemberInputs,

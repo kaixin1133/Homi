@@ -11,3 +11,7 @@ coverage/
 .DS_Store
 Thumbs.db
 npm-debug.log*
+
+# Nested duplicate checkout of this repository kept in the working tree
+# (status under review) — never commit it.
+/Homi/

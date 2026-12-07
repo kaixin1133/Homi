@@ -15,6 +15,11 @@ export default defineConfig({
       '**/dist/**',
       '**/cypress/**',
       '**/.{idea,git,cache,output,temp}/**',
+      // Root-anchored: excludes ONLY the nested duplicate checkout of this
+      // repository that lives in the working tree (untracked, never committed).
+      // A leading literal segment anchors the pattern to the project root, so
+      // no legitimate test under src/ (or any other directory) can ever match.
+      'Homi/**',
     ],
   },
 })

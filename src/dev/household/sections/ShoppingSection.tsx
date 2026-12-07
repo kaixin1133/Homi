@@ -24,14 +24,14 @@ function formatSen(sen: number | null): string {
   return sen === null ? '—' : `RM ${(sen / 100).toFixed(2)}`
 }
 
-const STATUS_META: Record<DemoShoppingItemStatus, { label: string; tone: 'info' | 'success' | 'danger' }> = {
-  needed: { label: 'Needed', tone: 'info' },
-  purchased: { label: 'Purchased', tone: 'success' },
-  unavailable: { label: 'Unavailable', tone: 'danger' },
+const STATUS_META: Record<DemoShoppingItemStatus, { label: string; tone: 'info' | 'success' | 'danger'; statusIcon: 'info' | 'check' | 'danger' }> = {
+  needed: { label: 'Needed', tone: 'info', statusIcon: 'info' },
+  purchased: { label: 'Purchased', tone: 'success', statusIcon: 'check' },
+  unavailable: { label: 'Unavailable', tone: 'danger', statusIcon: 'danger' },
 }
 
 function StatusBadge({ status }: { status: DemoShoppingItemStatus }) {
-  return <StatusIndicator tone={STATUS_META[status].tone}>{STATUS_META[status].label}</StatusIndicator>
+  return <StatusIndicator tone={STATUS_META[status].tone} icon={STATUS_META[status].statusIcon}>{STATUS_META[status].label}</StatusIndicator>
 }
 
 /** Estimated total in sen for a list (sum of quantity × unit price where estimated). */

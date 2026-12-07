@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { CheckCircle2, Play, Plus, RotateCcw, UserCog, XCircle } from 'lucide-react'
 import { Button, Card, EmptyState, Modal, SelectInput, TextInput } from '../../../components/ui'
 import {
   DEMO_MEMBERS,
@@ -111,7 +112,7 @@ export function IssuesSection({ store }: { store: HouseholdDemoStore }) {
     <div className="space-y-4">
       <Card
         title="Issues & maintenance"
-        actions={<Button onClick={() => setFormOpen(true)}>Report issue</Button>}
+        actions={<Button onClick={() => setFormOpen(true)}><Plus size={16} aria-hidden="true" /> Report issue</Button>}
       >
         <select
           value={statusFilter}
@@ -129,7 +130,7 @@ export function IssuesSection({ store }: { store: HouseholdDemoStore }) {
         <EmptyState
           title={issues.length === 0 ? 'No issues reported' : 'No issues match this filter'}
           description={issues.length === 0 ? 'Report broken or faulty things so the household can fix them together.' : 'Try another status.'}
-          action={issues.length === 0 ? <Button onClick={() => setFormOpen(true)}>Report issue</Button> : undefined}
+          action={issues.length === 0 ? <Button onClick={() => setFormOpen(true)}><Plus size={14} aria-hidden="true" /> Report issue</Button> : undefined}
         />
       ) : (
         <ul className="space-y-3">
@@ -156,22 +157,30 @@ export function IssuesSection({ store }: { store: HouseholdDemoStore }) {
                   <div className="mt-3 flex flex-wrap gap-2">
                     {issue.status !== 'closed' && (
                       <Button variant="secondary" onClick={() => { setAssigning(issue); setAssigneeId(issue.assignedTo ?? ''); setStatusNote('') }}>
-                        {issue.assignedTo ? 'Reassign' : 'Assign'}
+                        <UserCog size={14} aria-hidden="true" /> {issue.assignedTo ? 'Reassign' : 'Assign'}
                       </Button>
                     )}
                     {/* Gap 3: resolving requires a note — route through the detail modal, never silently from the card. */}
                     {next === 'in_progress' && (
-                      <Button onClick={() => store.actions.setIssueStatus(issue.id, next, '')}>Start progress</Button>
+                      <Button onClick={() => store.actions.setIssueStatus(issue.id, next, '')}>
+                        <Play size={14} aria-hidden="true" /> Start progress
+                      </Button>
                     )}
                     {next === 'resolved' && (
-                      <Button onClick={() => setDetailId(issue.id)}>Resolve with note…</Button>
+                      <Button onClick={() => setDetailId(issue.id)}>
+                        <CheckCircle2 size={14} aria-hidden="true" /> Resolve with note…
+                      </Button>
                     )}
                     {next === 'closed' && (
-                      <Button onClick={() => store.actions.setIssueStatus(issue.id, next, '')}>Close</Button>
+                      <Button onClick={() => store.actions.setIssueStatus(issue.id, next, '')}>
+                        <XCircle size={14} aria-hidden="true" /> Close
+                      </Button>
                     )}
                     {/* Gap 4: reopen affordance for resolved issues. */}
                     {issue.status === 'resolved' && (
-                      <Button variant="secondary" onClick={() => store.actions.setIssueStatus(issue.id, 'in_progress', '')}>Reopen</Button>
+                      <Button variant="secondary" onClick={() => store.actions.setIssueStatus(issue.id, 'in_progress', '')}>
+                        <RotateCcw size={14} aria-hidden="true" /> Reopen
+                      </Button>
                     )}
                   </div>
                 </Card>
@@ -259,7 +268,7 @@ export function IssuesSection({ store }: { store: HouseholdDemoStore }) {
                     setDetailId(null)
                   }}
                 >
-                  Mark resolved with note
+                  <CheckCircle2 size={14} aria-hidden="true" /> Mark resolved with note
                 </Button>
               </div>
             )}

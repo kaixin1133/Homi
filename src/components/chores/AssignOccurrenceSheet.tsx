@@ -6,7 +6,7 @@ import type { MaybePromise, MutationResult } from '../../hooks/useChoresDemoStat
 import type { AllocationResult, ChoreMemberInput } from '../../types/chores'
 import { ChoreAvatar, ChoreButton, ChorePanel, ChorePill, ChoreSheet } from './ui'
 import { formatChoreDateLabel } from '../../utils/chores/display'
-import { isDateInRange } from '../../utils/chores/dates'
+import { isExcludedOn, isReducedOn } from '../../utils/chores/lifestyle'
 
 export interface AssignOccurrenceSheetProps {
   chore: Chore
@@ -26,7 +26,10 @@ export interface AssignOccurrenceSheetProps {
 /**
  * "Who should take this?" sheet: assigns one open occurrence (chore + due
  * date) to a member. Members covered by APPROVED availability on the due
- * date show an "Away" chip and cannot be selected; the engine's suggestion
+ * date with an EXCLUDED lifestyle mode show an "Away" chip and cannot be
+ * selected; members in a REDUCED-load mode (Exam, Assignment) stay selectable
+ * with a "Lighter load" chip explaining why the engine may prefer someone
+ * else. The engine's suggestion
  * (fair share) can be applied directly. Assignment happens only on the
  * explicit action — nothing is recorded by opening this sheet.
  */
@@ -51,11 +54,18 @@ export function AssignOccurrenceSheet({
     () =>
       new Set(
         memberInputs
-          .filter((input) =>
-            input.availability.some(
-              (av) => av.approved && isDateInRange(dueDate, av.startDate, av.endDate),
-            ),
-          )
+          // Only excluded-effect modes block; reduced-load members stay assignable.
+          .filter((input) => isExcludedOn(input.availability, dueDate))
+          .map((input) => input.memberId),
+      ),
+    [memberInputs, dueDate],
+  )
+
+  const lighterLoadIds = useMemo(
+    () =>
+      new Set(
+        memberInputs
+          .filter((input) => !isExcludedOn(input.availability, dueDate) && isReducedOn(input.availability, dueDate))
           .map((input) => input.memberId),
       ),
     [memberInputs, dueDate],
@@ -99,6 +109,7 @@ export function AssignOccurrenceSheet({
               <ul className="space-y-2">
                 {members.map((member) => {
                   const away = unavailableIds.has(member.id)
+                  const lighterLoad = lighterLoadIds.has(member.id)
                   return (
                     <li key={member.id}>
                       <button
@@ -115,6 +126,7 @@ export function AssignOccurrenceSheet({
                           {member.name}
                         </span>
                         {away && <ChorePill variant="away">Away</ChorePill>}
+                        {lighterLoad && <ChorePill variant="attention">Lighter load</ChorePill>}
                       </button>
                     </li>
                   )

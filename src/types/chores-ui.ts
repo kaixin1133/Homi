@@ -74,3 +74,11 @@ export interface ContributionRow {
   member: DemoMember
   summary: ContributionSummary
 }
+
+/** A chore shown in swap UI: one assignment with its chore title (display only). */
+export interface SwapChoreOption {
+  assignmentId: string
+  title: string
+  workloadPoints: number
+  dueDate: ChoreDateOnly
+}

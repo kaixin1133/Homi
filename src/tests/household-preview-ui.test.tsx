@@ -36,51 +36,56 @@ async function renderHouseholdPreview(path = '/dev/household') {
 
 async function openSection(name: string | RegExp) {
   const user = userEvent.setup()
-  // The preview entry is lazy-loaded; await the section nav before clicking,
-  // and click the navigation link (not identically-named overview cards).
+  // The preview entry is lazy-loaded; await the main navigation before
+  // clicking, and click the top tab link (not identically-named overview
+  // cards). Inventory destinations route into the inventory sub-tabs.
   const nav = await screen.findByRole('navigation', { name: 'Household preview sections' }, { timeout: 4000 })
   await user.click(within(nav).getByRole('link', { name }))
 }
 
 describe('household preview shell', () => {
-  it('renders the overview with summary cards and section navigation', async () => {
+  it('renders the overview with summary cards, the app header and the six main destinations', async () => {
     await renderHouseholdPreview()
     expect(await screen.findByRole('heading', { name: 'Household Resources' })).toBeInTheDocument()
     expect(screen.getAllByText(/Amir Danial \(demo\)/).length).toBeGreaterThan(0)
     const previewNav = screen.getByRole('navigation', { name: 'Household preview sections' })
-    for (const section of ['Shared Items', 'Supplies', 'Requests', 'Issues & Maintenance', 'Activity History']) {
-      expect(within(previewNav).getByRole('link', { name: section })).toBeInTheDocument()
+    for (const section of ['Overview', 'Inventory', 'Shopping Lists', 'Maintenance', 'Facilities', 'House Rules']) {
+      expect(within(previewNav).getByRole('link', { name: new RegExp(`^${section}$`) })).toBeInTheDocument()
     }
+    // Activity History is intentionally NOT a main navigation destination.
+    expect(within(previewNav).queryByRole('link', { name: /activity/i })).not.toBeInTheDocument()
+    // The app header shows the household brand row.
+    expect(screen.getAllByRole('banner').length).toBeGreaterThan(0)
     expect(screen.getByText('Shared items')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /view all activity/i })).toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('navigates between all nine sections including house rules', async () => {
+  it('navigates between all six main destinations and the activity history via the overview link', async () => {
     await renderHouseholdPreview()
 
-    await openSection('Shared Items')
-    expect(await screen.findByRole('heading', { name: /shared items/i })).toBeInTheDocument()
-
-    await openSection('Supplies')
-    expect(await screen.findByText(/Supplies & stock/)).toBeInTheDocument()
-
-    await openSection('Requests')
-    expect(await screen.findByText('Item requests')).toBeInTheDocument()
-
-    await openSection('Issues & Maintenance')
-    expect(await screen.findByText('Issues & maintenance')).toBeInTheDocument()
-
-    await openSection('Activity History')
-    expect(await screen.findByText('Resource activity history')).toBeInTheDocument()
+    await openSection('Inventory')
+    expect(await screen.findByRole('navigation', { name: 'Inventory sections' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Inventory' })).toBeInTheDocument()
 
     await openSection('Shopping Lists')
     expect(await screen.findByText('Shopping lists')).toBeInTheDocument()
 
-    await openSection('Facility Booking')
+    await openSection('Maintenance')
+    expect(await screen.findByText('Issues & maintenance')).toBeInTheDocument()
+
+    await openSection('Facilities')
     expect(await screen.findByText('Shared facilities')).toBeInTheDocument()
 
     await openSection('House Rules')
     expect(await screen.findByText('House rules overview')).toBeInTheDocument()
+
+    await openSection('Overview')
+    expect(await screen.findByText('Household summary (preview)')).toBeInTheDocument()
+
+    // Activity History stays fully reachable through the overview link.
+    await userEvent.setup().click(screen.getByRole('link', { name: /view all activity/i }))
+    expect(await screen.findByText('Resource activity history')).toBeInTheDocument()
   })
 
   it('redirects unknown preview sub-paths back to the overview', async () => {
@@ -92,10 +97,83 @@ describe('household preview shell', () => {
   })
 })
 
+describe('inventory hub (demo UI task C)', () => {
+  it('opens Inventory on the Items tab by default and switches between the three tabs', async () => {
+    const user = userEvent.setup()
+    await renderHouseholdPreview('/dev/household/inventory')
+    const tabs = await screen.findByRole('navigation', { name: 'Inventory sections' })
+    expect(await screen.findByText(/shared items/i)).toBeInTheDocument()
+
+    await user.click(within(tabs).getByRole('link', { name: 'Supplies' }))
+    expect(await screen.findByText(/Supplies & stock/)).toBeInTheDocument()
+
+    await user.click(within(tabs).getByRole('link', { name: 'Requests' }))
+    expect(await screen.findByText('Item requests')).toBeInTheDocument()
+
+    await user.click(within(tabs).getByRole('link', { name: 'Items' }))
+    expect(await screen.findByRole('searchbox', { name: 'Search shared items' })).toBeInTheDocument()
+  })
+
+  it('redirects the legacy section paths into the Inventory hub', async () => {
+    await renderHouseholdPreview('/dev/household/inventory/supplies')
+    expect(await screen.findByRole('navigation', { name: 'Inventory sections' })).toBeInTheDocument()
+    expect(await screen.findByText(/Supplies & stock/)).toBeInTheDocument()
+  })
+})
+
+describe('overview quick actions and alerts (demo UI task F)', () => {
+  it('renders the four quick actions and the attention alerts', async () => {
+    await renderHouseholdPreview()
+    expect(await screen.findByRole('heading', { name: 'Quick actions' })).toBeInTheDocument()
+    for (const action of ['Add shared item', 'Create shopping list', 'Report maintenance issue', 'Book facility']) {
+      expect(screen.getByRole('link', { name: new RegExp(action, 'i') })).toBeInTheDocument()
+    }
+    // Seeded demo data guarantees low/out-of-stock supplies and a pending request.
+    expect(screen.getByText(/running low/i)).toBeInTheDocument()
+    expect(screen.getByText(/out of stock/i)).toBeInTheDocument()
+    expect(screen.getByText(/needs? a response/i)).toBeInTheDocument()
+  })
+
+  it('quick actions deep-link into the existing workflows', async () => {
+    const user = userEvent.setup()
+    await renderHouseholdPreview()
+    expect(await screen.findByRole('heading', { name: 'Quick actions' })).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: /add shared item/i }))
+    expect(await screen.findByRole('button', { name: /add item/i })).toBeInTheDocument()
+
+    await openSection('Overview')
+    await user.click(screen.getByRole('link', { name: /report maintenance issue/i }))
+    expect(await screen.findByRole('button', { name: /report issue/i })).toBeInTheDocument()
+
+    await openSection('Overview')
+    await user.click(screen.getByRole('link', { name: /book facility/i }))
+    expect(await screen.findByText('Shared facilities')).toBeInTheDocument()
+
+    await openSection('Overview')
+    await user.click(screen.getByRole('link', { name: /create shopping list/i }))
+    expect(await screen.findByText('Shopping lists')).toBeInTheDocument()
+  })
+
+  it('shows open issues and upcoming bookings with a view-all issues link', async () => {
+    await renderHouseholdPreview()
+    expect(await screen.findByRole('heading', { name: 'Open maintenance issues' })).toBeInTheDocument()
+    expect(screen.getByText('Kitchen tap leaking')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Upcoming bookings' })).toBeInTheDocument()
+    expect(screen.getByText('Washing machine')).toBeInTheDocument()
+  })
+
+  it('renders the recent-activity preview with the View all activity action', async () => {
+    await renderHouseholdPreview()
+    expect(await screen.findByRole('heading', { name: 'Recent activity' })).toBeInTheDocument()
+    // Seeded activity exists — preview rows plus the full-history link are present.
+    expect(screen.getAllByText(/view all activity/i).length).toBeGreaterThan(0)
+  })
+})
+
 describe('shared items section', () => {
   it('filters items by search and category', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/items')
+    await renderHouseholdPreview('/dev/household/inventory/items')
 
     const search = await screen.findByRole('searchbox', { name: 'Search shared items' })
     await user.type(search, 'vacuum')
@@ -110,7 +188,7 @@ describe('shared items section', () => {
 
   it('shows a filtered-result empty state for a nonsense search', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/items')
+    await renderHouseholdPreview('/dev/household/inventory/items')
     const search = await screen.findByRole('searchbox', { name: 'Search shared items' })
     await user.type(search, 'zzzz-not-here')
     expect(await screen.findByText('No items match your filters')).toBeInTheDocument()
@@ -118,7 +196,7 @@ describe('shared items section', () => {
 
   it('opens the add-item modal and shows validation errors on empty submit', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/items')
+    await renderHouseholdPreview('/dev/household/inventory/items')
     await user.click(await screen.findByRole('button', { name: /add item/i }))
     const dialog = screen.getByRole('dialog', { name: /add item/i })
     await user.click(within(dialog).getByRole('button', { name: 'Add item' }))
@@ -131,7 +209,7 @@ describe('shared items section', () => {
 
   it('adds an item through the modal into local preview state', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/items')
+    await renderHouseholdPreview('/dev/household/inventory/items')
     await user.click(await screen.findByRole('button', { name: /add item/i }))
     const dialog = screen.getByRole('dialog', { name: /add item/i })
     await user.type(within(dialog).getByLabelText('Name'), 'Steam iron (test)')
@@ -144,7 +222,7 @@ describe('shared items section', () => {
 
   it('archives an item through the confirm dialog and shows it in the archive view', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/items')
+    await renderHouseholdPreview('/dev/household/inventory/items')
     // Create an item with no requests referencing it.
     await user.click(await screen.findByRole('button', { name: /add item/i }))
     const dialog = screen.getByRole('dialog', { name: /add item/i })
@@ -175,7 +253,7 @@ describe('shared items section', () => {
 
 describe('supplies section', () => {
   it('derives stock status badges from quantity and threshold', async () => {
-    await renderHouseholdPreview('/dev/household/supplies')
+    await renderHouseholdPreview('/dev/household/inventory/supplies')
     // Seeded demo data contains in-stock, low and out-of-stock supplies.
     expect(await screen.findAllByText('Out of stock').then((all) => all.length)).toBeGreaterThan(0)
     expect((await screen.findAllByText('Low stock')).length).toBeGreaterThan(0)
@@ -184,7 +262,7 @@ describe('supplies section', () => {
 
   it('filters supplies by stock status', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/supplies')
+    await renderHouseholdPreview('/dev/household/inventory/supplies')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Filter by stock status' }), 'out')
     expect(await screen.findByText('Toilet paper')).toBeInTheDocument()
     expect(screen.queryByText('Laundry detergent')).not.toBeInTheDocument()
@@ -192,7 +270,7 @@ describe('supplies section', () => {
 
   it('restocks an out-of-stock supply through the confirm modal', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/supplies')
+    await renderHouseholdPreview('/dev/household/inventory/supplies')
     await user.click(await screen.findByRole('button', { name: /restock one toilet paper/i }))
     const dialog = screen.getByRole('dialog', { name: /Restock Toilet paper/i })
     await user.click(within(dialog).getByRole('button', { name: 'Record restock' }))
@@ -206,7 +284,7 @@ describe('supplies section', () => {
 describe('requests section', () => {
   it('presents seeded request statuses and filters them', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/requests')
+    await renderHouseholdPreview('/dev/household/inventory/requests')
     expect((await screen.findAllByText('Pending')).length).toBeGreaterThan(0)
     expect((await screen.findAllByText('Borrowed')).length).toBeGreaterThan(0)
     expect((await screen.findAllByText('Rejected')).length).toBeGreaterThan(0)
@@ -217,7 +295,7 @@ describe('requests section', () => {
   })
 
   it('blocks ordinary return for a departed requester and flags the record for admin recovery', async () => {
-    await renderHouseholdPreview('/dev/household/requests')
+    await renderHouseholdPreview('/dev/household/inventory/requests')
     // Seed: the borrowed vacuum belongs to departed Kavitha — no ordinary return button.
     const vacuumCard = (await screen.findAllByText('Vacuum cleaner'))[0].closest('li')!
     expect(within(vacuumCard as HTMLElement).queryByRole('button', { name: 'Mark returned' })).not.toBeInTheDocument()
@@ -226,7 +304,7 @@ describe('requests section', () => {
 
   it('completes the consumable lifecycle: approve → fulfil deducts stock once', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/requests')
+    await renderHouseholdPreview('/dev/household/inventory/requests')
     // Seed: dish soap request is pending from active member Joel on a consumable with stock 1.
     const soapCard = (await screen.findAllByText('Dish soap'))[0].closest('li')!
     await user.click(within(soapCard as HTMLElement).getByRole('button', { name: 'Approve' }))
@@ -240,7 +318,7 @@ describe('requests section', () => {
 
   it('recovers a departed member\'s borrowed asset through the recovery panel', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/requests')
+    await renderHouseholdPreview('/dev/household/inventory/requests')
     // The recovery panel lists the departed member with outstanding records.
     expect(await screen.findByText(/Recover records/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Recover records' }))
@@ -255,7 +333,7 @@ describe('requests section', () => {
 
   it('gap 5: the acting member can cancel their own pending request through the confirmation', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/requests')
+    await renderHouseholdPreview('/dev/household/inventory/requests')
     // Submit a request as the acting member (Amir) so it is "own".
     await user.click(await screen.findByRole('button', { name: 'New request' }))
     const dialog = screen.getByRole('dialog', { name: /request an item/i })
@@ -275,7 +353,7 @@ describe('requests section', () => {
 
   it('validates the new-request modal', async () => {
     const user = userEvent.setup()
-    await renderHouseholdPreview('/dev/household/requests')
+    await renderHouseholdPreview('/dev/household/inventory/requests')
     await user.click(await screen.findByRole('button', { name: 'New request' }))
     const dialog = screen.getByRole('dialog', { name: /request an item/i })
     await user.click(within(dialog).getByRole('button', { name: 'Submit request' }))
@@ -489,7 +567,8 @@ describe('facility bookings section (H-07)', () => {
     // The entertainment area is seeded under maintenance → its Book button is disabled.
     const bookButtons = screen.getAllByRole('button', { name: /^Book / })
     expect(bookButtons.length).toBeGreaterThanOrEqual(4)
-    expect(screen.getByText('Maintenance')).toBeInTheDocument()
+    // The under-maintenance facility badge shows in its row (the nav tab shares the word).
+    expect(screen.getByText('Maintenance', { selector: 'span.inline-flex' })).toBeInTheDocument()
   })
 
   it('lists seeded bookings with statuses and attribution', async () => {
