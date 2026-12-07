@@ -430,14 +430,14 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       }, 'Could not revoke availability. Please try again.')
     },
 
-    async requestExchange(scope, requesterAssignmentId, targetMemberId): Promise<ChoresMutationResult> {
+    async requestExchange(scope, requesterAssignmentId, targetMemberId, _exchangeId, targetAssignmentId): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       return wrapMutation(async () => {
         await callRpc<string>('request_chore_exchange', {
           p_offered_assignment_id: requesterAssignmentId,
           p_target_member_id: targetMemberId,
-          p_wanted_assignment_id: null,
+          p_wanted_assignment_id: targetAssignmentId ?? null,
         })
         return { ok: true as const }
       }, 'Could not request chore exchange. Please try again.')
