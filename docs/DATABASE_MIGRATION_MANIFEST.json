@@ -54,7 +54,7 @@
     },
     {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "0e6198f4ee559aa4eabba8cbf5e3ea1616c716f2fd2df110f7a0570bfecd5341"
+      "sha256": "46570d766cdc9c74dab851e22a62d98cf5cc6589a546984d79bb8448e3285f80"
     }
   ]
 }

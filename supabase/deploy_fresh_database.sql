@@ -1583,6 +1583,7 @@ revoke all on function public.chore_assignments_guard() from public, anon, authe
 revoke all on function public.chore_availability_guard() from public, anon, authenticated;
 revoke all on function public.chores_release_departed_member() from public, anon, authenticated;
 
+
 -- MIGRATION 00021_chores_rpc_core.sql
 -- Homi migration 00021: Chores helpers and core RPCs (Developer 03).
 --
@@ -2053,6 +2054,7 @@ grant execute on function
   public.get_chore_contribution_totals(uuid)
 to authenticated;
 
+
 -- MIGRATION 00022_chores_rpc_availability.sql
 -- Homi migration 00022: Chores availability / Student Lifestyle Mode RPCs
 -- (Developer 03). Depends on 00020 (chore_availability) and 00021
@@ -2239,6 +2241,7 @@ grant execute on function
   public.withdraw_availability(uuid),
   public.revoke_availability(uuid)
 to authenticated;
+
 
 -- MIGRATION 00023_chores_archive.sql
 -- Homi migration 00023: Chores soft archive (Developer 03).

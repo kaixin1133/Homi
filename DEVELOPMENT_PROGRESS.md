@@ -1,5 +1,11 @@
 ## Chores database review fixes (Developer 01, 2026-12-07)
 
+## Chores database follow-up remediation (2026-12-07)
+
+Race fixtures bind the target UUID to the member membership, assert that ownership, and preserve the owner. Regenerated deployment bundle and refreshed its manifest entry. Local PostgreSQL 17.12 validation PASS: Core/Chores behaviours, both lock orders of all six Chores race schedules on individual/bundle databases, and schema equality. No hosted operation.
+
+Original developer branches and worktrees are preserved. Corrections are isolated on fix/review-chores-database. Regression and release verification is in progress; no merge/deployment is claimed.
+
 - Created isolated branch `fix/chores-db-review-findings` from PR #10 commit `1518e9d582fa009721815fbf586f3817c62190bc`; original PR #10 branch and PR #7 remain untouched.
 - Replaced Chores P0004 prerequisite-state errors with SQLSTATE 55000.
 - Added `chore_availability_visible`: household members see allocation metadata; reasons are visible only to the requester and household owners/admins; direct base-table SELECT is revoked.

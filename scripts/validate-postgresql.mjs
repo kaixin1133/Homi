@@ -92,8 +92,10 @@ function seedChoresHousehold(database) {
     "insert into auth.users(id,email) values ('" + owner + "','chores-owner@example.invalid'),('" + member + "','chores-member@example.invalid'); " +
     "insert into public.households(id,name,created_by) values ('" + household + "','Chores race','" + owner + "'); " +
     "insert into public.household_members(id,household_id,user_id,role) values " +
-    "('" + membership + "','" + household + "','" + owner + "','owner'), " +
-    "(gen_random_uuid(),'" + household + "','" + member + "','member'); commit;")
+    "(gen_random_uuid(),'" + household + "','" + owner + "','owner'), " +
+    "('" + membership + "','" + household + "','" + member + "','member'); commit;")
+  const target = scalar(database, "select user_id from public.household_members where id='" + membership + "'")
+  if (target !== member) throw Error('Chores race fixture targets the wrong membership')
   return { owner, member, household, membership }
 }
 function createRaceChore(database, fixture, title, startDate, recurrence = 'daily', assignee = null) {
