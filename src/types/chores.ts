@@ -1,0 +1,239 @@
+/**
+ * Chores module types (Developer 03).
+ *
+ * Conventions:
+ * - Date-only values are "YYYY-MM-DD" strings representing calendar dates in
+ *   Asia/Kuala_Lumpur (MYT, fixed UTC+8). All comparisons use calendar dates.
+ * - Workload and contribution points are integers; no floating-point math.
+ * - These types are deliberately Chores-specific. They intentionally do not
+ *   import shared household or authentication types, which are not implemented
+ *   yet (see AGENTS.md — use clearly defined Chores-specific inputs instead).
+ */
+
+/** Calendar date in Asia/Kuala_Lumpur, formatted "YYYY-MM-DD". */
+export type ChoreDateOnly = string
+
+/** Assignment status, derived from completion state and the MYT calendar date. */
+export type ChoreStatus = 'pending' | 'completed' | 'overdue'
+
+/**
+ * Recurrence patterns defined by PROJECT_CONTEXT.md (Module 07): one-time,
+ * daily, weekly and monthly. "custom" is reserved for a future approved
+ * specification; recurrence utilities reject it with a clear reason until then.
+ */
+export type ChoreRecurrencePattern = 'one-time' | 'daily' | 'weekly' | 'monthly' | 'custom'
+
+/**
+ * Recurrence configuration.
+ *
+ * Derivation rules (anchored to the chore's start date):
+ * - weekly: occurrences fall on the start date's weekday.
+ * - monthly: occurrences fall on the start date's day-of-month, clamped to
+ *   shorter months (a Jan 31 chore occurs on Feb 28/29 and Mar 31).
+ */
+export interface ChoreRecurrence {
+  pattern: ChoreRecurrencePattern
+}
+
+/** A household task definition (no assignment or completion state). */
+export interface Chore {
+  id: string
+  title: string
+  /** Integer workload points; also the points awarded on valid completion. */
+  workloadPoints: number
+  /** Date of the first occurrence, or the one-time due date. */
+  startDate: ChoreDateOnly
+  recurrence: ChoreRecurrence
+  /**
+   * Optional free-text notes shown in chore details. Optional by contract:
+   * chores created before this field or without one are fully supported.
+   */
+  description?: string
+  /**
+   * Archival state: null while active. Once archived, a chore is hidden from
+   * active lists, occurrence generation and allocation, and can no longer be
+   * edited, completed or allocated. Completed assignment history and its
+   * contribution points are always preserved (archival only retires the
+   * chore, it never deletes history). MYT calendar date the archive happened.
+   */
+  archivedAt?: ChoreDateOnly | null
+}
+
+/** True when the chore is retired and excluded from active views and mutations. */
+export function isChoreArchived(chore: Chore): boolean {
+  return chore.archivedAt != null
+}
+
+/** How an assignment came to exist — supports future manual override approval. */
+export type ChoreAssignmentSource = 'automatic' | 'manual'
+
+/**
+ * A member's assigned instance of a chore for a specific due date.
+ * Completion is a recorded fact (completedDate); pending vs overdue is always
+ * derived from the due date via getAssignmentStatus, never stored.
+ */
+export interface ChoreAssignment {
+  id: string
+  choreId: string
+  /** Assignee AUTH user id; null while the occurrence is up for grabs. */
+  assigneeId: string | null
+  dueDate: ChoreDateOnly
+  /** Integer workload points copied from the chore at assignment time. */
+  workloadPoints: number
+  /** Calendar date the assignment was completed, or null while incomplete. */
+  completedDate: ChoreDateOnly | null
+  /** Immutable contribution beneficiary captured when completion is recorded. */
+  creditedMemberId?: string | null
+  /** Future use: how the assignment was made. */
+  source?: ChoreAssignmentSource
+  /** Future use: approval state for manual overrides. */
+  approvalStatus?: 'pending' | 'approved' | 'rejected'
+}
+
+/**
+ * A member availability period (e.g. exam week or away period,
+ * PROJECT_CONTEXT.md Modules 08/10). An APPROVED period covering a chore's
+ * due date makes the member unavailable for that chore; pending and rejected
+ * periods never affect allocation.
+ */
+export interface ChoreAvailability {
+  id: string
+  startDate: ChoreDateOnly
+  endDate: ChoreDateOnly
+  approved: boolean
+  /** Optional label, e.g. "Exam week". */
+  reason?: string
+  /**
+   * Workflow state (Phase 4): pending until an admin/owner decides; revoked
+   * by the owning member. `approved` mirrors the decision for the engine and
+   * stays authoritative for allocation.
+   */
+  status?: 'pending' | 'approved' | 'rejected' | 'revoked'
+}
+
+/**
+ * Chore exchange request state (Module 09, Phase 5). `pending` while the
+ * target decides; `accepted`/`rejected` are the target's decisions;
+ * `cancelled` is the requester withdrawing before a decision.
+ */
+export type ChoreExchangeStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled'
+
+/**
+ * A task exchange request: the CURRENT ASSIGNEE of an open assignment asks
+ * another household member to take it over. The assignment changes owner
+ * ONLY when the target accepts; nothing moves on request/reject/cancel.
+ */
+export interface ChoreExchange {
+  id: string
+  /** AUTH user id of the member offering the chore (assignee at request time). */
+  requesterId: string
+  /** The assignment being offered (must be open at request and acceptance). */
+  requesterAssignmentId: string
+  /** AUTH user id of the member asked to take the chore (never the requester). */
+  targetMemberId: string
+  status: ChoreExchangeStatus
+  /** MYT calendar date the request was submitted. */
+  requestedDate: ChoreDateOnly
+  /** MYT calendar date the request was decided, or null while pending. */
+  decidedDate: ChoreDateOnly | null
+  /** Assignment facts captured at request time; acceptance rejects stale offers. */
+  requestedAssigneeId?: string
+  requestedDueDate?: ChoreDateOnly
+  requestedWorkloadPoints?: number
+}
+
+/**
+ * Tunable knobs of the fair allocation algorithm. See DEFAULT_ALLOCATION_CONFIG
+ * in src/utils/chores/allocation.ts for the documented defaults.
+ */
+export interface AllocationConfig {
+  /**
+   * Flat points added to a member's load score when they were assigned the
+   * same chore within sameChoreRecencyWindowDays of the allocation date.
+   */
+  sameChoreRecencyPenaltyPoints: number
+  /** Days after an assignment of the same chore during which the penalty applies. */
+  sameChoreRecencyWindowDays: number
+}
+
+/**
+ * A household member's allocation context, supplied by the caller.
+ * Deliberately Chores-specific: no dependency on household accounts.
+ */
+export interface ChoreMemberInput {
+  memberId: string
+  /** Completed contribution points within the fairness period. */
+  completedPoints: number
+  /** Outstanding workload points from incomplete assignments. */
+  outstandingPoints: number
+  /** Approved and pending availability periods affecting eligibility. */
+  availability: ChoreAvailability[]
+  /** Most recent date this member was assigned each chore, by chore id. */
+  lastAssignedByChore: Record<string, ChoreDateOnly>
+}
+
+/** A chore to allocate (no member context). */
+export interface AllocationChore {
+  choreId: string
+  workloadPoints: number
+  dueDate: ChoreDateOnly
+}
+
+/** Input for allocating a single chore. */
+export interface AllocationInput extends AllocationChore {
+  /** Calendar date the allocation decision is made (drives recency). */
+  allocationDate: ChoreDateOnly
+  members: ChoreMemberInput[]
+  config?: Partial<AllocationConfig>
+}
+
+/** Input for allocating several chores in one deterministic batch. */
+export interface MultiChoreAllocationInput {
+  chores: AllocationChore[]
+  members: ChoreMemberInput[]
+  allocationDate: ChoreDateOnly
+  config?: Partial<AllocationConfig>
+}
+
+export type AllocationOutcome = 'assigned' | 'no-members' | 'no-eligible-members'
+
+/** Explainable allocation outcome for one chore. */
+export interface AllocationResult {
+  choreId: string
+  assignedMemberId: string | null
+  outcome: AllocationOutcome
+  explanation: AllocationExplanation | null
+  /** Human-readable reason when no assignment could be made. */
+  reason: string | null
+}
+
+/** Computed values behind one allocation decision — no invented statistics. */
+export interface AllocationExplanation {
+  selectedMemberId: string
+  loadScore: number
+  completedPoints: number
+  outstandingPoints: number
+  recencyPenalty: number
+  /** The next-best eligible member and its score, when one exists. */
+  runnerUpMemberId: string | null
+  runnerUpLoadScore: number | null
+  eligibleMemberCount: number
+  /** Human-readable summary built from the values above. */
+  message: string
+}
+
+/** Per-member workload summary used for contribution tracking and allocation. */
+export interface ContributionSummary {
+  memberId: string
+  completedPoints: number
+  outstandingPoints: number
+  /** Completed + outstanding — the member's total assigned workload points. */
+  totalAssignedPoints: number
+}
+
+/** Result of a multi-chore allocation batch. */
+export interface MultiChoreAllocationResult {
+  results: AllocationResult[]
+  /** Projected per-member state after applying every successful allocation. */
+  projectedSummaries: ContributionSummary[]
+}

@@ -10,7 +10,7 @@ export function DevPreviewLayout() {
           <nav aria-label="Development previews" className="mt-3 flex flex-wrap gap-2">
             {['', 'finance', 'chores', 'household'].map((feature) => (
               <NavLink key={feature} to={`/dev${feature ? `/${feature}` : ''}`} end
-                className={({ isActive }) => `inline-flex min-h-touch items-center rounded-control px-3 text-sm font-medium ${isActive ? 'bg-forest text-cream' : 'bg-surface text-forest'}`}>
+                className={({ isActive }) => `inline-flex min-h-touch items-center rounded-control px-3 text-sm font-medium ${isActive ? 'bg-amber text-forest' : 'bg-surface text-forest'}`}>
                 {feature ? feature[0].toUpperCase() + feature.slice(1) : 'Directory'}
               </NavLink>
             ))}

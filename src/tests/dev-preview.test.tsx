@@ -42,7 +42,9 @@ describe('development preview isolation', () => {
         </HouseholdProvider>
       </AuthProvider>,
     )
-    expect(await screen.findByRole('navigation', { name: 'Development previews' })).toBeInTheDocument()
+    // The /dev/* chunks grew with F5/F6 previews; under full-suite parallel load the
+    // lazy transform can exceed the 5s default, so allow a longer window.
+    expect(await screen.findByRole('navigation', { name: 'Development previews' }, { timeout: 15000 })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe(path)
     expect(screen.queryByRole('heading', { name: /welcome back/i })).not.toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()

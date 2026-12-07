@@ -1,6 +1,16 @@
 {
   "manualDeploymentReported": true,
   "historyReconciled": false,
+  "notDeployed": [
+    "supabase/migrations/00010_finance_expenses.sql",
+    "supabase/migrations/00011_finance_utility_bills.sql",
+    "supabase/migrations/00012_finance_payments.sql",
+    "supabase/migrations/00013_finance_budgets_and_rpc.sql",
+    "supabase/migrations/00020_chores_schema.sql",
+    "supabase/migrations/00021_chores_rpc_core.sql",
+    "supabase/migrations/00022_chores_rpc_availability.sql",
+    "supabase/migrations/00023_chores_archive.sql"
+  ],
   "files": [
     {
       "path": "supabase/migrations/00001_core_tables.sql",
@@ -31,8 +41,40 @@
       "sha256": "186485b1eb48e45a26e3427cad2cae5ccc4def37ed59e341f6acf511176cb47a"
     },
     {
+      "path": "supabase/migrations/00010_finance_expenses.sql",
+      "sha256": "78d54f22cafd35644af5213e2453f82dacfc18c24455df0b2d34dc471c06b13f"
+    },
+    {
+      "path": "supabase/migrations/00011_finance_utility_bills.sql",
+      "sha256": "09aea6f575b65d34e1a9b59afe464da039152319c712c8e5912b70fbc4706b94"
+    },
+    {
+      "path": "supabase/migrations/00012_finance_payments.sql",
+      "sha256": "e53392eaf22cda3b9d9e179ea8c7a62be28d69262d2e97cfe79d04a6ac36885b"
+    },
+    {
+      "path": "supabase/migrations/00013_finance_budgets_and_rpc.sql",
+      "sha256": "e2b72b4d7ee06d69ed21c259ca1a06139e3471f8e105e27d38794fc702d10609"
+    },
+    {
+      "path": "supabase/migrations/00020_chores_schema.sql",
+      "sha256": "01f428a7851a6cffb7ca7960b51bde0a3602765ba74a479f1203fd2b9f910c90"
+    },
+    {
+      "path": "supabase/migrations/00021_chores_rpc_core.sql",
+      "sha256": "0e7e138c235b39b1237cb61f0730c95a10435fcd2bbf38794719b0e76c26f10c"
+    },
+    {
+      "path": "supabase/migrations/00022_chores_rpc_availability.sql",
+      "sha256": "b00a5b4864f72c30af7cf302756529272a4193cd39fbef968accb82389d8fafa"
+    },
+    {
+      "path": "supabase/migrations/00023_chores_archive.sql",
+      "sha256": "f61b1a7feceb9ec6c300d48f45add8d3c9f48073c73090ee139540227311e642"
+    },
+    {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "3c53b76a53224d42282012d25ac10794b0ac78fd2a50bd2d653cce8f6ea8d9b3"
+      "sha256": "0d35434533d6b76f879c6f0005d75d7292b1e815e55ae962b28889c362681aa7"
     }
   ]
 }

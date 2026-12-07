@@ -26,7 +26,7 @@ const read = (path: string) =>
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
 
-  it('contains the seven expected sequential migrations', () => {
+  it('contains the seven deployed Core and four proposed Finance migrations', () => {
     expect(files).toEqual([
       '00001_core_tables.sql',
       '00002_updated_at_triggers.sql',
@@ -35,6 +35,14 @@ describe('SQL migration files', () => {
       '00005_security_corrections.sql',
       '00006_hardened_profile_trigger.sql',
       '00007_database_recovery.sql',
+      '00010_finance_expenses.sql',
+      '00011_finance_utility_bills.sql',
+      '00012_finance_payments.sql',
+      '00013_finance_budgets_and_rpc.sql',
+      '00020_chores_schema.sql',
+      '00021_chores_rpc_core.sql',
+      '00022_chores_rpc_availability.sql',
+      '00023_chores_archive.sql',
     ])
   })
 
@@ -105,9 +113,17 @@ describe('SQL migration files', () => {
   })
 })
 
-describe('full seven-migration sequence simulation (fresh install)', () => {
-  const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()
-  const combined = files.map((f) => read(f)).join('\n')
+describe('seven-migration Core sequence simulation (fresh install)', () => {
+  const coreFiles = [
+    '00001_core_tables.sql',
+    '00002_updated_at_triggers.sql',
+    '00003_rls_policies.sql',
+    '00004_auto_profile.sql',
+    '00005_security_corrections.sql',
+    '00006_hardened_profile_trigger.sql',
+    '00007_database_recovery.sql',
+  ]
+  const combined = coreFiles.map((f) => read(f)).join('\n')
 
   /** Parses CREATE/DROP POLICY statements to compute net policy existence. */
   function simulatePolicyLifecycle(sql: string): { errors: string[]; final: Set<string> } {
@@ -489,6 +505,92 @@ describe('hardened profile trigger (00006, revised 02B/02D)', () => {
   })
 })
 
+
+describe('Finance proposal migrations (00010–00013)', () => {
+  const expenses = read('00010_finance_expenses.sql')
+  const bills = read('00011_finance_utility_bills.sql')
+  const payments = read('00012_finance_payments.sql')
+  const rpc = read('00013_finance_budgets_and_rpc.sql')
+
+  it('enables RLS in each table-creation migration before later policies exist', () => {
+    for (const [sql, tables] of [
+      [expenses, ['finance_expenses', 'finance_expense_allocations']],
+      [bills, ['finance_utility_bills', 'finance_utility_bill_participants', 'finance_utility_bill_allocations']],
+      [payments, ['finance_payments']],
+    ] as const) {
+      for (const table of tables) {
+        expect(sql).toContain(`alter table public.${table} enable row level security;`)
+        expect(sql).toContain(`revoke all on table public.${table} from public, anon;`)
+      }
+    }
+    expect(expenses + bills).not.toContain('set search_path = public')
+  })
+
+  it('stores expense creator and payer as separate identities', () => {
+    expect(expenses).toContain('created_by uuid not null references public.profiles (id)')
+    expect(expenses).toContain('paid_by_user_id uuid not null references public.profiles (id)')
+  })
+
+  it('uses partial semantic unique indexes for each payment obligation type', () => {
+    expect(payments).toContain('finance_payments_expense_semantic_unique')
+    expect(payments).toContain('finance_payments_bill_semantic_unique')
+    expect(payments).toContain("where obligation_type = 'expense'")
+    expect(payments).toContain("where obligation_type = 'utility_bill'")
+    expect(payments).toContain('idempotency_key uuid not null default gen_random_uuid() unique')
+  })
+
+  it('requires authenticated membership and binds the payer to auth.uid()', () => {
+    expect(rpc).toContain('p_payer_user_id is distinct from auth.uid()')
+    expect(rpc).toContain('p_paid_by_user_id is distinct from auth.uid()')
+    expect(rpc).toContain('public.is_finance_household_member')
+  })
+
+  it('serializes payment writes by household and locks the obligation before checking the remaining balance', () => {
+    expect(rpc).toContain('from public.households where id = v_household_id for update')
+    expect(rpc).toContain('from public.finance_expenses')
+    expect(rpc).toContain('from public.finance_utility_bills')
+    expect(rpc).toContain('for update;')
+  })
+
+  it('makes expense and utility-bill create/update operations transactional RPCs', () => {
+    for (const name of [
+      'create_finance_expense',
+      'create_finance_utility_bill',
+      'update_finance_expense',
+      'update_finance_utility_bill',
+    ]) {
+      expect(rpc).toContain(`function public.${name}(`)
+      expect(rpc).toContain(`grant execute on function public.${name}(`)
+    }
+  })
+
+  it('blocks direct child-table writes and direct payment mutations', () => {
+    expect(rpc).toContain('revoke insert, update, delete on table public.finance_payments')
+    expect(rpc).toContain('revoke insert, update, delete on table public.finance_expense_allocations')
+    expect(rpc).toContain('revoke insert, update, delete on table public.finance_utility_bill_participants')
+  })
+
+  it('deletes payments through a server-side RPC and recalculates utility-bill status', () => {
+    expect(rpc).toContain('function public.delete_finance_payment(')
+    expect(rpc).toContain('only the original payer may delete this payment')
+    expect(rpc).toContain("when v_paid_sen >= v_total_sen then 'settled'")
+    expect(rpc).toContain("when v_paid_sen > 0 then 'partially_settled'")
+  })
+
+  it('pins the Finance membership helper search path and grants authenticated execution for RLS', () => {
+    expect(rpc).toContain("set search_path = ''")
+    expect(rpc).toContain('grant execute on function public.is_finance_household_member(uuid) to authenticated')
+  })
+
+  it('documents that the Finance migrations are proposals, not deployed', () => {
+    const manifest = JSON.parse(readFileSync(join(process.cwd(), 'docs', 'DATABASE_MIGRATION_MANIFEST.json'), 'utf8')) as {
+      notDeployed?: string[]
+    }
+    expect(manifest.notDeployed).toContain('supabase/migrations/00010_finance_expenses.sql')
+    expect(manifest.notDeployed).toContain('supabase/migrations/00013_finance_budgets_and_rpc.sql')
+  })
+})
+
 /**
  * Byte-level integrity verification — deliberately SEPARATE from the semantic
  * content assertions above. Working-tree files cannot be used here: git
@@ -512,7 +614,7 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
   }
   const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 
-  it('lists all seven immutable migrations plus the bundle in the manifest', () => {
+  it('lists seven deployed Core and four proposed Finance migrations plus the bundle', () => {
     const migrationEntries = manifest.files.filter((f) => f.path.startsWith('supabase/migrations/'))
     expect(migrationEntries.map((f) => f.path)).toEqual([
       'supabase/migrations/00001_core_tables.sql',
@@ -522,6 +624,14 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00005_security_corrections.sql',
       'supabase/migrations/00006_hardened_profile_trigger.sql',
       'supabase/migrations/00007_database_recovery.sql',
+      'supabase/migrations/00010_finance_expenses.sql',
+      'supabase/migrations/00011_finance_utility_bills.sql',
+      'supabase/migrations/00012_finance_payments.sql',
+      'supabase/migrations/00013_finance_budgets_and_rpc.sql',
+      'supabase/migrations/00020_chores_schema.sql',
+      'supabase/migrations/00021_chores_rpc_core.sql',
+      'supabase/migrations/00022_chores_rpc_availability.sql',
+      'supabase/migrations/00023_chores_archive.sql',
     ])
     expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
   })
@@ -557,5 +667,132 @@ describe('line-ending-agnostic semantic comparison regression (Prompt 03)', () =
     const altered = crlf.replace('on conflict (id) do nothing', 'on conflict (id) do update')
     expect(altered.replace(/\r\n/g, '\n')).not.toBe(lf)
     expect(altered.replace(/\r\n/g, '\n')).not.toContain('on conflict (id) do nothing')
+  })
+})
+
+describe('Chores migrations 00020-00023 (static)', () => {
+  const schema = read('00020_chores_schema.sql')
+  const all = ['00020_chores_schema.sql', '00021_chores_rpc_core.sql', '00022_chores_rpc_availability.sql', '00023_chores_archive.sql']
+    .map((f) => read(f))
+    .join('\n')
+  const functionBlocks = all.split(/(?=create function )/).filter((b) => b.startsWith('create function '))
+
+  it('creates the three tables with RLS, select-only privileges and member policies in the same migration', () => {
+    for (const table of ['chores', 'chore_assignments', 'chore_availability']) {
+      expect(schema).toContain(`create table public.${table} (`)
+      expect(schema).toContain(`alter table public.${table} enable row level security`)
+      expect(schema).toMatch(new RegExp(`create policy "${table}_select_member" on public\\.${table}\\s+for select to authenticated\\s+using \\(public\\.is_household_member\\(household_id\\)\\)`))
+    }
+    expect(schema).toContain('revoke all on public.chores, public.chore_assignments, public.chore_availability\n  from public, anon, authenticated;')
+    expect(schema).toContain('grant select on public.chores, public.chore_assignments to authenticated;')
+    expect(schema).toContain('grant select on public.chore_availability_visible to authenticated;')
+    expect(schema).toContain('revoke all on public.chore_availability_visible from public, anon, authenticated;')
+    expect(schema).not.toContain('grant select on public.chore_availability to authenticated;')
+    expect(all).not.toMatch(/grant (insert|update|delete)[^;]*on public\.chore/)
+  })
+
+  it('masks availability reasons and removes direct base-table reads', () => {
+    expect(schema).toContain('create view public.chore_availability_visible')
+    expect(schema).toContain('with (security_barrier = true)')
+    expect(schema).toContain('when member_id = auth.uid() or public.is_household_admin(household_id)')
+    expect(schema).toContain('else null')
+    expect(schema).toContain('where public.is_household_member(household_id)')
+    expect(schema).toContain('grant select on public.chore_availability_visible to authenticated;')
+    expect(schema).not.toContain('grant select on public.chore_availability to authenticated;')
+  })
+
+  it('requires expected-assignee comparison on every assignment RPC call', () => {
+    const assign = functionBlocks.find((b) => b.startsWith('create function public.assign_chore_occurrence('))!
+    expect(assign).toContain('p_expected_assignee_id uuid,')
+    expect(assign).not.toContain('p_check_expected')
+    expect(assign).toContain('if v_current is distinct from p_expected_assignee_id then')
+    expect(all).toContain('public.assign_chore_occurrence(uuid, date, uuid, uuid, text)')
+    expect(all).not.toContain('public.assign_chore_occurrence(uuid, date, uuid, text, boolean, uuid)')
+  })
+
+  it('revalidates availability on edits even when assignee and due date are unchanged', () => {
+    const update = functionBlocks.find((b) => b.startsWith('create function public.update_chore('))!
+    expect(update).toContain('public.chores_member_excluded_on(v_household, p_assignee_id, v_due)')
+    expect(update).not.toContain('v_row.assignee_id is distinct from p_assignee_id or v_due <> v_row.due_date')
+  })
+
+  it('uses a non-reserved SQLSTATE for prerequisite-state conflicts', () => {
+    expect(all).toContain("errcode = '55000'")
+    expect(all).not.toContain("errcode = 'P0004'")
+  })
+
+  it('enforces one permanent record per occurrence and the composite household FK', () => {
+    expect(schema).toContain('constraint chore_assignments_occurrence_uq unique (chore_id, due_date)')
+    expect(schema).not.toMatch(/unique index[^;]*chore_assignments[^;]*where/)
+    expect(schema).toContain('foreign key (chore_id, household_id)\n    references public.chores (id, household_id)')
+    expect(schema).toContain('check (completed_date is null or retired_date is null)')
+  })
+
+  it('uses the approved availability FK onto the EXISTING Core unique key and adds no Core constraint', () => {
+    expect(schema).toContain('foreign key (household_id, member_id)\n    references public.household_members (household_id, user_id) on delete cascade')
+    expect(all).not.toMatch(/alter table public\.(household_members|households|profiles)/)
+    // Only the availability FK cascades; history never cascades away.
+    expect((all.match(/on delete cascade/g) ?? []).length).toBe(1)
+  })
+
+  it('stores person columns without profile foreign keys (D3)', () => {
+    expect(all).not.toMatch(/references public\.profiles/)
+  })
+
+  it('releases a departing member\'s open occurrences with an AFTER DELETE trigger that locks the household first (D1)', () => {
+    const fn = schema.slice(schema.indexOf('create function public.chores_release_departed_member()'))
+    expect(fn).toContain('security definer set search_path = \'\'')
+    expect(fn.indexOf('from public.households where id = old.household_id for update'))
+      .toBeLessThan(fn.indexOf('update public.chore_assignments'))
+    expect(fn).toContain('and completed_date is null\n     and retired_date   is null')
+    expect(schema).toContain('create trigger household_members_release_chores\n  after delete on public.household_members\n  for each row execute function public.chores_release_departed_member();')
+  })
+
+  it('makes completed and retired occurrences immutable and never deletable', () => {
+    const guard = schema.slice(schema.indexOf('create function public.chore_assignments_guard()'))
+    expect(guard).toContain("if tg_op = 'DELETE' then")
+    expect(guard).toContain('if old.completed_date is not null or old.retired_date is not null then')
+  })
+
+  it('declares every function security definer or plain with an empty search path', () => {
+    expect(functionBlocks.length).toBe(20)
+    for (const block of functionBlocks) {
+      expect(block).toMatch(/set search_path = ''/)
+    }
+  })
+
+  it('locks the household first and re-checks membership in every client RPC', () => {
+    const rpcs = ['create_chore', 'update_chore', 'assign_chore_occurrence', 'complete_chore_assignment',
+      'submit_availability', 'decide_availability', 'withdraw_availability', 'revoke_availability', 'archive_chore']
+    for (const name of rpcs) {
+      const block = functionBlocks.find((b) => b.startsWith(`create function public.${name}(`))!
+      expect(block).toContain('security definer')
+      expect(block).toContain("if auth.uid() is null then\n    raise exception 'AUTHENTICATION_REQUIRED' using errcode = '28000';")
+      expect(block).toContain('perform public.chores_lock_household(')
+      expect(all).toMatch(new RegExp(`revoke all on function public\\.${name}\\([^)]*\\) from public, anon, authenticated;`))
+    }
+    const lock = functionBlocks.find((b) => b.startsWith('create function public.chores_lock_household('))!
+    expect(lock.indexOf('for update')).toBeLessThan(lock.indexOf('public.is_household_member(p_household)'))
+  })
+
+  it('generates the completion date server-side in Asia/Kuala_Lumpur and takes no date argument', () => {
+    expect(all).toContain("select (now() at time zone 'Asia/Kuala_Lumpur')::date")
+    expect(all).toContain('create function public.complete_chore_assignment(p_assignment_id uuid)')
+    expect(all).toContain("raise exception 'ALREADY_COMPLETED' using errcode = 'P0003'")
+  })
+
+  it('grants client EXECUTE only on the ten approved RPCs, never on helpers or trigger functions', () => {
+    const granted = [...all.matchAll(/grant execute on function([\s\S]*?)to authenticated;/g)]
+      .flatMap((m) => [...m[1].matchAll(/public\.(\w+)\(/g)].map((x) => x[1]))
+      .sort()
+    expect(granted).toEqual([
+      'archive_chore', 'assign_chore_occurrence', 'complete_chore_assignment', 'create_chore',
+      'decide_availability', 'get_chore_contribution_totals', 'revoke_availability',
+      'submit_availability', 'update_chore', 'withdraw_availability',
+    ])
+  })
+
+  it('keeps Chore Exchange out of 00020-00029', () => {
+    expect(all).not.toMatch(/create (table|function) public\.\w*exchange/i)
   })
 })
