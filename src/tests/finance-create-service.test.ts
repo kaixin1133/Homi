@@ -14,6 +14,7 @@ const expenseRow = {
   id: 'expense-1',
   household_id: 'house-1',
   created_by: 'user-a',
+  paid_by_user_id: 'user-a',
   title: 'Groceries',
   description: null,
   total_sen: 10000,
@@ -63,7 +64,6 @@ describe('transactional Finance create services', () => {
   it('creates an expense and its allocations in one RPC', async () => {
     const result = await createExpense({
       householdId: 'house-1',
-      createdBy: 'user-a',
       paidByUserId: 'user-a',
       title: 'Groceries',
       description: null,
@@ -97,7 +97,6 @@ describe('transactional Finance create services', () => {
   it('creates a utility bill, participants and allocations in one RPC', async () => {
     const result = await createUtilityBill({
       householdId: 'house-1',
-      createdBy: 'untrusted-client-value',
       utilityType: 'electricity',
       description: 'TNB',
       totalSen: 20000,
@@ -142,7 +141,6 @@ describe('transactional Finance create services', () => {
     rpcMock.mockResolvedValueOnce({ data: null, error: { message: 'FINANCE_NOT_AUTHORISED: denied' } })
     const result = await createExpense({
       householdId: 'house-1',
-      createdBy: 'user-a',
       paidByUserId: 'user-a',
       title: 'Groceries',
       description: null,

@@ -36,7 +36,6 @@ export interface ExpenseAllocationRow {
 
 export interface CreateExpenseCommand {
   householdId: string
-  createdBy: string
   paidByUserId: string
   title: string
   description: string | null

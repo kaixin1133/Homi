@@ -26,7 +26,6 @@ export interface UtilityBillRow {
 
 export interface CreateUtilityBillCommand {
   householdId: string
-  createdBy: string
   utilityType: UtilityType
   description: string
   totalSen: number

@@ -65,7 +65,6 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
     setSaving(true)
     const result = await createUtilityBill({
       householdId,
-      createdBy: userId,
       utilityType: input.utilityType,
       description: input.description,
       totalSen: input.totalSen,

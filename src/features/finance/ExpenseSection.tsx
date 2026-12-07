@@ -77,7 +77,6 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
     setSaving(true)
     const result = await createExpense({
       householdId,
-      createdBy: userId,
       paidByUserId: input.paidByUserId,
       title: input.description,
       description: null,
