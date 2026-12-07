@@ -1,6 +1,12 @@
 {
   "manualDeploymentReported": true,
   "historyReconciled": false,
+  "notDeployed": [
+    "supabase/migrations/00010_finance_expenses.sql",
+    "supabase/migrations/00011_finance_utility_bills.sql",
+    "supabase/migrations/00012_finance_payments.sql",
+    "supabase/migrations/00013_finance_budgets_and_rpc.sql"
+  ],
   "files": [
     {
       "path": "supabase/migrations/00001_core_tables.sql",
@@ -31,8 +37,24 @@
       "sha256": "186485b1eb48e45a26e3427cad2cae5ccc4def37ed59e341f6acf511176cb47a"
     },
     {
+      "path": "supabase/migrations/00010_finance_expenses.sql",
+      "sha256": "ede548caa15a7ec78fe7c3220e449004a1679ebb8a48b6ef4c969d500eb682f7"
+    },
+    {
+      "path": "supabase/migrations/00011_finance_utility_bills.sql",
+      "sha256": "0518aa91eaef8e48c790439014bd63b1e076d14f621199156915f153eb803c3d"
+    },
+    {
+      "path": "supabase/migrations/00012_finance_payments.sql",
+      "sha256": "d402440e74a543f56e006a9253c5ba3ba29642f12568ea64ea4d544b2e9fdcf6"
+    },
+    {
+      "path": "supabase/migrations/00013_finance_budgets_and_rpc.sql",
+      "sha256": "d00a4899fee9fab4c5924187762739967a0c726cbfe1f40e60a36dd36d9c9db7"
+    },
+    {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "3c53b76a53224d42282012d25ac10794b0ac78fd2a50bd2d653cce8f6ea8d9b3"
+      "sha256": "84c6903dab0c4f0ef2394924b63dfdaa8330953a143e451c653c37efc505053a"
     }
   ]
 }

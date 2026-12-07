@@ -49,3 +49,10 @@ Common error families: authentication 28000, permission 42501, invalid input/exp
 [Local evidence](../docs/DATABASE_VALIDATION.md) and [the execution log](../docs/LOCAL_DATABASE_VALIDATION.log) cover actual PostgreSQL 17.12 behaviour and ten race schedules with simulated Auth. Local bootstrap/behavioural SQL must never run on the managed project. Read-only preflight.sql and verify.sql inspect catalogue/state; their outputs are not independent real-user RLS proof. The bundle is intentional fresh-install/local-test output; only --check is appropriate on this deployed-source release.
 
 [Migration-history adoption](../docs/MIGRATION_HISTORY_PLAN.md) and [controlled cleanup](../docs/CONTROLLED_TEST_DATA_CLEANUP.md) remain prepared, unexecuted and separately authorised. Never change applied source files or invent ledger rows. Future feature migrations require central schema/RLS/cross-household integrity review. Frontend Auth/provider/context and feature persistence are not implemented here; see [shared contracts](../docs/SHARED_CONTRACTS.md) and [release review](../docs/DATABASE_RELEASE_REVIEW.md).
+
+
+## Proposed Finance migrations (00010–00013)
+
+Finance schema changes are present in the generated fresh-install bundle and manifest as **not deployed**. They add expense/bill allocations, utility bills, payments, budgets, and transaction-safe Finance RPCs. The authenticated client can read household Finance records; parent/child writes and payment mutations are constrained to the server-side RPC contracts.
+
+The Finance proposal is not approved for deployment. Before any hosted execution, run the complete local PostgreSQL validation against a disposable cluster, including payment impersonation denial, overpayment races, allocation reconciliation, payment deletion/status recalculation, and RLS checks for two unrelated households. Do not run the fresh-install bundle on the existing managed Supabase project.

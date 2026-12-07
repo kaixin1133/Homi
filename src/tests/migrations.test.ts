@@ -26,7 +26,7 @@ const read = (path: string) =>
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
 
-  it('contains the seven expected sequential migrations', () => {
+  it('contains the seven deployed Core and four proposed Finance migrations', () => {
     expect(files).toEqual([
       '00001_core_tables.sql',
       '00002_updated_at_triggers.sql',
@@ -35,6 +35,10 @@ describe('SQL migration files', () => {
       '00005_security_corrections.sql',
       '00006_hardened_profile_trigger.sql',
       '00007_database_recovery.sql',
+      '00010_finance_expenses.sql',
+      '00011_finance_utility_bills.sql',
+      '00012_finance_payments.sql',
+      '00013_finance_budgets_and_rpc.sql',
     ])
   })
 
@@ -105,9 +109,17 @@ describe('SQL migration files', () => {
   })
 })
 
-describe('full seven-migration sequence simulation (fresh install)', () => {
-  const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()
-  const combined = files.map((f) => read(f)).join('\n')
+describe('seven-migration Core sequence simulation (fresh install)', () => {
+  const coreFiles = [
+    '00001_core_tables.sql',
+    '00002_updated_at_triggers.sql',
+    '00003_rls_policies.sql',
+    '00004_auto_profile.sql',
+    '00005_security_corrections.sql',
+    '00006_hardened_profile_trigger.sql',
+    '00007_database_recovery.sql',
+  ]
+  const combined = coreFiles.map((f) => read(f)).join('\n')
 
   /** Parses CREATE/DROP POLICY statements to compute net policy existence. */
   function simulatePolicyLifecycle(sql: string): { errors: string[]; final: Set<string> } {
@@ -489,6 +501,78 @@ describe('hardened profile trigger (00006, revised 02B/02D)', () => {
   })
 })
 
+
+describe('Finance proposal migrations (00010–00013)', () => {
+  const expenses = read('00010_finance_expenses.sql')
+  const bills = read('00011_finance_utility_bills.sql')
+  const payments = read('00012_finance_payments.sql')
+  const rpc = read('00013_finance_budgets_and_rpc.sql')
+
+  it('stores expense creator and payer as separate identities', () => {
+    expect(expenses).toContain('created_by uuid not null references public.profiles (id)')
+    expect(expenses).toContain('paid_by_user_id uuid not null references public.profiles (id)')
+  })
+
+  it('uses partial semantic unique indexes for each payment obligation type', () => {
+    expect(payments).toContain('finance_payments_expense_semantic_unique')
+    expect(payments).toContain('finance_payments_bill_semantic_unique')
+    expect(payments).toContain("where obligation_type = 'expense'")
+    expect(payments).toContain("where obligation_type = 'utility_bill'")
+    expect(payments).toContain('idempotency_key uuid not null default gen_random_uuid() unique')
+  })
+
+  it('requires authenticated membership and binds the payer to auth.uid()', () => {
+    expect(rpc).toContain('p_payer_user_id is distinct from auth.uid()')
+    expect(rpc).toContain('p_paid_by_user_id is distinct from auth.uid()')
+    expect(rpc).toContain('public.is_finance_household_member')
+  })
+
+  it('serializes payment writes by household and locks the obligation before checking the remaining balance', () => {
+    expect(rpc).toContain('from public.households where id = v_household_id for update')
+    expect(rpc).toContain('from public.finance_expenses')
+    expect(rpc).toContain('from public.finance_utility_bills')
+    expect(rpc).toContain('for update;')
+  })
+
+  it('makes expense and utility-bill create/update operations transactional RPCs', () => {
+    for (const name of [
+      'create_finance_expense',
+      'create_finance_utility_bill',
+      'update_finance_expense',
+      'update_finance_utility_bill',
+    ]) {
+      expect(rpc).toContain(`function public.${name}(`)
+      expect(rpc).toContain(`grant execute on function public.${name}(`)
+    }
+  })
+
+  it('blocks direct child-table writes and direct payment mutations', () => {
+    expect(rpc).toContain('revoke insert, update, delete on table public.finance_payments')
+    expect(rpc).toContain('revoke insert, update, delete on table public.finance_expense_allocations')
+    expect(rpc).toContain('revoke insert, update, delete on table public.finance_utility_bill_participants')
+  })
+
+  it('deletes payments through a server-side RPC and recalculates utility-bill status', () => {
+    expect(rpc).toContain('function public.delete_finance_payment(')
+    expect(rpc).toContain('only the original payer may delete this payment')
+    expect(rpc).toContain("when v_paid_sen >= v_total_sen then 'settled'")
+    expect(rpc).toContain("when v_paid_sen > 0 then 'partially_settled'")
+  })
+
+  it('pins the Finance membership helper search path and grants authenticated execution for RLS', () => {
+    expect(rpc).toContain("set search_path = ''")
+    expect(rpc).toContain('grant execute on function public.is_finance_household_member(uuid) to authenticated')
+  })
+
+  it('documents that the Finance migrations are proposals, not deployed', () => {
+    const manifest = JSON.parse(readFileSync(join(process.cwd(), 'docs', 'DATABASE_MIGRATION_MANIFEST.json'), 'utf8')) as {
+      notDeployed?: string[]
+    }
+    expect(manifest.notDeployed).toContain('supabase/migrations/00010_finance_expenses.sql')
+    expect(manifest.notDeployed).toContain('supabase/migrations/00013_finance_budgets_and_rpc.sql')
+  })
+})
+
 /**
  * Byte-level integrity verification — deliberately SEPARATE from the semantic
  * content assertions above. Working-tree files cannot be used here: git
@@ -512,7 +596,7 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
   }
   const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 
-  it('lists all seven immutable migrations plus the bundle in the manifest', () => {
+  it('lists seven deployed Core and four proposed Finance migrations plus the bundle', () => {
     const migrationEntries = manifest.files.filter((f) => f.path.startsWith('supabase/migrations/'))
     expect(migrationEntries.map((f) => f.path)).toEqual([
       'supabase/migrations/00001_core_tables.sql',
@@ -522,6 +606,10 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00005_security_corrections.sql',
       'supabase/migrations/00006_hardened_profile_trigger.sql',
       'supabase/migrations/00007_database_recovery.sql',
+      'supabase/migrations/00010_finance_expenses.sql',
+      'supabase/migrations/00011_finance_utility_bills.sql',
+      'supabase/migrations/00012_finance_payments.sql',
+      'supabase/migrations/00013_finance_budgets_and_rpc.sql',
     ])
     expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
   })
