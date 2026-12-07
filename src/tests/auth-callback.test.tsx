@@ -41,6 +41,46 @@ afterEach(() => {
 })
 
 describe('AuthCallbackPage (mocked Supabase)', () => {
+  it('preserves the callback fragment until asynchronous session bootstrap settles', async () => {
+    window.history.replaceState(null, '', '/auth/callback#callback-marker=test-only')
+    let resolveSession!: () => void
+    mock.auth.getSession.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveSession = () => resolve({ data: { session: null }, error: null })
+    }))
+    try {
+      await renderCallback('/auth/callback?provider=google')
+      expect(window.location.hash).toBe('#callback-marker=test-only')
+      resolveSession()
+      await waitFor(() => expect(window.location.hash).toBe(''))
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('preserves safe Google error feedback supplied in the URL fragment', async () => {
+    window.history.replaceState(null, '', '/auth/callback#error=access_denied')
+    try {
+      await renderCallback('/auth/callback?provider=google')
+      expect(await screen.findByRole('alert')).toHaveTextContent('Google sign-in was cancelled')
+      await waitFor(() => expect(window.location.hash).toBe(''))
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('shows Google sign-in success only after the provider establishes a session', async () => {
+    mock.__setUser({ id: 'google-user', email: 'google@example.test', email_confirmed_at: '2026-12-07' })
+    await renderCallback('/auth/callback?provider=google')
+    expect(await screen.findByRole('heading', { name: 'Signed in with Google' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /continue to homi/i })).toBeInTheDocument()
+  })
+
+  it('shows safe Google cancellation feedback rather than provider details', async () => {
+    await renderCallback('/auth/callback?provider=google&error=access_denied&error_description=private-detail')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Google sign-in was cancelled or could not be completed')
+    expect(screen.queryByText(/private-detail/)).not.toBeInTheDocument()
+  })
+
   it('shows processing state while the session is being established', async () => {
     let resolveGetSession!: () => void
     mock.auth.getSession.mockImplementationOnce(

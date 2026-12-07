@@ -386,3 +386,23 @@ Await the next implementation prompt (expected: Module 01 — Authentication and
 ## Standalone development preview candidate — 2026-12-05
 
 Adds only DEV-gated /dev, /dev/finance, /dev/chores and /dev/household with labelled placeholders. Authentication remains unimplemented and ProtectedRoute unchanged. See docs/DEV_PREVIEWS.md and docs/TEAM_DEVELOPMENT_RULES.md. No database recovery files, database types, dependency/configuration updates or live credentials are included. Existing project foundation is preserved. Standalone verification PASS: npm ci using unchanged origin/main package and lockfile; lint; typecheck; 44 tests in six files (38 foundation + 6 preview); production build; production preview module exclusion; git diff --check. Exactly 14 allowlisted files changed. No .env, supabase or src/types directory copied. This remains an uncommitted release candidate based on cached origin/main; refresh/rebase/revalidate before release.
+
+## Google OAuth sign-in implementation — 7 December 2026
+
+Added Continue with Google to login and registration using the shared Supabase client and existing AuthProvider/callback. OAuth initiation does not itself authenticate the user. Added safe error/retry and duplicate-click tests, plus Google callback success/cancellation coverage. Setup: docs/GOOGLE_SIGN_IN_SETUP.md.
+
+Executed verification: focused authentication tests 30/30 PASS; subsequent Google/callback/development-preview tests 21/21 PASS (includes two new callback tests); lint, typecheck, production build, preview exclusion, 15-migration bundle check and git diff --check PASS. The initial full-suite run reported a timeout in the existing /dev preview test and did not complete; a reduced-worker full-suite attempt also did not complete and was stopped. No full-suite PASS is claimed. The preview test passed in the focused rerun. Build retains a large-chunk warning.
+
+Read-only hosted Auth settings inspection confirmed external.google=false. Live Google login is BLOCKED on owner configuration of Google OAuth credentials and Supabase provider/redirect settings; no live OAuth account/session validation has been performed. No hosted settings, accounts, SQL, migrations, dependencies or shared database types changed. Changes remain local and uncommitted.
+
+### Google callback ordering correction — 7 December 2026
+
+After Google was enabled by the owner (confirmed through read-only public Auth settings), source inspection identified an existing callback ordering defect: the child callback effect removed the URL fragment before the parent AuthProvider effect was guaranteed to initialize the shared SDK. Callback cleanup now waits for authLoading to settle. Provider error codes in fragments receive safe Google cancellation feedback. Regression checks preserve a test-only fragment during deferred bootstrap and verify removal afterwards; fragment errors retain visible feedback. Targeted Google/callback tests: 17/17 PASS. This reproduces lifecycle ordering with a mocked client; successful live Google consent/session restoration still requires a fresh user-initiated login. No account creation or hosted configuration performed by this correction.
+
+## Login button presentation and submission planning — 7 December 2026
+
+Added the standard-colour Google G to the existing OAuth button, pill styling, keyboard-focus/hover/pressed feedback and reduced-motion handling; added an email-login divider. Authentication behaviour is unchanged. Focused Google sign-in tests: 5/5 passed. Submission requirements and release priorities are recorded in docs/SUBMISSION_READINESS.md. Public website deployment, PWA installation and real-user evidence remain unverified, not completed by this visual change.
+
+## Developer 04 Household UI reuse — 7 December 2026
+
+At the owner's request, production Household Resources now adapts Developer 04's existing nine preview section layouts and forms instead of the independently created screen. Original preview files remain unchanged; the separate screen is preserved externally. Real Core identity/household state and Supabase snapshot/action adapters replace seeded data and synchronous demo writes. Failed mutations preserve form drafts and feedback. See [integration record](docs/HOUSEHOLD_RESOURCES_INTEGRATION.md) for executed checks and limitations. New local migrations 00030/00031 are not confirmed deployed; hosted Resources remains blocked on deployment and live validation. No commit, push, merge or hosted operation occurred.

@@ -4,6 +4,7 @@ import { Button, TextInput } from '../components/ui'
 import { useAuth } from '../auth'
 import { validateEmail } from '../auth/auth.service'
 import { safeRedirectTarget } from '../routes/safeRedirect'
+import { GoogleSignInButton } from '../auth/GoogleSignInButton'
 
 /**
  * Email/password login backed by the shared auth provider. Successful sign-in
@@ -55,6 +56,12 @@ export function LoginPage() {
           Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file — see .env.example.
         </p>
       )}
+      <GoogleSignInButton disabled={submitting || configMissing} />
+      <div className="flex items-center gap-3 text-xs text-forest/60">
+        <span className="h-px flex-1 bg-sage/20" aria-hidden="true" />
+        <span>or log in with email</span>
+        <span className="h-px flex-1 bg-sage/20" aria-hidden="true" />
+      </div>
       <form className="space-y-4" onSubmit={handleSubmit} noValidate>
         <TextInput
           label="Email"

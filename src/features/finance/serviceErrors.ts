@@ -16,6 +16,7 @@ export type FinanceServiceErrorCode =
   | 'INVALID_AMOUNT'
   | 'INVALID_INPUT'
   | 'NETWORK_ERROR'
+  | 'SCHEMA_MISSING'
   | 'UNKNOWN'
 
 export interface FinanceServiceError {
@@ -41,6 +42,11 @@ export class FinanceServiceFailure extends Error {
 export function classifyFinanceError(error: unknown): FinanceServiceError {
   if (error instanceof FinanceServiceFailure) {
     return { code: error.code, message: error.message }
+  }
+  const databaseCode = typeof error === 'object' && error !== null && 'code' in error
+    ? String(error.code) : ''
+  if (databaseCode === 'PGRST205' || databaseCode === '42P01' || databaseCode === 'PGRST202') {
+    return { code: 'SCHEMA_MISSING', message: 'Finance is not available on this database yet. The project administrator needs to deploy the Finance database migrations before data can load.' }
   }
   // Supabase Postgrest errors are plain objects like { message, code, details },
   // not Error instances — unwrap the message so RPC/RLS codes are recognised.
@@ -72,5 +78,5 @@ export function classifyFinanceError(error: unknown): FinanceServiceError {
   if (raw.includes('Failed to fetch') || raw.includes('network')) {
     return { code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' }
   }
-  return { code: 'UNKNOWN', message: 'Something went wrong saving your finance data. Please try again.' }
+  return { code: 'UNKNOWN', message: 'The finance request could not be completed. Please try again.' }
 }

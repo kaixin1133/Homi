@@ -1,0 +1,22 @@
+/* Google brand colours are intentionally independent of Homi's theme palette.
+   Reference: https://developers.google.com/identity/branding-guidelines */
+.google-sign-in {
+  min-height: 48px;
+  border: 1px solid #747775;
+  border-radius: 9999px;
+  background: #fff;
+  color: #1f1f1f;
+  font-weight: 500;
+  gap: 12px;
+  transition: background-color 160ms, box-shadow 160ms, transform 160ms;
+}
+.google-sign-in:hover:not(:disabled) {
+  background: #f2f2f2;
+  box-shadow: 0 2px 8px rgb(31 31 31 / 12%);
+  transform: translateY(-1px);
+}
+.google-sign-in:active:not(:disabled) { transform: translateY(0); box-shadow: none; }
+@media (prefers-reduced-motion: reduce) {
+  .google-sign-in { transition: none; }
+  .google-sign-in:hover:not(:disabled) { transform: none; }
+}

@@ -43,6 +43,8 @@ describe('SQL migration files', () => {
       '00021_chores_rpc_core.sql',
       '00022_chores_rpc_availability.sql',
       '00023_chores_archive.sql',
+      '00030_household_resources.sql',
+      '00031_household_resource_actions.sql',
     ])
   })
 
@@ -639,23 +641,38 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00021_chores_rpc_core.sql',
       'supabase/migrations/00022_chores_rpc_availability.sql',
       'supabase/migrations/00023_chores_archive.sql',
+      'supabase/migrations/00030_household_resources.sql',
+      'supabase/migrations/00031_household_resource_actions.sql',
     ])
     expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
   })
 
-  it.each(manifest.files)('committed blob of $path matches its approved SHA-256', ({ path, sha256: expected }) => {
+  // Preserve the historical receipt independently of new, uncommitted migrations
+  // and regenerated bundles. A candidate must pass BOTH chains below.
+  const committedManifest = JSON.parse(execFileSync('git', ['cat-file', 'blob', 'HEAD:docs/DATABASE_MIGRATION_MANIFEST.json'], { encoding: 'utf8' })) as typeof manifest
+
+  it.each(committedManifest.files)('committed blob of $path matches its approved SHA-256', ({ path, sha256: expected }) => {
     const blob = gitBlob(path)
-    if (blob === null) return // git unavailable in this environment; not a content verdict
+    expect(blob).not.toBeNull()
+    if (blob === null) throw new Error('Committed migration evidence unavailable')
     expect(sha256(blob)).toBe(expected)
   })
 
-  it('worktree files match committed blobs semantically (LF-normalised)', () => {
-    for (const { path } of manifest.files) {
+  it('preserves every historical migration and its manifest hash', () => {
+    for (const { path, sha256: expected } of committedManifest.files.filter(f => f.path.startsWith('supabase/migrations/'))) {
       const blob = gitBlob(path)
-      if (blob === null) continue
+      expect(blob).not.toBeNull()
+      if (blob === null) throw new Error('Committed migration evidence unavailable')
+      expect(manifest.files.find(f => f.path === path)?.sha256).toBe(expected)
       const worktree = readFileSync(join(process.cwd(), path), 'utf8')
       expect(worktree.replace(/\r\n/g, '\n')).toBe(blob.replace(/\r\n/g, '\n'))
     }
+  })
+
+  it.each(manifest.files)('candidate file $path matches its current manifest SHA-256', ({ path, sha256: expected }) => {
+    const file = readFileSync(join(process.cwd(), path), 'utf8')
+    const lf = file.replace(/\r\n/g, '\n')
+    expect([sha256(file), sha256(lf), sha256(lf.replace(/\n/g, '\r\n'))]).toContain(expected)
   })
 })
 

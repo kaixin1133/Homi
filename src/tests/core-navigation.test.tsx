@@ -120,14 +120,15 @@ describe('Core navigation integration (mocked Supabase)', () => {
     expect(router.state.location.pathname).toBe('/profile')
   })
 
-  it('keeps the existing feature routes rendering their placeholders', async () => {
+  it('keeps feature routes reachable and renders Household Resources separately from management', async () => {
     seed()
     for (const path of ['/finance', '/chores', '/household']) {
       const router = await renderAt(path)
       await waitFor(() => expect(router.state.location.pathname).toBe(path))
     }    // The management page is Core's, distinct from the /household tab.
     await renderAt('/household')
-    expect(await screen.findAllByText(/household module/i)).not.toHaveLength(0)
+    expect(await screen.findAllByRole('heading', { name: 'Household Resources' })).not.toHaveLength(0)
+    expect(screen.getAllByRole('link', { name: 'Manage members' }).length).toBeGreaterThan(0)
   })
 
   it('navigates between tabs without redirect loops', async () => {

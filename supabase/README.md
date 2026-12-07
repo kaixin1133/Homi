@@ -1,5 +1,9 @@
 # Homi database foundation — final deployed core
 
+## Local Household Resources candidate (7 December 2026)
+
+New, unconfirmed-deployed migrations 00030 and 00031 add Household Resources tables, member-read RLS and authorised snapshot/action RPCs. Existing migrations remain unchanged. See [integration status and limitations](../docs/HOUSEHOLD_RESOURCES_INTEGRATION.md). Do not replay the fresh-install bundle on the hosted project; deployment requires a separate controlled step. Historical Core evidence below does not validate these new feature migrations.
+
 Seven initial migrations were manually deployed and subsequently exercised by genuine A/B/C sequential Supabase sessions. **Never replay the initial migrations or generated fresh-install bundle on the intended project.** Applied SQL is immutable; current source hashes are in [the manifest](../docs/DATABASE_MIGRATION_MANIFEST.json). This document describes the final cumulative result through 00007, not intermediate historical grants in 00003/00005.
 
 ## Schema and identities
