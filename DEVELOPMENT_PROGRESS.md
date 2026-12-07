@@ -1,5 +1,13 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## PR #15 review corrections: two documentation fixes (Developer 03, 2026-12-07)
+
+Developer 01 independently reviewed PR #15 at `c86d680` (1139/1139 suite, Windows B01–B22 and R01–R17, schema-dump equality, manifest hashes, credential scan — all PASS) and recommended approval with two minor documentation corrections. Both are fixed on `feature/chores-exchange-persistence`; the migration SQL, manifest and bundle are unchanged. Not committed/pushed yet.
+
+- `docs/CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md`: the status note no longer says 00024 "still needs a separate authorisation before it is authored"; it now records that 00024 is authored and independently reviewed (PR #15), with merging and deployment as separate gates.
+- `src/tests/migrations.test.ts`: the S-suite comment no longer claims no local PostgreSQL engine exists on this machine; it now points to `scripts/validate-postgresql.mjs` for behavioural and concurrency coverage.
+- Verification after the fixes: lint PASS, typecheck PASS, 1139/1139 tests in 66 files PASS, build PASS. The `chore_exchanges` migration content is untouched, so the manifest hashes remain valid.
+
 ## Chore Exchange persistence: migration 00024 implemented, NOT deployed (Developer 03, 2026-12-07)
 
 Approved by Developer 01 (gate 1 of the implementation plan). Branch `feature/chores-exchange-persistence` from `main` `eb5cc6a`, with the approved docs branch merged in. Draft PR for review; not merged, not deployed.

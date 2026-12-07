@@ -18,10 +18,10 @@ const read = (path: string) =>
 
 /**
  * Local STATIC validation of the migration files. These tests do NOT run
- * the SQL against a live database: no local PostgreSQL-compatible engine
- * (postgres, docker, podman, WSL) exists on this machine, and installing
- * one is outside this task's scope. Deployment status and live verification
- * requirements are tracked in supabase/README.md.
+ * the SQL against a live database: behavioural and concurrency coverage
+ * (including a local disposable PostgreSQL when available) belongs to
+ * scripts/validate-postgresql.mjs, not to this suite. Deployment status
+ * and live verification requirements are tracked in supabase/README.md.
  */
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))

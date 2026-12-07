@@ -6,8 +6,9 @@ implementation, which is `supabase/migrations/00024_chores_exchange.sql` on
 executable migration. The SQL
 below is illustrative design text for review. Decisions E1–E6 were made by Developer 01
 (2026-12-07). Developer 01 accepted the C4 architecture in principle after revision 2, subject
-to the revision 3 corrections. Migration 00024 still needs a separate authorisation before it is
-authored. The implementation plan is in
+to the revision 3 corrections. Migration 00024 has been authored and independently reviewed
+(PR #15); merging it and deploying it are separate authorisation gates. The implementation
+plan is in
 [CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md](CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md).
 
 Revision 3 applies Developer 01's final review of `ff5f9ad`. It merges Developer 01's own
