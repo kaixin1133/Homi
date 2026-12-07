@@ -28,7 +28,7 @@ import {
 
 /**
  * SESSION-LOCAL ChoresRepository (Stage 3). NOT a persistence layer: the
- * Chores migrations (00020–00023) exist but are not deployed, and Supabase
+ * Chores migrations (00020–00024) exist but are not deployed, and Supabase
  * persistence is not authorised, so writes live only in this instance's memory for the current browser
  * session. It exists to give the production adapter a real data-access seam
  * that a future Supabase-backed repository can replace 1:1.
