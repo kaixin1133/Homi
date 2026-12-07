@@ -1,5 +1,16 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Chore Exchange persistence proposal (Developer 03, 2026-12-07)
+
+Docs only, approved by Developer 01; branch `docs/chores-exchange-persistence` from `main` `eb5cc6a`.
+
+- New `docs/CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md` (C4): proposed 00024 `chore_exchanges` table, request/accept/reject/cancel RPCs, stale-offer and departure expiry, hand-over and swap transactions, excluded-mode checks, duplicate prevention, lock order, rollback, RLS and a test plan. Decisions E1–E6 await Developer 01.
+- `docs/CHORES_SCHEMA_REQUIREMENTS.md` status corrected: Lifestyle Mode schema is already in 00020; 00020–00023 are not deployed; Chore Exchange needs the separate proposal.
+- Revision 2 (Developer 01 review): `chore_exchanges_set_updated_at` trigger defined; wanted assignment's household checked before any row lock (prevents cross-household deadlock); guard vs RPC responsibilities separated; E1–E6 recorded as decided (E2 participants-only reads); test plan extended with cross-household, concurrency, direct-write, atomic-swap, timestamp and membership-removal cases.
+- Revision 3 (Developer 01 final review of `ff5f9ad`, architecture and E1–E6 accepted in principle): §8.4 aligned with §4.1 (guard = immutability and lifecycle; RPCs = authorisation, business rules, atomic transfer); test 19 now injects a genuine failure during the second assignment update, separate from the exclusion-before-mutation test; `get_chore_contribution_totals` reclassified as a lock-free read; departure locking guarantee limited to Core `manage_household_member`.
+- New `docs/CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md`: approval gates, files to change, object inventory, RPC signatures, RLS and grants, error mapping, and executable test inventory (behavioural B01–B22, multi-session R01–R17, static S01–S14).
+- No migration file, manifest, bundle, SQL execution or deployment. PR #14 branch untouched at `e26c45a`.
+
 ## Reviewed module integration candidate (2026-12-07)
 
 Combines approved Core hardening with corrected Developer 02 Finance, Developer 03 Chores/frontend/database and Developer 04 development-only Household Resources. Original developer branches and historical commits remain preserved. Routes retain Core dashboard, profile, member administration and guards; Finance and Chores use their reviewed pages. Household Resources remains a DEV-only demo. Migration inventory is seven deployed Core files plus eight undeployed Finance/Chores files; all original Core hashes remain unchanged. Conflicting manifest, bundle and static suites are combined rather than choosing one developer version.

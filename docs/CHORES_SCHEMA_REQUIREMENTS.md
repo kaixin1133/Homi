@@ -1,6 +1,17 @@
 # Chores data requirements for the future Supabase schema
 
-Status: **requirements only — nothing here is implemented, deployed or approved.**
+Status: **historical requirements (Revision 1).** The current schema is defined by migrations
+00020–00023 and [CHORES_CURRENT_DATABASE_CONTRACT.md](CHORES_CURRENT_DATABASE_CONTRACT.md),
+which take precedence over this document wherever they differ:
+- **Lifestyle Mode schema is already authored in migration 00020.** `chore_availability.mode`
+  allows `exam`, `assignment`, `semester-break`, `away` and `other` (NULL = legacy period); a
+  reason of at most 120 characters is required for `other`. No further Lifestyle Mode
+  migration is needed.
+- **Migrations 00020–00023 have not been deployed** to the hosted Supabase project.
+  Deployment requires separate authorisation from Developer 01.
+- **Chore Exchange persistence is outside the current schema.** It requires a separate proposal:
+  [CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md](CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md).
+
 Reserved migration range: **00020–00029** (see docs/SHARED_CONTRACTS.md). Creating migrations,
 tables, RPCs or RLS policies requires Developer 01's approval.
 
@@ -50,6 +61,7 @@ labelled session-local repository (no persistence).
 ### chore_availability
 - `id` UUID PK, `household_id` UUID FK, `member_id` UUID (auth user id), `start_date`/`end_date`
   date (inclusive), `approved` boolean, `reason` text optional, reviewed/created timestamps.
+  *(Superseded: 00020 uses `status` and `mode` instead of `approved`; see the status note above.)*
 - Only **approved** periods affect allocation (engine rule). Approval is a household
   admin/owner action; the member themselves submits requests (Module 08/10 workflow —
   pending approval).
@@ -139,6 +151,6 @@ client-side — same pattern as the household RPC error contract in
 2. Should `chore_assignments` allow multiple assignees per occurrence (shared chores) or stay
    single-assignee (current model)?
 3. Availability approval workflow granularity (member-submitted + admin-approved is assumed).
-4. Exchange workflow (Module 09) tables — deliberately out of scope here; reserved for its
-   own proposal.
+4. Exchange workflow (Module 09) tables — deliberately out of scope here; now proposed in
+   [CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md](CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md).
 5. Whether completed assignments are immutable (assumed yes — history preservation).
