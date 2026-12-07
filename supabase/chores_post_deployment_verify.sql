@@ -11,6 +11,7 @@ declare
   v_fn text;
   v_oid oid;
   v_viewdef text;
+  v_qual text;
   v_trigger text;
   v_expected_table text;
   v_constraint text;
@@ -59,13 +60,19 @@ begin
       ('chore_exchanges', 'chore_exchanges_select_participant')
     ) as expected(table_name, policy_name)
   loop
-    if not exists (
-      select 1 from pg_policies p
-      where p.schemaname = 'public'
-        and p.tablename = v_table
-        and p.policyname = v_fn
-    ) then
-      raise exception 'CHORES_VERIFY_MISSING_POLICY: %.%', v_table, v_fn;
+    select p.qual into v_qual
+    from pg_policies p
+    where p.schemaname = 'public'
+      and p.tablename = v_table
+      and p.policyname = v_fn
+      and p.cmd = 'SELECT'
+      and 'authenticated' = any(p.roles);
+    if v_qual is null or v_qual not ilike '%is_household_member%' then
+      raise exception 'CHORES_VERIFY_MISSING_OR_UNSAFE_POLICY: %.%', v_table, v_fn;
+    end if;
+    if v_table = 'chore_exchanges'
+       and (v_qual not ilike '%requester_id%' or v_qual not ilike '%target_member_id%') then
+      raise exception 'CHORES_VERIFY_EXCHANGE_POLICY_NOT_PARTICIPANT_SCOPED';
     end if;
   end loop;
 
@@ -125,6 +132,14 @@ begin
     if has_function_privilege('anon', v_oid, 'EXECUTE')
        or not has_function_privilege('authenticated', v_oid, 'EXECUTE') then
       raise exception 'CHORES_VERIFY_RPC_GRANT_MISMATCH: %', v_fn;
+    end if;
+    if not exists (
+      select 1 from pg_proc p
+      where p.oid = v_oid
+        and p.prosecdef
+        and coalesce(p.proconfig, array[]::text[]) @> array['search_path=""']
+    ) then
+      raise exception 'CHORES_VERIFY_RPC_NOT_SECURITY_DEFINER_WITH_EMPTY_SEARCH_PATH: %', v_fn;
     end if;
   end loop;
 
