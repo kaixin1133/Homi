@@ -6,6 +6,7 @@ Docs only, approved by Developer 01; branch `docs/chores-exchange-persistence` f
 
 - New `docs/CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md` (C4): proposed 00024 `chore_exchanges` table, request/accept/reject/cancel RPCs, stale-offer and departure expiry, hand-over and swap transactions, excluded-mode checks, duplicate prevention, lock order, rollback, RLS and a test plan. Decisions E1–E6 await Developer 01.
 - `docs/CHORES_SCHEMA_REQUIREMENTS.md` status corrected: Lifestyle Mode schema is already in 00020; 00020–00023 are not deployed; Chore Exchange needs the separate proposal.
+- Revision 2 (Developer 01 review): `chore_exchanges_set_updated_at` trigger defined; wanted assignment's household checked before any row lock (prevents cross-household deadlock); guard vs RPC responsibilities separated; E1–E6 recorded as decided (E2 participants-only reads); test plan extended with cross-household, concurrency, direct-write, atomic-swap, timestamp and membership-removal cases.
 - No migration file, manifest, bundle, SQL execution or deployment. PR #14 branch untouched at `e26c45a`.
 
 ## Reviewed module integration candidate (2026-12-07)
