@@ -85,7 +85,7 @@ describe('UtilityBillForm', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <UtilityBillForm members={members} householdId="household-7" onSubmit={onSubmit} onCancel={() => {}} />,
+      <UtilityBillForm members={members} currentUserId="user-a" householdId="household-7" onSubmit={onSubmit} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Description / provider'), 'Water — December')
     await user.type(screen.getByLabelText('Amount (RM)'), '100.00')
@@ -94,6 +94,7 @@ describe('UtilityBillForm', () => {
     const input = onSubmit.mock.calls[0]![0] as UtilityBill extends never ? never : Parameters<typeof onSubmit>[0]
     expect(input.householdId).toBe('household-7')
     expect(input.totalSen).toBe(10000)
+    expect(input.paidByUserId).toBe('user-a')
     expect(input.utilityType).toBe('electricity')
     expect(input.allocation?.allocations.reduce((acc: number, a: { allocatedSen: number }) => acc + a.allocatedSen, 0)).toBe(10000)
   })
@@ -102,7 +103,7 @@ describe('UtilityBillForm', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <UtilityBillForm members={members} householdId="h1" onSubmit={onSubmit} onCancel={() => {}} />,
+      <UtilityBillForm members={members} currentUserId="user-a" householdId="h1" onSubmit={onSubmit} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Description / provider'), 'Bad split')
     await user.type(screen.getByLabelText('Amount (RM)'), '100.00')
@@ -119,7 +120,7 @@ describe('UtilityBillForm', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <UtilityBillForm members={members} householdId="h1" onSubmit={onSubmit} onCancel={() => {}} />,
+      <UtilityBillForm members={members} currentUserId="user-a" householdId="h1" onSubmit={onSubmit} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Description / provider'), 'Backwards period')
     await user.type(screen.getByLabelText('Amount (RM)'), '50.00')
@@ -134,7 +135,7 @@ describe('UtilityBillForm', () => {
   it('updates the live allocation preview when the method changes to weighted', async () => {
     const user = userEvent.setup()
     renderWithRouter(
-      <UtilityBillForm members={members} householdId="h1" onSubmit={() => {}} onCancel={() => {}} />,
+      <UtilityBillForm members={members} currentUserId="user-a" householdId="h1" onSubmit={() => {}} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Amount (RM)'), '90.00')
     await user.selectOptions(screen.getByLabelText('Allocation method'), 'weighted')
@@ -151,7 +152,7 @@ describe('UtilityBillForm', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <UtilityBillForm members={members} householdId="h1" onSubmit={onSubmit} onCancel={() => {}} />,
+      <UtilityBillForm members={members} currentUserId="user-a" householdId="h1" onSubmit={onSubmit} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Description / provider'), 'Occupancy test')
     await user.type(screen.getByLabelText('Amount (RM)'), '90.00')

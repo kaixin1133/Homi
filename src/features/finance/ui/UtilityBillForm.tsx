@@ -22,6 +22,7 @@ import type { ExpenseFormMember } from './ExpenseForm'
 export interface UtilityBillFormProps {
   members: ExpenseFormMember[]
   householdId: string
+  currentUserId: string
   bill?: UtilityBill
   onSubmit: (input: CreateUtilityBillInput) => void
   onCancel: () => void
@@ -49,7 +50,7 @@ interface FormState {
   variableWeight: Record<string, string>
 }
 
-function defaultState(members: ExpenseFormMember[], bill?: UtilityBill): FormState {
+function defaultState(members: ExpenseFormMember[], currentUserId: string, bill?: UtilityBill): FormState {
   const today = todayInMYT()
   return {
     utilityType: bill?.utilityType ?? 'electricity',
@@ -59,7 +60,7 @@ function defaultState(members: ExpenseFormMember[], bill?: UtilityBill): FormSta
     periodEnd: bill?.periodEnd ?? today,
     issueDate: bill?.issueDate ?? today,
     dueDate: bill?.dueDate ?? '',
-    paidByUserId: bill?.paidByUserId ?? members[0]?.userId ?? '',
+    paidByUserId: bill?.paidByUserId ?? currentUserId,
     participantIds: bill?.participants.map((p) => p.userId) ?? members.map((m) => m.userId),
     method: 'equal',
     fixedText: '',
@@ -76,8 +77,8 @@ function defaultState(members: ExpenseFormMember[], bill?: UtilityBill): FormSta
  * allocation preview runs through the F1 engine; submission is blocked
  * when the allocation cannot be built or fails validation.
  */
-export function UtilityBillForm({ members, householdId, bill, onSubmit, onCancel }: UtilityBillFormProps) {
-  const [state, setState] = useState<FormState>(() => defaultState(members, bill))
+export function UtilityBillForm({ members, householdId, currentUserId, bill, onSubmit, onCancel }: UtilityBillFormProps) {
+  const [state, setState] = useState<FormState>(() => defaultState(members, currentUserId, bill))
   const [submittedIssues, setSubmittedIssues] = useState<UtilityBillValidationIssue[]>([])
 
   const totalSen = parseMYRToSen(state.amountText)
@@ -277,16 +278,13 @@ export function UtilityBillForm({ members, householdId, bill, onSubmit, onCancel
 
       <Card title="Who was involved">
         <div className="space-y-4">
-          <SelectInput
-            label="Paid by"
-            value={state.paidByUserId}
-            onChange={(e) => setState((prev) => ({ ...prev, paidByUserId: e.target.value }))}
-            error={issueFor('paidByUserId')}
-          >
-            {members.map((member) => (
-              <option key={member.userId} value={member.userId}>{member.displayName}</option>
-            ))}
-          </SelectInput>
+          <div>
+            <p className="mb-1.5 text-sm font-medium text-forest">Paid by</p>
+            <p className="text-sm text-forest/80">
+              {members.find((member) => member.userId === state.paidByUserId)?.displayName ?? state.paidByUserId}
+              {bill ? '' : ' (you)'}
+            </p>
+          </div>
           <fieldset>
             <legend className="mb-1.5 block text-sm font-medium text-forest">Participants</legend>
             <div className="space-y-2">

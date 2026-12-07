@@ -16,6 +16,7 @@ import type { ExpenseFormMember } from './ExpenseForm'
 export interface PaymentFormProps {
   members: ExpenseFormMember[]
   householdId: string
+  currentUserId: string
   obligations: ObligationSummary[]
   /** Payments grouped for remaining-balance previews. */
   payments: Payment[]
@@ -29,11 +30,11 @@ export interface PaymentFormProps {
  * Record payment form (Part 9 view C). Shows a live remaining-balance
  * preview, blocks invalid amounts, and disables double submission.
  */
-export function PaymentForm({ members, householdId, obligations, payments, initialObligation, onSubmit, onCancel }: PaymentFormProps) {
+export function PaymentForm({ members, householdId, currentUserId, obligations, payments, initialObligation, onSubmit, onCancel }: PaymentFormProps) {
   const [obligationKey, setObligationKey] = useState(
     initialObligation ? `${initialObligation.type}:${initialObligation.id}` : obligations[0] ? `${obligations[0].type}:${obligations[0].id}` : '',
   )
-  const [payerUserId, setPayerUserId] = useState(initialObligation?.payerUserId ?? members[0]?.userId ?? '')
+  const payerUserId = currentUserId
   const [amountText, setAmountText] = useState('')
   const [paymentDate, setPaymentDate] = useState(todayInMYT())
   const [note, setNote] = useState('')
@@ -122,16 +123,12 @@ export function PaymentForm({ members, householdId, obligations, payments, initi
             </p>
           )}
           <div className="grid grid-cols-2 gap-3">
-            <SelectInput
-              label="Paid by"
-              value={payerUserId}
-              onChange={(e) => setPayerUserId(e.target.value)}
-              error={issueFor('payerUserId')}
-            >
-              {members.map((m) => (
-                <option key={m.userId} value={m.userId}>{m.displayName}</option>
-              ))}
-            </SelectInput>
+            <div>
+              <p className="mb-1.5 text-sm font-medium text-forest">Paid by</p>
+              <p className="text-sm text-forest/80">
+                {members.find((member) => member.userId === currentUserId)?.displayName ?? currentUserId} (you)
+              </p>
+            </div>
             <TextInput
               label="Amount (RM)"
               type="text"

@@ -20,7 +20,7 @@ export function toDomainExpense(row: ExpenseWithAllocations, paidSen: number): E
     totalSen: row.totalSen,
     expenseDate: row.expenseDate,
     dueDate: row.dueDate,
-    paidByUserId: row.createdBy,
+    paidByUserId: row.paidByUserId,
     participants: row.allocations.map((a) => ({ userId: a.userId })),
     status: deriveExpenseStatus({ status: 'pending', totalSen: row.totalSen }, paidSen),
     allocation: {

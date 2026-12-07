@@ -15,6 +15,7 @@ export interface ExpenseRow {
   id: string
   householdId: string
   createdBy: string
+  paidByUserId: string
   title: string
   description: string | null
   totalSen: number
@@ -36,6 +37,7 @@ export interface ExpenseAllocationRow {
 export interface CreateExpenseCommand {
   householdId: string
   createdBy: string
+  paidByUserId: string
   title: string
   description: string | null
   totalSen: number
@@ -51,6 +53,7 @@ function toExpenseRow(db: FinanceExpenseRow): ExpenseRow {
     id: db.id,
     householdId: db.household_id,
     createdBy: db.created_by,
+    paidByUserId: db.paid_by_user_id,
     title: db.title,
     description: db.description,
     totalSen: db.total_sen,
@@ -117,6 +120,7 @@ export async function createExpense(
     const { allocations, ...expenseFields } = command
     const { data: expenseId, error: createError } = await client.rpc('create_finance_expense', {
       p_household_id: expenseFields.householdId,
+      p_paid_by_user_id: expenseFields.paidByUserId,
       p_title: expenseFields.title,
       p_description: expenseFields.description,
       p_total_sen: expenseFields.totalSen,

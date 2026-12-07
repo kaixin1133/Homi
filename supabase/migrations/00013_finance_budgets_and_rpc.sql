@@ -161,6 +161,7 @@ create policy finance_budgets_delete on public.finance_budgets
 
 create or replace function public.create_finance_expense(
   p_household_id uuid,
+  p_paid_by_user_id uuid,
   p_title text,
   p_description text,
   p_total_sen integer,
@@ -182,6 +183,11 @@ begin
   perform 1 from public.households where id = p_household_id for update;
   if not found or not public.is_finance_household_member(p_household_id) then
     raise exception 'FINANCE_NOT_AUTHORISED: caller is not a household member'
+      using errcode = '42501';
+  end if;
+
+  if p_paid_by_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: expense payer must be the authenticated caller'
       using errcode = '42501';
   end if;
 
@@ -217,10 +223,10 @@ begin
   end if;
 
   insert into public.finance_expenses (
-    household_id, created_by, title, description, total_sen, category,
+    household_id, created_by, paid_by_user_id, title, description, total_sen, category,
     expense_date, due_date
   ) values (
-    p_household_id, auth.uid(), p_title, p_description, p_total_sen, p_category,
+    p_household_id, auth.uid(), p_paid_by_user_id, p_title, p_description, p_total_sen, p_category,
     p_expense_date, p_due_date
   ) returning id into v_expense_id;
 
@@ -580,8 +586,8 @@ begin
 end;
 $$;
 
-revoke all on function public.create_finance_expense(uuid, text, text, integer, text, date, date, jsonb) from public, anon;
-grant execute on function public.create_finance_expense(uuid, text, text, integer, text, date, date, jsonb) to authenticated;
+revoke all on function public.create_finance_expense(uuid, uuid, text, text, integer, text, date, date, jsonb) from public, anon;
+grant execute on function public.create_finance_expense(uuid, uuid, text, text, integer, text, date, date, jsonb) to authenticated;
 revoke all on function public.create_finance_utility_bill(uuid, text, text, integer, date, date, date, date, uuid, jsonb, jsonb) from public, anon;
 grant execute on function public.create_finance_utility_bill(uuid, text, text, integer, date, date, date, date, uuid, jsonb, jsonb) to authenticated;
 revoke all on function public.update_finance_expense(uuid, uuid, jsonb, jsonb) from public, anon;

@@ -63,7 +63,8 @@ describe('transactional Finance create services', () => {
   it('creates an expense and its allocations in one RPC', async () => {
     const result = await createExpense({
       householdId: 'house-1',
-      createdBy: 'untrusted-client-value',
+      createdBy: 'user-a',
+      paidByUserId: 'user-a',
       title: 'Groceries',
       description: null,
       totalSen: 10000,
@@ -79,6 +80,7 @@ describe('transactional Finance create services', () => {
     expect('expense' in result && result.expense.id).toBe('expense-1')
     expect(rpcMock).toHaveBeenCalledWith('create_finance_expense', {
       p_household_id: 'house-1',
+      p_paid_by_user_id: 'user-a',
       p_title: 'Groceries',
       p_description: null,
       p_total_sen: 10000,
@@ -141,6 +143,7 @@ describe('transactional Finance create services', () => {
     const result = await createExpense({
       householdId: 'house-1',
       createdBy: 'user-a',
+      paidByUserId: 'user-a',
       title: 'Groceries',
       description: null,
       totalSen: 10000,

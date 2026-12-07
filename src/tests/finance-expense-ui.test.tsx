@@ -73,20 +73,21 @@ describe('ExpenseForm', () => {
   it('submits a valid equal-split expense', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
-    renderWithRouter(<ExpenseForm members={members} householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
+    renderWithRouter(<ExpenseForm members={members} currentUserId="user-a" householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
     await user.type(screen.getByLabelText('Description'), 'Internet bill')
     await user.type(screen.getByLabelText('Amount (RM)'), '100.00')
     await user.click(screen.getByRole('button', { name: 'Save expense' }))
     expect(onSubmit).toHaveBeenCalledTimes(1)
     const input = onSubmit.mock.calls[0]![0] as CreateExpenseInput
     expect(input.totalSen).toBe(10000)
+    expect(input.paidByUserId).toBe('user-a')
     expect(input.allocation?.allocations.map((a: { allocatedSen: number }) => a.allocatedSen)).toEqual([5000, 5000])
   })
 
   it('shows validation errors instead of submitting an invalid expense', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
-    renderWithRouter(<ExpenseForm members={members} householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
+    renderWithRouter(<ExpenseForm members={members} currentUserId="user-a" householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
     await user.type(screen.getByLabelText('Amount (RM)'), '100.00')
     await user.click(screen.getByRole('button', { name: 'Save expense' }))
     expect(onSubmit).not.toHaveBeenCalled()
@@ -96,7 +97,7 @@ describe('ExpenseForm', () => {
   it('rejects an unparseable amount', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
-    renderWithRouter(<ExpenseForm members={members} householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
+    renderWithRouter(<ExpenseForm members={members} currentUserId="user-a" householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
     await user.type(screen.getByLabelText('Description'), 'Test')
     await user.type(screen.getByLabelText('Amount (RM)'), '12.345')
     await user.click(screen.getByRole('button', { name: 'Save expense' }))
@@ -107,7 +108,7 @@ describe('ExpenseForm', () => {
   it('rejects custom amounts that do not reconcile with the total', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
-    renderWithRouter(<ExpenseForm members={members} householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
+    renderWithRouter(<ExpenseForm members={members} currentUserId="user-a" householdId="household-1" onSubmit={onSubmit} onCancel={() => {}} />)
     await user.type(screen.getByLabelText('Description'), 'Custom split')
     await user.type(screen.getByLabelText('Amount (RM)'), '100.00')
     await user.selectOptions(screen.getByLabelText('Allocation method'), 'custom')
@@ -122,7 +123,7 @@ describe('ExpenseForm', () => {
 
   it('shows a live allocation preview for a valid equal split', async () => {
     const user = userEvent.setup()
-    renderWithRouter(<ExpenseForm members={members} householdId="household-1" onSubmit={() => {}} onCancel={() => {}} />)
+    renderWithRouter(<ExpenseForm members={members} currentUserId="user-a" householdId="household-1" onSubmit={() => {}} onCancel={() => {}} />)
     await user.type(screen.getByLabelText('Amount (RM)'), '90.00')
     expect(screen.getAllByText('RM 45.00').length).toBeGreaterThan(0)
   })
@@ -218,7 +219,7 @@ describe('F2 audit fix regressions', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <ExpenseForm members={members} householdId="household-42" onSubmit={onSubmit} onCancel={() => {}} />,
+      <ExpenseForm members={members} currentUserId="user-a" householdId="household-42" onSubmit={onSubmit} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Description'), 'Water bill')
     await user.type(screen.getByLabelText('Amount (RM)'), '50.00')
@@ -229,7 +230,7 @@ describe('F2 audit fix regressions', () => {
 
   it('defaults the expense date to today in MYT, not UTC', async () => {
     renderWithRouter(
-      <ExpenseForm members={members} householdId="household-1" onSubmit={() => {}} onCancel={() => {}} />,
+      <ExpenseForm members={members} currentUserId="user-a" householdId="household-1" onSubmit={() => {}} onCancel={() => {}} />,
     )
     const dateInput = screen.getByLabelText('Expense date') as HTMLInputElement
     // At 23:00 UTC on 2026-06-15 (07:00 MYT on the 16th), the default must be the 16th.

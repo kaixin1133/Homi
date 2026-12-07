@@ -27,6 +27,7 @@ export interface ExpenseFormProps {
   /** Authoritative household for the created/updated expense (supplied by
    * the caller — household context in production, demo value in previews). */
   householdId: string
+  currentUserId: string
   /** When provided the form edits this expense; otherwise it creates one. */
   expense?: Expense
   onSubmit: (input: CreateExpenseInput) => void
@@ -58,7 +59,7 @@ function toCreateInput(state: FormState, totalSen: number, householdId: string):
   }
 }
 
-function defaultState(members: ExpenseFormMember[], expense?: Expense): FormState {
+function defaultState(members: ExpenseFormMember[], currentUserId: string, expense?: Expense): FormState {
   const today = todayInMYT()
   return {
     description: expense?.description ?? '',
@@ -66,7 +67,7 @@ function defaultState(members: ExpenseFormMember[], expense?: Expense): FormStat
     amountText: expense ? (expense.totalSen / 100).toFixed(2) : '',
     expenseDate: expense?.expenseDate ?? today,
     dueDate: expense?.dueDate ?? '',
-    paidByUserId: expense?.paidByUserId ?? members[0]?.userId ?? '',
+    paidByUserId: expense?.paidByUserId ?? currentUserId,
     participantIds: expense?.participants.map((p) => p.userId) ?? members.map((m) => m.userId),
     allocationMethod: 'equal',
     customAmounts: {},
@@ -79,8 +80,8 @@ function defaultState(members: ExpenseFormMember[], expense?: Expense): FormStat
  * the F1 engine before submission and stale/inconsistent allocations are
  * rejected by the domain validators on submit.
  */
-export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel }: ExpenseFormProps) {
-  const [state, setState] = useState<FormState>(() => defaultState(members, expense))
+export function ExpenseForm({ members, householdId, currentUserId, expense, onSubmit, onCancel }: ExpenseFormProps) {
+  const [state, setState] = useState<FormState>(() => defaultState(members, currentUserId, expense))
   const [submittedIssues, setSubmittedIssues] = useState<ExpenseValidationIssue[]>([])
 
   const totalSen = parseMYRToSen(state.amountText)
@@ -220,18 +221,13 @@ export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel 
 
       <Card title="Who was involved">
         <div className="space-y-4">
-          <SelectInput
-            label="Paid by"
-            value={state.paidByUserId}
-            onChange={(e) => setState((prev) => ({ ...prev, paidByUserId: e.target.value }))}
-            error={issueFor('paidByUserId')}
-          >
-            {members.map((member) => (
-              <option key={member.userId} value={member.userId}>
-                {member.displayName}
-              </option>
-            ))}
-          </SelectInput>
+          <div>
+            <p className="mb-1.5 text-sm font-medium text-forest">Paid by</p>
+            <p className="text-sm text-forest/80">
+              {members.find((member) => member.userId === state.paidByUserId)?.displayName ?? state.paidByUserId}
+              {expense ? '' : ' (you)'}
+            </p>
+          </div>
           <fieldset>
             <legend className="mb-1.5 block text-sm font-medium text-forest">Participants</legend>
             <div className="space-y-2">

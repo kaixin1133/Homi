@@ -16,6 +16,7 @@ create table public.finance_expenses (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households (id),
   created_by uuid not null references public.profiles (id),
+  paid_by_user_id uuid not null references public.profiles (id),
   title text not null check (char_length(btrim(title)) between 1 and 120),
   description text check (description is null or char_length(description) <= 500),
   total_sen integer not null check (total_sen >= 0 and total_sen <= 9223372036854775807 / 2),
@@ -35,6 +36,7 @@ comment on table public.finance_expenses is
 
 create index finance_expenses_household_idx on public.finance_expenses (household_id, expense_date desc);
 create index finance_expenses_created_by_idx on public.finance_expenses (created_by);
+create index finance_expenses_paid_by_idx on public.finance_expenses (paid_by_user_id);
 
 -- ------------------------------------------------------- expense allocations
 create table public.finance_expense_allocations (

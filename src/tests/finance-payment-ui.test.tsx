@@ -131,7 +131,7 @@ describe('PaymentForm', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <PaymentForm members={members} householdId="h1" obligations={[expense]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
+      <PaymentForm members={members} currentUserId="user-a" householdId="h1" obligations={[expense]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
     )
     expect(screen.getByText((_, el) => el?.textContent === 'Remaining balance: RM 100.00')).toBeInTheDocument()
     await user.type(screen.getByLabelText('Amount (RM)'), '40.00')
@@ -141,11 +141,31 @@ describe('PaymentForm', () => {
     expect((onSubmit.mock.calls[0]![0] as { amountSen: number }).amountSen).toBe(4000)
   })
 
+  it('always records the authenticated user even when the obligation suggests another payer', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    renderWithRouter(
+      <PaymentForm
+        members={members}
+        currentUserId="user-a"
+        householdId="h1"
+        obligations={[expense]}
+        payments={[]}
+        initialObligation={{ type: 'expense', id: 'e1', payerUserId: 'user-b' }}
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    )
+    await user.type(screen.getByLabelText('Amount (RM)'), '10.00')
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ payerUserId: 'user-a' }))
+  })
+
   it('blocks an overpayment and shows accessible feedback', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <PaymentForm members={members} householdId="h1" obligations={[expense]} payments={[payment]} onSubmit={onSubmit} onCancel={() => {}} />,
+      <PaymentForm members={members} currentUserId="user-a" householdId="h1" obligations={[expense]} payments={[payment]} onSubmit={onSubmit} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Amount (RM)'), '70.00')
     await user.click(screen.getByRole('button', { name: 'Record payment' }))
@@ -157,10 +177,9 @@ describe('PaymentForm', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <PaymentForm members={members} householdId="h1" obligations={[expense]} payments={[payment]} onSubmit={onSubmit} onCancel={() => {}} />,
+      <PaymentForm members={members} currentUserId="user-b" householdId="h1" obligations={[expense]} payments={[payment]} onSubmit={onSubmit} onCancel={() => {}} />,
     )
-    // Match the existing payment's payer, amount and date exactly.
-    await user.selectOptions(screen.getByLabelText('Paid by'), 'user-b')
+    // The authenticated payer matches the existing payment.
     await user.clear(screen.getByLabelText('Amount (RM)'))
     await user.type(screen.getByLabelText('Amount (RM)'), '40.00')
     fireEvent.change(screen.getByLabelText('Payment date'), { target: { value: '2026-12-10' } })
@@ -173,7 +192,7 @@ describe('PaymentForm', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
-      <PaymentForm members={members} householdId="h1" obligations={[expense]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
+      <PaymentForm members={members} currentUserId="user-a" householdId="h1" obligations={[expense]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
     )
     await user.type(screen.getByLabelText('Amount (RM)'), '12.345')
     await user.click(screen.getByRole('button', { name: 'Record payment' }))
@@ -217,7 +236,7 @@ describe('DeletePaymentDialog', () => {
 describe('date inputs', () => {
   it('accepts a changed payment date via fireEvent', () => {
     renderWithRouter(
-      <PaymentForm members={members} householdId="h1" obligations={[expense]} payments={[]} onSubmit={() => {}} onCancel={() => {}} />,
+      <PaymentForm members={members} currentUserId="user-a" householdId="h1" obligations={[expense]} payments={[]} onSubmit={() => {}} onCancel={() => {}} />,
     )
     const dateInput = screen.getByLabelText('Payment date') as HTMLInputElement
     fireEvent.change(dateInput, { target: { value: '2026-12-01' } })

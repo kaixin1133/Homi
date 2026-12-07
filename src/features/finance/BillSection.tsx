@@ -168,6 +168,7 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
           <UtilityBillForm
             members={financeMembers}
             householdId={householdId}
+            currentUserId={userId}
             bill={screen.bill}
             onSubmit={screen.bill ? handleUpdate : handleCreate}
             onCancel={() => setScreen({ name: 'list' })}

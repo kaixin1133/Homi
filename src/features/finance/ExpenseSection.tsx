@@ -78,6 +78,7 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
     const result = await createExpense({
       householdId,
       createdBy: userId,
+      paidByUserId: input.paidByUserId,
       title: input.description,
       description: null,
       totalSen: input.totalSen,
@@ -149,6 +150,7 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
         <ExpenseForm
           members={financeMembers}
           householdId={householdId}
+          currentUserId={userId}
           expense={screen.expense}
           onSubmit={screen.expense ? handleUpdate : handleCreate}
           onCancel={() => setScreen({ name: 'list' })}

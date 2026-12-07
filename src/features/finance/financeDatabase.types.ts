@@ -19,6 +19,7 @@ export type FinanceExpenseRow = {
   id: string
   household_id: string
   created_by: string
+  paid_by_user_id: string
   title: string
   description: string | null
   total_sen: number
@@ -124,6 +125,7 @@ type FinanceFunctions = {
   create_finance_expense: {
     Args: {
       p_household_id: string
+      p_paid_by_user_id: string
       p_title: string
       p_description: string | null
       p_total_sen: number
