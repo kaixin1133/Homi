@@ -1,5 +1,13 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## Chore Exchange persistence proposal (Developer 03, 2026-12-07)
+
+Docs only, approved by Developer 01; branch `docs/chores-exchange-persistence` from `main` `eb5cc6a`.
+
+- New `docs/CHORES_EXCHANGE_PERSISTENCE_PROPOSAL.md` (C4): proposed 00024 `chore_exchanges` table, request/accept/reject/cancel RPCs, stale-offer and departure expiry, hand-over and swap transactions, excluded-mode checks, duplicate prevention, lock order, rollback, RLS and a test plan. Decisions E1–E6 await Developer 01.
+- `docs/CHORES_SCHEMA_REQUIREMENTS.md` status corrected: Lifestyle Mode schema is already in 00020; 00020–00023 are not deployed; Chore Exchange needs the separate proposal.
+- No migration file, manifest, bundle, SQL execution or deployment. PR #14 branch untouched at `e26c45a`.
+
 ## Reviewed module integration candidate (2026-12-07)
 
 Combines approved Core hardening with corrected Developer 02 Finance, Developer 03 Chores/frontend/database and Developer 04 development-only Household Resources. Original developer branches and historical commits remain preserved. Routes retain Core dashboard, profile, member administration and guards; Finance and Chores use their reviewed pages. Household Resources remains a DEV-only demo. Migration inventory is seven deployed Core files plus eight undeployed Finance/Chores files; all original Core hashes remain unchanged. Conflicting manifest, bundle and static suites are combined rather than choosing one developer version.

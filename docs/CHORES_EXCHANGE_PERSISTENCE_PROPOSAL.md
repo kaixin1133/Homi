@@ -1,0 +1,371 @@
+# Chore Exchange persistence proposal (C4, Module 09)
+
+**Status: DESIGN PROPOSAL ONLY (Developer 03, 2026-12-07).** No migration file, manifest entry,
+bundle change, SQL execution or deployment is part of this document. The SQL below is
+illustrative design text for review. Approval by Developer 01 is required before any
+migration is authored.
+
+- Base: `main` at `eb5cc6a`. The authoritative current schema is
+  [CHORES_CURRENT_DATABASE_CONTRACT.md](CHORES_CURRENT_DATABASE_CONTRACT.md) and migrations
+  00020–00023, which are authored but **not deployed**.
+- Client contract persisted here: the Chore Exchange redesign in PR #14
+  (`feature/chores-lifestyle-mode` at `e26c45a`): hand-over and two-way swap, stale-offer expiry,
+  one pending exchange per assignment, excluded-mode checks at request and acceptance, retired
+  assignments rejected. `main` still has the older hand-over-only client, so this proposal
+  assumes PR #14 is merged first.
+- Proposed migration number: **00024** (inside the reserved Chores range 00020–00029).
+- Nothing in 00020–00023 is modified. All changes would be additive in 00024.
+
+## 1. Decisions requested
+
+| ID | Question | Proposal |
+|---|---|---|
+| E1 | New migration and one additive constraint on an existing table | 00024 adds `unique (id, household_id)` to `chore_assignments` so exchanges can use composite household foreign keys, the same pattern as `chores_id_household_uq`. The 00020 file is not edited. |
+| E2 | Who can read exchange rows | The two participants and household owners/admins. Admins already see and reassign every assignment, so seeing why an assignment moved is not new information. Alternative: participants only, which is what the client shows today. |
+| E3 | When stale offers become `expired` | **Lazy**: at acceptance (authoritative), plus eagerly when a participant leaves the household (§6). 00021–00023 are not changed, so reassign, edit, archive and complete do not touch exchanges; the client marks such offers as no longer valid from the facts it already reads. |
+| E4 | Time-based expiry | None in this version. Overdue open chores stay exchangeable, as in the client. Option: expire when the offered due date is before today (MYT). |
+| E5 | Target excluded at acceptance | Refuse with `ASSIGNEE_UNAVAILABLE`, roll back, and leave the offer **pending** (the client behaviour: the target may decline or wait for the period to be withdrawn or revoked). Option: expire instead. |
+| E6 | "One pending exchange per assignment, on either side" | Enforced by the RPC under the household lock, which is authoritative. Two partial unique indexes back it up for the same-side cases (§8.2). The cross-side case relies on the lock; an extra constraint trigger is possible if wanted. |
+
+## 2. Client behaviour being persisted
+
+| Rule | Client source (PR #14) |
+|---|---|
+| Only the current assignee of an **open** assignment of an **active** chore can offer it; up-for-grabs, completed, retired or archived chores cannot be offered | `requestExchange`, `getExchangeableAssignment` |
+| Target is a current member other than the requester | `requestExchange` |
+| Swap: the wanted assignment belongs to the target and is itself open and active | `requestExchange` |
+| An assignment is in at most one pending exchange, as offered or wanted | `isInPendingExchange` |
+| Target excluded on the offered due date → refused. Swap: requester excluded on the wanted due date → refused. Reduced-load modes never block | `getExchangeExclusionError` |
+| Facts captured at request time: offered assignee, due date and points; for a swap, the wanted due date and points | `ChoreExchange` fields |
+| Only the target accepts or rejects (passes); only the requester cancels; only `pending` can change | `decideExchange`, `cancelExchange` |
+| On accept, if any captured fact changed, or the requester left, the offer becomes `expired` and nothing moves | `isExchangeStillValid` |
+| On accept, both owners change in **one** transition; due dates, points and row ids are preserved | `decideExchange` |
+
+## 3. Table
+
+```sql
+-- E1: additive; enables composite household FKs from chore_exchanges.
+alter table public.chore_assignments
+  add constraint chore_assignments_id_household_uq unique (id, household_id);
+
+create table public.chore_exchanges (
+  id                      uuid primary key default gen_random_uuid(),
+  household_id            uuid not null references public.households (id),
+  requester_id            uuid not null,  -- auth user id, no profile FK (D3)
+  target_member_id        uuid not null,  -- auth user id, no profile FK (D3)
+  offered_assignment_id   uuid not null,
+  wanted_assignment_id    uuid,           -- null = hand-over, set = two-way swap
+  status                  text not null default 'pending'
+    check (status in ('pending', 'accepted', 'rejected', 'cancelled', 'expired')),
+  -- Facts captured at request time (stale-offer detection).
+  offered_due_date        date not null,
+  offered_workload_points integer not null check (offered_workload_points >= 0),
+  wanted_due_date         date,
+  wanted_workload_points  integer check (wanted_workload_points >= 0),
+  requested_date          date not null,  -- MYT calendar date
+  decided_date            date,           -- MYT calendar date
+  decided_at              timestamptz,
+  created_at              timestamptz not null default now(),
+  updated_at              timestamptz not null default now(),
+  constraint chore_exchanges_parties_ck check (requester_id <> target_member_id),
+  constraint chore_exchanges_distinct_ck
+    check (wanted_assignment_id is distinct from offered_assignment_id),
+  constraint chore_exchanges_swap_ck
+    check ((wanted_assignment_id is null) = (wanted_due_date is null)
+       and (wanted_assignment_id is null) = (wanted_workload_points is null)),
+  constraint chore_exchanges_decision_ck
+    check ((status = 'pending') = (decided_at is null)
+       and (decided_at is null) = (decided_date is null)),
+  constraint chore_exchanges_offered_fk foreign key (offered_assignment_id, household_id)
+    references public.chore_assignments (id, household_id),
+  constraint chore_exchanges_wanted_fk foreign key (wanted_assignment_id, household_id)
+    references public.chore_assignments (id, household_id)
+);
+
+-- Same-side duplicate prevention (E6). The RPC check is authoritative.
+create unique index chore_exchanges_offered_pending_uq
+  on public.chore_exchanges (offered_assignment_id) where status = 'pending';
+create unique index chore_exchanges_wanted_pending_uq
+  on public.chore_exchanges (wanted_assignment_id) where status = 'pending';
+create index chore_exchanges_household_idx on public.chore_exchanges (household_id, status);
+create index chore_exchanges_target_pending_idx
+  on public.chore_exchanges (household_id, target_member_id) where status = 'pending';
+```
+
+Relationships and notes:
+- The composite foreign keys guarantee that both assignments belong to the exchange's
+  household. With `MATCH SIMPLE`, a null `wanted_assignment_id` skips the second check, as
+  intended for hand-overs.
+- Assignments are never deleted (00020 guard), so the foreign keys never block anything and
+  exchange history keeps resolving.
+- `requester_id` is the assignee captured at request time; the client's `requestedAssigneeId`
+  maps to it, so no separate column is needed.
+- Person columns have no foreign key to `profiles` or `household_members`, so exchange history
+  survives membership removal (D3).
+- `updated_at` is maintained by the Core `public.set_updated_at()` trigger, as in 00020.
+
+## 4. Guard and departure triggers
+
+**`chore_exchanges_guard`** (before update or delete; name sorts before `*_set_updated_at`):
+- `DELETE` → `CHORE_EXCHANGE_DELETE_FORBIDDEN` (`42501`). No foreign-key cascade targets this
+  table, so blocking delete is safe.
+- Identity and captured facts are immutable: `id`, `household_id`, both person columns, both
+  assignment ids, all captured facts, `requested_date`, `created_at` → `42501`.
+- `old.status <> 'pending'` → `CHORE_EXCHANGE_DECIDED` (`55000`): decided rows are final.
+- `new.status` must differ from `pending` on any update: the only legal transition is
+  pending → accepted | rejected | cancelled | expired.
+
+**`household_members_expire_chore_exchanges`** (after delete on `household_members`, security
+definer, empty search path). It is a new trigger; the D1 trigger in 00020 is not modified.
+- `perform 1 from public.households where id = old.household_id for update;` This is a no-op on
+  the only removal path (`manage_household_member` already holds the lock) and keeps the
+  household-first order.
+- `update public.chore_exchanges set status = 'expired', decided_date = chores_today_myt(),
+  decided_at = now() where household_id = old.household_id and status = 'pending' and
+  (requester_id = old.user_id or target_member_id = old.user_id);`
+- It raises nothing of its own and cannot block the removal. Its name sorts before
+  `household_members_release_chores`, so it fires first. The order does not matter, because the
+  two triggers touch different tables.
+
+## 5. RPCs
+
+All four: `security definer`, `set search_path = ''`, identity from `auth.uid()` only, household
+resolved from the row (never from client input), `chores_lock_household()` first, then the lock
+order in §8.1. `revoke all … from public, anon, authenticated`; `grant execute … to
+authenticated`.
+
+### 5.1 Signatures and permissions
+
+| RPC | Returns | Who may call |
+|---|---|---|
+| `request_chore_exchange(p_offered_assignment_id uuid, p_target_member_id uuid, p_wanted_assignment_id uuid default null)` | `uuid` (exchange id) | Current assignee of the offered assignment (any role) |
+| `accept_chore_exchange(p_exchange_id uuid)` | `text`: `'accepted'` or `'expired'` | Target only |
+| `reject_chore_exchange(p_exchange_id uuid)` | `void` | Target only |
+| `cancel_chore_exchange(p_exchange_id uuid)` | `void` | Requester only |
+
+Owners and admins get no override on exchanges. They can still reassign any open assignment with
+`assign_chore_occurrence` (00021); a pending offer on it then expires at acceptance.
+
+### 5.2 `request_chore_exchange`, in check order
+
+1. `auth.uid()` is null → `AUTHENTICATION_REQUIRED` (`28000`).
+2. Null offered id or target → `INVALID_EXCHANGE` (`22023`).
+3. Resolve the household from the offered assignment; none → `ASSIGNMENT_NOT_FOUND` (`P0002`).
+4. `chores_lock_household(household)`: not found `P0002`; caller not a member → `42501`.
+5. Lock the offered and wanted assignment rows `for update`, ordered by `(due_date, id)`.
+6. Offered row: completed → `ALREADY_COMPLETED` (`P0003`); retired → `OCCURRENCE_RETIRED`
+   (`55000`); chore archived → `CHORE_ARCHIVED` (`55000`); `assignee_id` is not `auth.uid()`
+   → `NOT_ASSIGNEE` (`42501`). This also refuses up-for-grabs rows.
+7. Target is the caller → `SELF_EXCHANGE` (`22023`). Target not a current member of this
+   household → `TARGET_NOT_A_MEMBER` (`23503`).
+8. Swap only: the wanted row is missing or in another household → `ASSIGNMENT_NOT_FOUND`
+   (`P0002`). Not open or chore archived → as in step 6. Assignee is not the target →
+   `WANTED_NOT_TARGETS` (`22023`).
+9. Either assignment is already in a pending exchange, on either side → `EXCHANGE_CONFLICT`
+   (`23505`).
+10. `chores_member_excluded_on(household, target, offered.due_date)` → `ASSIGNEE_UNAVAILABLE`
+    (`22023`). Swap: `chores_member_excluded_on(household, auth.uid(), wanted.due_date)` →
+    same code. Exam and Assignment (reduced load) never block; pending, rejected, withdrawn and
+    revoked periods never block.
+11. Insert with the captured facts and `requested_date = chores_today_myt()`. A unique
+    violation from §3 is unreachable while the lock is held; if it happens, it surfaces as
+    `EXCHANGE_CONFLICT` (`23505`).
+
+### 5.3 `accept_chore_exchange`, in check order
+
+1. `28000`, as above. Resolve the household from the exchange; none → `EXCHANGE_NOT_FOUND`
+   (`P0002`).
+2. `chores_lock_household(household)`. A target who has left gets `42501` here.
+3. Lock the offered and wanted assignment rows `for update`, ordered by `(due_date, id)`, then the
+   exchange row `for update`.
+4. Caller is not the target → `NOT_AUTHORISED` (`42501`). Status not `pending` →
+   `EXCHANGE_NOT_PENDING` (`55000`).
+5. **Validity (E3).** The offer is stale if any of these hold:
+   - the requester is no longer a member;
+   - the offered row is completed or retired, or its chore is archived;
+   - the offered row's `assignee_id`, `due_date` or `workload_points` differs from the
+     captured values;
+   - swap only: the same checks on the wanted row, with `assignee_id` expected to be the target.
+
+   If stale: set `status = 'expired'` and the decision columns, then **return `'expired'`
+   normally**, so the expiry commits.
+6. **Excluded mode (E5).** Target excluded on the offered due date, or (swap) requester
+   excluded on the wanted due date → `ASSIGNEE_UNAVAILABLE` (`22023`). Everything rolls back
+   and the offer stays pending.
+7. `update chore_assignments set assignee_id = target where id = offered`. Swap: also
+   `set assignee_id = requester where id = wanted`. Due dates, points, `source` and row ids
+   are unchanged. The 00020 assignment guard permits these updates because both rows are open.
+8. Set `status = 'accepted'` and the decision columns; return `'accepted'`.
+
+### 5.4 `reject_chore_exchange` and `cancel_chore_exchange`
+
+Lock the household, then the exchange row. Wrong caller → `42501`. Not pending → `55000`.
+Then set `rejected` (target) or `cancelled` (requester) with the decision columns. No validity
+or availability checks: passing or withdrawing an offer is always allowed while it is pending,
+as in the client.
+
+## 6. Expiry and stale-offer handling
+
+| Event | Effect on a pending offer |
+|---|---|
+| Offered or wanted assignment reassigned (`assign_chore_occurrence`, `update_chore`) | Expires at acceptance (assignee no longer matches) |
+| Points or the one-time due date edited (`update_chore`) | Expires at acceptance (captured facts differ) |
+| Assignment completed (`complete_chore_assignment`) | Expires at acceptance (no longer open) |
+| Chore archived (`archive_chore` retires open rows) | Expires at acceptance (retired, chore archived) |
+| Requester or target leaves the household | Expired immediately by the departure trigger (§4) |
+| Requester cancels / target passes | `cancelled` / `rejected` |
+| Target excluded at acceptance | Not expired: refused, still pending (E5) |
+
+Because 00021–00023 are unchanged, stale offers stay `pending` in the table until acceptance. The
+client repository reads the participants' assignments, so it can flag "no longer valid" with the
+same comparison as `isExchangeStillValid`, without a database write. Eager expiry inside those
+RPCs would need a later migration that replaces them; that is out of scope.
+
+## 7. Excluded-mode validation
+
+- It reuses `public.chores_member_excluded_on` from 00021, so the exchange path and the
+  assignment paths share one definition of "excluded". Approved `semester-break`, `away`,
+  `other` or legacy (null) periods exclude; `exam` and `assignment` do not.
+- It is checked at **request**, so no new offer is sent to a member who cannot take it, and
+  again at **acceptance**, because a period may be approved in between.
+- Availability decisions (00022) take the same household lock, so a decision and an acceptance
+  cannot interleave: whichever commits first is visible to the other.
+
+## 8. Concurrency, duplicate prevention, locking and rollback
+
+### 8.1 Lock order
+
+This extends the 00020 order with one final step:
+
+1. `public.households` row (`for update`, via `chores_lock_household`)
+2. membership re-check after the lock
+3. `public.chores` rows (read only on exchange paths; archive holds the household lock anyway)
+4. `public.chore_assignments` rows, ordered by `(due_date, id)`
+5. `public.chore_availability` (read only)
+6. `public.chore_exchanges` row
+
+Every Chores write path and both membership triggers take the household lock first. Writes in
+one household are therefore serialised, and no exchange path can deadlock with another Chores
+path or with Core membership removal.
+
+### 8.2 Duplicate prevention
+
+- **Same assignment offered twice:** the step 9 check runs under the lock, and
+  `chore_exchanges_offered_pending_uq` backs it up.
+- **Same assignment wanted twice:** the step 9 check, backed by `chore_exchanges_wanted_pending_uq`.
+- **Offered in one pending exchange and wanted in another:** the step 9 check under the
+  household lock only (E6).
+- **Double-click accept, reject or cancel:** the second call finds a non-pending row →
+  `EXCHANGE_NOT_PENDING` (`55000`). Nothing moves twice.
+- **Retry after a network failure:** the client re-fetches before offering a retry (the existing
+  requirements contract). A repeated request for the same assignment returns
+  `EXCHANGE_CONFLICT` instead of creating a duplicate.
+
+### 8.3 Race schedules (two sessions, same household)
+
+| Race | Outcome |
+|---|---|
+| Two requests for the same assignment | One inserts; the other gets `EXCHANGE_CONFLICT` |
+| Accept vs cancel | First to lock wins; the other gets `EXCHANGE_NOT_PENDING` |
+| Accept vs admin reassign | Reassign first → accept returns `'expired'`. Accept first → the reassign's `p_expected_assignee_id` no longer matches → `STALE_ASSIGNMENT` (00021) |
+| Accept vs complete | Complete first → `'expired'`. Accept first → the original assignee's completion is refused with `NOT_AUTHORISED` (`42501`), because 00021 credits only the current assignee; the new assignee completes it |
+| Accept vs archive | Archive first → `'expired'`. Accept first → archive retires the row under its new assignee |
+| Accept vs member removal | Removal first → the trigger has already expired the offer (`EXCHANGE_NOT_PENDING`), or the departed target is refused with `42501`. Accept first → D1 releases the departed member's open rows as usual |
+| Accept vs approval of the target's Away period | Approval first → `ASSIGNEE_UNAVAILABLE`, offer stays pending. Accept first → the approval does not move already-assigned chores (existing rule) |
+
+### 8.4 Transactions and rollback
+
+- Each RPC call is a single transaction (PostgREST). Any exception rolls back every change in
+  that call. In particular, a swap can never move only one of its two assignments.
+- Expiry is the only "failure" that must persist, so `accept_chore_exchange` **returns**
+  `'expired'` instead of raising. The client treats it as a completed call with a not-moved
+  outcome, which matches the client's `ok: true` with status `expired`.
+- The guard trigger rejects any write that skips the RPC rules, and clients have no write
+  privilege at all (§9).
+
+## 9. RLS, household isolation and privileges
+
+```sql
+alter table public.chore_exchanges enable row level security;
+
+create policy "chore_exchanges_select_participant" on public.chore_exchanges
+  for select to authenticated
+  using (public.is_household_member(household_id)
+         and (requester_id = auth.uid()
+              or target_member_id = auth.uid()
+              or public.is_household_admin(household_id)));   -- E2
+
+revoke all on public.chore_exchanges from public, anon, authenticated;
+grant select on public.chore_exchanges to authenticated;
+-- Trigger functions and RPC grants as in 00020-00023.
+```
+
+Household isolation comes from four layers:
+- the composite foreign keys (both assignments are in the exchange's household);
+- the target membership check in the household (step 7);
+- the household lock plus the membership re-check after the lock;
+- RLS on reads.
+
+A former member cannot read their old exchanges, which is the same behaviour as other
+household-scoped rows. No reason or free-text column exists, so no privacy view is needed,
+unlike `chore_availability_visible`.
+
+## 10. Error contract
+
+| Code | Name(s) | Client message (existing copy where available) |
+|---|---|---|
+| `28000` | `AUTHENTICATION_REQUIRED` | Sign in again |
+| `42501` | `NOT_AUTHORISED`, `NOT_ASSIGNEE` | "Only the member assigned this chore can offer it." / "Only the member this chore was offered to can decide." |
+| `22023` | `INVALID_EXCHANGE`, `SELF_EXCHANGE`, `WANTED_NOT_TARGETS`, `ASSIGNEE_UNAVAILABLE` | "You cannot exchange a chore with yourself." / "…is unavailable on that date." |
+| `23503` | `TARGET_NOT_A_MEMBER` | "That member is no longer in this household." |
+| `23505` | `EXCHANGE_CONFLICT` | "There is already an open exchange request for this chore." |
+| `P0002` | `ASSIGNMENT_NOT_FOUND`, `EXCHANGE_NOT_FOUND` | "That chore no longer exists." / "That exchange request no longer exists." |
+| `P0003` | `ALREADY_COMPLETED` | "Completed chores cannot be exchanged." |
+| `55000` | `CHORE_ARCHIVED`, `OCCURRENCE_RETIRED`, `EXCHANGE_NOT_PENDING`, `CHORE_EXCHANGE_DECIDED` | "Archived chores cannot be exchanged." / "This exchange request was already decided." |
+
+## 11. Client integration (after approval and deployment only)
+
+| `ChoresRepository` method (PR #14) | Supabase call |
+|---|---|
+| `load` (exchanges) | `select` from `chore_exchanges` (RLS-filtered), mapped to `ChoreExchange`; `requestedAssigneeId` = `requester_id` |
+| `requestExchange(scope, offeredId, targetId, _id, wantedId?)` | `rpc('request_chore_exchange', …)`; the server generates the id, so the client id argument is ignored |
+| `acceptExchange` | `rpc('accept_chore_exchange')`; `'expired'` → success plus re-fetch |
+| `rejectExchange` / `cancelExchange` | `rpc('reject_chore_exchange')` / `rpc('cancel_chore_exchange')` |
+
+Every call re-fetches on success and on error, as for the other Chores RPCs. The pure
+operations in `operations.ts` stay as the UI pre-check; the server remains authoritative.
+
+## 12. Test plan (disposable PostgreSQL, rolled back)
+
+Behavioural cases, in the style of `supabase/tests/chores_behavioral_tests.sql`:
+
+1. Hand-over request and accept: the owner changes; due date, points and row id are unchanged.
+2. Swap accept: both owners change in one transaction.
+3. Reject and cancel: nothing moves; a second call → `55000`.
+4. Wrong caller for each RPC → `42501`. Non-member → `42501`. Up-for-grabs offered → `42501`.
+5. Self-exchange, target from another household, wanted chore not the target's → refused.
+6. Completed, retired or archived offered or wanted rows → refused at request; at acceptance
+   the offer expires.
+7. Duplicate pending on the same side and across sides → `EXCHANGE_CONFLICT`.
+8. Every stale fact (assignee, due date, points, requester departed) → `'expired'`, committed.
+9. Excluded modes (`semester-break`, `away`, `other`, legacy) refused at request and acceptance;
+   `exam` and `assignment` allowed; pending, rejected, withdrawn and revoked periods ignored.
+10. Exclusion at acceptance rolls back: no partial swap; the offer stays pending.
+11. Departure trigger expires both directions and does not block `manage_household_member`.
+12. Guard: direct update of a decided row, identity change and delete → refused, including
+    for the table owner.
+13. RLS: participants and admins read; another member reads nothing; another household reads
+    nothing; `anon` has no access.
+14. Race schedules from §8.3, with two sessions.
+
+Plus static tests in `src/tests/migrations.test.ts` once a migration is approved: object
+inventory, grants, RLS enabled, function search paths, lock-first ordering.
+
+## 13. Out of scope
+
+- No migration file, manifest or bundle change, SQL execution or deployment.
+- No change to 00020–00023.
+- Eager expiry inside the existing RPCs (E3 alternative).
+- Time-based expiry (E4 alternative).
+- Exchange notifications.
+- Multi-chore bundles. An exchange is one chore, or one chore for one chore.
