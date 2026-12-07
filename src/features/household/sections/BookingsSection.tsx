@@ -72,14 +72,15 @@ function BookingFormModal({ open, onClose, onSubmit, facility, bookings, editing
         if (Object.keys(nextErrors).length > 0)
             return;
         {
-            if ((await onSubmit(values.date, hour, values.notes.trim())) === false)
+        if (!facility.available) return;
+        if ((await onSubmit(values.date, hour, values.notes.trim())) === false)
                 return;
         }
         onClose();
     };
     return (<Modal open={open} onClose={onClose} title={editing ? `Reschedule booking` : `Book “${facility.name}”`} confirmLabel={editing ? 'Save booking' : 'Confirm booking'} onConfirm={handleSubmit}>
       <div className="space-y-3">
-        {!facility.available && (<p className="text-sm font-medium text-red-700">This facility is unavailable for maintenance — booking is disabled.</p>)}
+        {!facility.available && (<p className="text-sm font-medium text-red-700">This facility is unavailable. New bookings and rescheduling are blocked. Existing bookings remain recorded and may still be cancelled.</p>)}
         <TextInput label="Date" type="date" min={todayLocal()} value={values.date} onChange={(event) => set('date', event.target.value)} error={errors.date}/>
         <SelectInput label="Time slot (1 hour)" value={values.startHour} onChange={(event) => set('startHour', event.target.value)} error={errors.startHour}>
           {hours.map((hour) => (<option key={hour} value={String(hour)} disabled={takenHours.has(hour)}>
@@ -87,7 +88,7 @@ function BookingFormModal({ open, onClose, onSubmit, facility, bookings, editing
             </option>))}
         </SelectInput>
         <TextInput label="Notes (optional)" value={values.notes} onChange={(event) => set('notes', event.target.value)} placeholder="e.g. bringing own detergent"/>
-        <p className="text-xs text-forest/50">Preview only — local demo state. Cancelled bookings never block a slot.</p>
+        <p className="text-xs text-forest/50">Bookings are confirmed by the server. Cancelled bookings never block a slot.</p>
       </div>
     </Modal>);
 }

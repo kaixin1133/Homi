@@ -9,9 +9,7 @@ import { formatDemoDate } from '../displayMeta';
 import { REQUEST_STATUS_FILTERS, maxRequestableQuantity, validateRequestForm, type RequestFormErrors, type RequestFormValues } from '../formValidation';
 /**
  * Shared-item requests section. Members submit requests for shared
- * items and the fictional housemate committee resolves them locally. No
- * stock deduction or approval transaction happens — those require the
- * future approved RPCs.
+ * items; authorised decisions and inventory changes are confirmed by the RPC.
  */
 interface RequestFormModalProps {
     open: boolean;
@@ -144,6 +142,7 @@ const REQUEST_STATUS_FILTERS_LABEL: Record<DemoRequestStatus, string> = {
     cancelled: 'Cancelled',
     rejected: 'Rejected',
     returned: 'Returned',
+    lost: 'Lost / not recovered',
 };
 /**
  * Departed-member recovery panel (r5 §8.5, demo): lists departed members who
@@ -158,11 +157,15 @@ function DepartureRecoveryPanel({ store }: {
     const { requests } = store.state;
     const [confirming, setConfirming] = useState<DemoMember | null>(null);
     const [feedback, setFeedback] = useState<string | null>(null);
+    const [reconciling, setReconciling] = useState<DemoItemRequest | null>(null);
+    const [resolution, setResolution] = useState<'returned' | 'lost'>('returned');
+    const [reconciliationNote, setReconciliationNote] = useState('');
+    const [reconciliationError, setReconciliationError] = useState<string | null>(null);
     const departedWithOutstanding = DEMO_MEMBERS.filter((member) => !member.active && requests.some((request) => request.requestedBy === member.userId && ['pending', 'approved', 'borrowed'].includes(request.status)));
     const actingAdmin = useResourceIdentity().canManage;
     const runRecovery = async (member: DemoMember) => {
         if ((await store.actions.recoverDepartedRecords(member.userId)) === false) return;
-        setFeedback('Recovery saved. Outstanding records have been refreshed.');
+        setFeedback('Departure tasks cleared. Borrowed items remain outstanding until physical recovery or loss is confirmed separately.');
         setConfirming(null);
     };
     return (<Card title="Departed-member recovery (admin)">
@@ -179,8 +182,13 @@ function DepartureRecoveryPanel({ store }: {
                   </p>
                 </div>
                 <Button onClick={() => setConfirming(member)} disabled={!actingAdmin} title={actingAdmin ? undefined : 'Only active admins can recover departed records'}>
-                  Recover records
+                  Clear departure tasks
                 </Button>
+                {outstanding.filter(request => request.status === 'borrowed').map(request => (
+                  <Button key={request.id} disabled={!actingAdmin} onClick={() => { setReconciling(request); setResolution('returned'); setReconciliationNote(''); setReconciliationError(null); }}>
+                    Reconcile {store.state.items.find(item => item.id === request.itemId)?.name ?? 'borrowed item'} ({request.quantity})
+                  </Button>
+                ))}
               </li>);
             })}
         </ul>)}
@@ -195,11 +203,27 @@ function DepartureRecoveryPanel({ store }: {
         <div className="space-y-2">
           <p>
             Recover all outstanding records of <span className="font-medium">{confirming?.fullName}</span>?
-            Pending and approved requests are rejected; borrowed assets are marked returned through this labelled
-            recovery (availability restored once). The requester's identity and history are preserved; nothing is deleted.
+            Pending and approved requests are cancelled. Borrowed items stay outstanding and stock is not restored.
+            Confirm physical recovery or loss for each loan separately. The requester's identity and history are preserved.
           </p>
-          <p className="text-xs text-forest/50">Preview only — local demo state; production behaviour awaits the approved RPC design.</p>
+          <p className="text-xs text-forest/50">This action does not remove Core memberships or prove an item was physically returned.</p>
         </div>
+      </Modal>
+      <Modal open={reconciling !== null} onClose={() => setReconciling(null)} title="Reconcile departed member's loan" confirmLabel="Confirm inventory decision" onConfirm={async () => {
+        if (!reconciling) return;
+        if (reconciliationNote.trim() === '') { setReconciliationError('Add the evidence for this inventory decision.'); return; }
+        setReconciliationError(null);
+        if (!await store.actions.reconcileDepartedLoan(reconciling.id, resolution, reconciliationNote.trim())) return;
+        setFeedback(resolution === 'returned' ? 'Physical recovery confirmed; available stock restored once.' : 'Loss recorded; total inventory reduced without restoring available stock.');
+        setReconciling(null);
+      }}>
+        <p className="mb-3 text-sm">Only confirm recovery after receiving the physical item. Otherwise leave the loan outstanding or record a confirmed loss.</p>
+        <SelectInput label="Inventory decision" value={resolution} onChange={event => setResolution(event.target.value as 'returned' | 'lost')}>
+          <option value="returned">Physically recovered</option>
+          <option value="lost">Lost / not recovered — write off inventory</option>
+        </SelectInput>
+        <TextInput label="Reconciliation evidence / note" value={reconciliationNote} onChange={event => setReconciliationNote(event.target.value)} maxLength={1000} />
+        {reconciliationError && <p role="alert" className="mt-2 text-sm text-red-700">{reconciliationError}</p>}
       </Modal>
     </Card>);
 }

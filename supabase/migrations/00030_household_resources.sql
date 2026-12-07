@@ -13,7 +13,7 @@ create table public.household_items (
 create table public.item_requests (
   id uuid primary key default gen_random_uuid(), household_id uuid not null references public.households(id), item_id uuid not null,
   requested_by uuid not null, quantity integer not null check(quantity>0), note text not null default '' check(char_length(note)<=1000),
-  status text not null default 'pending' check(status in ('pending','approved','rejected','cancelled','borrowed','fulfilled','returned')),
+  status text not null default 'pending' check(status in ('pending','approved','rejected','cancelled','borrowed','fulfilled','returned','lost')),
   created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
   foreign key(item_id,household_id) references public.household_items(id,household_id)
 );

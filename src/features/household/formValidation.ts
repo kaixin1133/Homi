@@ -83,5 +83,5 @@ export function validateIssueForm(values: IssueFormValues): IssueFormErrors {
   return errors
 }
 
-export const REQUEST_STATUS_FILTERS: Array<DemoRequestStatus | 'all'> = ['all', 'pending', 'approved', 'borrowed', 'fulfilled', 'cancelled', 'rejected', 'returned']
+export const REQUEST_STATUS_FILTERS: Array<DemoRequestStatus | 'all'> = ['all', 'pending', 'approved', 'borrowed', 'fulfilled', 'cancelled', 'rejected', 'returned', 'lost']
 export const ISSUE_STATUS_FILTERS: Array<DemoIssueStatus | 'all'> = ['all', 'open', 'in_progress', 'resolved', 'closed']

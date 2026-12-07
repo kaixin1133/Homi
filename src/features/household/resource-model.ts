@@ -22,7 +22,7 @@ export const ISSUE_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 export type DemoIssuePriority = (typeof ISSUE_PRIORITIES)[number]
 export const ISSUE_STATUSES = ['open', 'in_progress', 'resolved', 'closed'] as const
 export type DemoIssueStatus = (typeof ISSUE_STATUSES)[number]
-export const REQUEST_STATUSES = ['pending', 'approved', 'rejected', 'cancelled', 'borrowed', 'fulfilled', 'returned'] as const
+export const REQUEST_STATUSES = ['pending', 'approved', 'rejected', 'cancelled', 'borrowed', 'fulfilled', 'returned', 'lost'] as const
 export type DemoRequestStatus = (typeof REQUEST_STATUSES)[number]
 export interface DemoMember {
   userId: string

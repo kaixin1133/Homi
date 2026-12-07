@@ -20,6 +20,7 @@ export const REQUEST_STATUS_META: Record<DemoRequestStatus, { label: string; ton
   cancelled: { label: 'Cancelled', tone: 'neutral' },
   rejected: { label: 'Rejected', tone: 'danger' },
   returned: { label: 'Returned', tone: 'success' },
+  lost: { label: 'Lost / not recovered', tone: 'danger' },
 }
 
 export const ISSUE_STATUS_META: Record<DemoIssueStatus, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info' }> = {

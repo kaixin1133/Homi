@@ -1,7 +1,7 @@
 // Isolated cluster only. No remote connection or project credentials used.
 import { spawnSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 import { join, resolve, delimiter } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -673,4 +673,10 @@ try {
 } finally {
   if (started) run('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop'])
   console.log('Local validation cluster stopped')
+  // Remove only this validator's freshly created run directory, after stop.
+  const temporaryBase = resolve(process.env.HOMI_PG_TMP ?? join(tmpdir(), 'homi-postgresql-validation'))
+  const runName = root.slice(temporaryBase.length + 1)
+  if (!/^run-\d+$/.test(runName) || resolve(temporaryBase, runName) !== root) throw Error('Refusing cleanup outside the current disposable run')
+  rmSync(root, { recursive: true, force: true })
+  console.log('PASS disposable run directory removed')
 }

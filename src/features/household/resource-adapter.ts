@@ -20,6 +20,7 @@ export function resourcePresentation(data: ResourceSnapshot, now: number): DemoS
 function activityType(action: string): DemoState['activity'][number]['type'] {
   const mapping: Record<string, DemoState['activity'][number]['type']> = { 'item.create': 'item_created', 'item.update': 'item_updated', 'item.stock': 'stock_changed', 'item.archive': 'item_archived', 'request.create': 'request_submitted', 'request.status': 'request_resolved', 'issue.create': 'issue_reported', 'issue.assign': 'issue_assigned', 'issue.status': 'issue_status_changed', 'list.create': 'shopping_list_created', 'shopping.create': 'shopping_item_added', 'booking.create': 'booking_created', 'rule.create': 'rule_created', 'rule.update': 'rule_updated', 'rule.acknowledge': 'rule_acknowledged' }
   const additional: Record<string, DemoState['activity'][number]['type']> = {
+    'request.reconcile': 'request_resolved',
     'list.rename': 'shopping_list_updated', 'list.archive': 'shopping_list_removed',
     'shopping.update': 'shopping_item_updated', 'shopping.archive': 'shopping_item_removed',
     'shopping.status': 'shopping_item_status_changed', 'shopping.claim': 'shopping_item_claimed',
@@ -48,6 +49,7 @@ export function resourceActions(data: ResourceSnapshot, run: (action: string, in
     setIssueStatus: (id, status, note) => run('issue.status', { id, status, note }),
     departMember: () => Promise.resolve(false), // Core membership management remains separate.
     recoverDepartedRecords: userId => run('member.recover', { userId }),
+    reconcileDepartedLoan: (id, resolution, note) => run('request.reconcile', { id, resolution, note }),
     createShoppingList: name => run('list.create', { name }),
     renameShoppingList: (id, name) => run('list.rename', rowInput('lists', id, { name })),
     removeShoppingList: id => run('list.archive', { id }),

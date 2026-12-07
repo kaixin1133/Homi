@@ -114,6 +114,7 @@ function HouseholdResources({ householdId, userId }: { householdId: string; user
       setIssueStatus: (...args: Parameters<HouseholdDemoStore['actions']['setIssueStatus']>) => resourceActions(data, run).setIssueStatus(...args),
       departMember: (...args: Parameters<HouseholdDemoStore['actions']['departMember']>) => resourceActions(data, run).departMember(...args),
       recoverDepartedRecords: (...args: Parameters<HouseholdDemoStore['actions']['recoverDepartedRecords']>) => resourceActions(data, run).recoverDepartedRecords(...args),
+      reconcileDepartedLoan: (...args: Parameters<HouseholdDemoStore['actions']['reconcileDepartedLoan']>) => resourceActions(data, run).reconcileDepartedLoan(...args),
       createShoppingList: (...args: Parameters<HouseholdDemoStore['actions']['createShoppingList']>) => resourceActions(data, run).createShoppingList(...args),
       renameShoppingList: (...args: Parameters<HouseholdDemoStore['actions']['renameShoppingList']>) => resourceActions(data, run).renameShoppingList(...args),
       removeShoppingList: (...args: Parameters<HouseholdDemoStore['actions']['removeShoppingList']>) => resourceActions(data, run).removeShoppingList(...args),

@@ -18,10 +18,10 @@ vi.mock('../features/household/resources.service', async importOriginal => {
   return { ...original, loadResources: mocks.load, mutateResource: mocks.mutate }
 })
 import { HouseholdPage } from '../features/household/HouseholdPage'
-import { ResourceError, RESOURCE_COLLECTIONS } from '../features/household/resources.service'
+import { ResourceError, resourceError, type ResourceSnapshot } from '../features/household/resources.service'
 
-const snapshot = () => Object.fromEntries(RESOURCE_COLLECTIONS.map(key => [key, []]))
-const page = () => <MemoryRouter initialEntries={['/household']}><Routes><Route path="/household/*" element={<HouseholdPage />} /></Routes></MemoryRouter>
+const snapshot = (): ResourceSnapshot => ({ items: [], requests: [], issues: [], activity: [], lists: [], shopping: [], facilities: [], bookings: [], rules: [], revisions: [], acknowledgements: [] })
+const page = (path = '/household') => <MemoryRouter initialEntries={[path]}><Routes><Route path="/household/*" element={<HouseholdPage />} /></Routes></MemoryRouter>
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.scope.household = 'house-a'
@@ -95,4 +95,28 @@ it('keeps Developer 04 list form open with server failure feedback and no optimi
   expect(screen.getByLabelText('List name')).toHaveValue('Keep this draft')
   expect(screen.queryByText('Saved to your household.')).not.toBeInTheDocument()
   expect(mocks.mutate).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['INSUFFICIENT_ASSET_STOCK', 'INSUFFICIENT_STOCK', 'Not enough asset units'],
+  ['INSUFFICIENT_CONSUMABLE_STOCK', 'INSUFFICIENT_STOCK', 'Not enough consumable stock'],
+  ['FACILITY_UNAVAILABLE', 'FACILITY_UNAVAILABLE', 'existing bookings remain recorded'],
+])('maps %s to actionable feedback before generic prerequisite errors', (message, code, feedback) => {
+  expect(resourceError({ code: '55000', message })).toMatchObject({ code, message: expect.stringContaining(feedback) })
+})
+
+it('requires an explicit physical recovery or loss decision for a departed borrower', async () => {
+  const data = snapshot()
+  data.items = [{ id: 'tool', household_id: 'house-a', name: 'Two tools', item_kind: 'asset', quantity: 2, available_quantity: 0, minimum_stock: 0 }]
+  data.requests = [{ id: 'loan', household_id: 'house-a', item_id: 'tool', requested_by: 'departed-user', quantity: 1, status: 'borrowed', created_at: '2026-12-01T00:00:00Z' }]
+  mocks.load.mockResolvedValue(data)
+  render(page('/household/requests'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconcile Two tools (1)' }))
+  expect(mocks.mutate).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm inventory decision' }))
+  expect(mocks.mutate).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Inventory decision'), { target: { value: 'lost' } })
+  fireEvent.change(screen.getByLabelText('Reconciliation evidence / note'), { target: { value: 'Owner confirmed missing tool' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm inventory decision' }))
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith('house-a', 'request.reconcile', { id: 'loan', resolution: 'lost', note: 'Owner confirmed missing tool' }))
 })

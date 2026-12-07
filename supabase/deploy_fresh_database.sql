@@ -3906,7 +3906,7 @@ create table public.household_items (
 create table public.item_requests (
   id uuid primary key default gen_random_uuid(), household_id uuid not null references public.households(id), item_id uuid not null,
   requested_by uuid not null, quantity integer not null check(quantity>0), note text not null default '' check(char_length(note)<=1000),
-  status text not null default 'pending' check(status in ('pending','approved','rejected','cancelled','borrowed','fulfilled','returned')),
+  status text not null default 'pending' check(status in ('pending','approved','rejected','cancelled','borrowed','fulfilled','returned','lost')),
   created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
   foreign key(item_id,household_id) references public.household_items(id,household_id)
 );
@@ -4007,6 +4007,7 @@ declare
   rule public.household_rules%rowtype; list public.shopping_lists%rowtype;
   next_status text; qty integer; target uuid; date_myt date := (now() at time zone 'Asia/Kuala_Lumpur')::date;
   target_date date; target_hour integer; borrowed integer;
+  history_details jsonb := '{}'::jsonb;
 begin
   if actor is null then raise exception 'AUTHENTICATION_REQUIRED' using errcode='42501'; end if;
   if jsonb_typeof(p_input) is distinct from 'object' or octet_length(p_input::text)>20000 then
@@ -4068,7 +4069,7 @@ begin
       update public.household_items set quantity=qty,available_quantity=qty-borrowed where id=item.id;
     end if;
 
-  elsif p_action in ('request.create','request.status') then
+  elsif p_action in ('request.create','request.status','request.reconcile') then
     if p_action='request.create' then
       select * into item from public.household_items where id=(p_input->>'itemId')::uuid and household_id=p_household_id for update;
       if not found or item.archived_at is not null then raise exception 'ITEM_NOT_FOUND' using errcode='P0002'; end if;
@@ -4081,7 +4082,21 @@ begin
       if not found then raise exception 'REQUEST_NOT_FOUND' using errcode='P0002'; end if;
       select * into item from public.household_items where id=req.item_id and household_id=p_household_id for update;
       next_status:=p_input->>'status'; result_id:=req.id;
-      if next_status='cancelled' then
+      if p_action='request.reconcile' then
+        if not admin then raise exception 'ADMIN_REQUIRED' using errcode='42501'; end if;
+        if req.status<>'borrowed' or item.item_kind<>'asset' then raise exception 'REQUEST_NOT_OUTSTANDING' using errcode='55000'; end if;
+        if exists(select 1 from public.household_members where household_id=p_household_id and user_id=req.requested_by) then raise exception 'MEMBER_STILL_ACTIVE' using errcode='55000'; end if;
+        next_status:=p_input->>'resolution';
+        if next_status is null or next_status not in ('returned','lost') or nullif(btrim(p_input->>'note'),'') is null then raise exception 'RECONCILIATION_DETAILS_REQUIRED' using errcode='22023'; end if;
+        -- Departure is not evidence of physical return. Only an explicit admin
+        -- decision restores stock; a loss reduces total units, never availability.
+        if next_status='returned' then
+          update public.household_items set available_quantity=available_quantity+req.quantity where id=item.id;
+        else
+          update public.household_items set quantity=quantity-req.quantity where id=item.id;
+        end if;
+        history_details:=jsonb_build_object('requestedBy',req.requested_by,'itemId',req.item_id,'quantity',req.quantity,'resolution',next_status);
+      elsif next_status='cancelled' then
         if req.requested_by<>actor or req.status<>'pending' then raise exception 'REQUEST_NOT_CANCELLABLE' using errcode='42501'; end if;
       elsif next_status in ('approved','rejected') then
         if not admin then raise exception 'ADMIN_REQUIRED' using errcode='42501'; end if;
@@ -4091,13 +4106,16 @@ begin
         if req.status<>'approved' or item.archived_at is not null then raise exception 'REQUEST_NOT_OUTSTANDING' using errcode='55000'; end if;
         if not exists(select 1 from public.household_members where household_id=p_household_id and user_id=req.requested_by) then raise exception 'REQUESTER_DEPARTED' using errcode='55000'; end if;
         if next_status='borrowed' and item.item_kind='asset' then
+          if item.available_quantity<req.quantity then raise exception 'INSUFFICIENT_ASSET_STOCK' using errcode='55000'; end if;
           update public.household_items set available_quantity=available_quantity-req.quantity where id=item.id;
         elsif next_status='fulfilled' and item.item_kind='consumable' then
+          if item.quantity<req.quantity then raise exception 'INSUFFICIENT_CONSUMABLE_STOCK' using errcode='55000'; end if;
           update public.household_items set quantity=quantity-req.quantity,available_quantity=quantity-req.quantity where id=item.id;
         else raise exception 'INVALID_REQUEST_TRANSITION' using errcode='22023'; end if;
       elsif next_status='returned' then
         if not admin and req.requested_by<>actor then raise exception 'NOT_AUTHORISED' using errcode='42501'; end if;
         if req.status<>'borrowed' or item.item_kind<>'asset' then raise exception 'REQUEST_NOT_OUTSTANDING' using errcode='55000'; end if;
+        if not exists(select 1 from public.household_members where household_id=p_household_id and user_id=req.requested_by) then raise exception 'USE_DEPARTURE_RECONCILIATION' using errcode='55000'; end if;
         update public.household_items set available_quantity=available_quantity+req.quantity where id=item.id;
       else raise exception 'INVALID_REQUEST_TRANSITION' using errcode='22023'; end if;
       update public.item_requests set status=next_status where id=req.id;
@@ -4166,6 +4184,9 @@ begin
         else
           next_status:=p_input->>'status';
           if next_status not in ('needed','purchased','unavailable') or next_status is null then raise exception 'INVALID_STATUS' using errcode='22023'; end if;
+          if shopping.status='purchased' and next_status<>'purchased' then
+            history_details:=jsonb_build_object('previousStatus',shopping.status,'previousPurchasedBy',shopping.purchased_by,'previousPurchasedAt',shopping.purchased_at,'itemId',shopping.id);
+          end if;
           update public.shopping_items set status=next_status,purchased_by=case when next_status='purchased' then actor end,purchased_at=case when next_status='purchased' then now() end,claimed_by=case when next_status='needed' then claimed_by else null end where id=shopping.id;
         end if;
       end if;
@@ -4244,11 +4265,8 @@ begin
     if not admin then raise exception 'ADMIN_REQUIRED' using errcode='42501'; end if;
     target:=nullif(p_input->>'userId','')::uuid;
     if target is null or exists(select 1 from public.household_members where household_id=p_household_id and user_id=target) then raise exception 'MEMBER_STILL_ACTIVE' using errcode='55000'; end if;
-    for req in select * from public.item_requests where household_id=p_household_id and requested_by=target and status in ('pending','approved','borrowed') order by item_id,id for update loop
-      if req.status='borrowed' then
-        update public.household_items set available_quantity=available_quantity+req.quantity where id=req.item_id and household_id=p_household_id and item_kind='asset';
-      end if;
-      update public.item_requests set status=case when req.status='borrowed' then 'returned' else 'cancelled' end where id=req.id;
+    for req in select * from public.item_requests where household_id=p_household_id and requested_by=target and status in ('pending','approved') order by item_id,id for update loop
+      update public.item_requests set status='cancelled' where id=req.id;
     end loop;
     update public.household_issues set assigned_to=null where household_id=p_household_id and assigned_to=target;
     update public.shopping_items set claimed_by=null where household_id=p_household_id and claimed_by=target;
@@ -4261,7 +4279,7 @@ begin
   values(p_household_id,actor,name_snapshot,p_action,result_id,
     -- Only server-selected business fields enter immutable history. Never store
     -- arbitrary payloads, credentials, claimed actor names or roles.
-    jsonb_strip_nulls(jsonb_build_object('note',left(coalesce(p_input->>'note',p_input->>'reason',p_input->>'explanation'),2000),'status',p_input->>'status','name',left(coalesce(p_input->>'name',p_input->>'title'),120),'delta',p_input->>'delta','assigneeId',p_input->>'assigneeId')));
+    jsonb_strip_nulls(jsonb_build_object('note',left(coalesce(p_input->>'note',p_input->>'reason',p_input->>'explanation'),2000),'status',p_input->>'status','name',left(coalesce(p_input->>'name',p_input->>'title'),120),'delta',p_input->>'delta','assigneeId',p_input->>'assigneeId') || history_details));
   return result_id;
 end $$;
 revoke all on function public.household_resource_action(uuid,text,jsonb) from public,anon,authenticated;

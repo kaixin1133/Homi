@@ -81,15 +81,15 @@
     },
     {
       "path": "supabase/migrations/00030_household_resources.sql",
-      "sha256": "10d4f76b171f4da6913af5a2e41cb713a861fc9402c31a89796de205cfded6cb"
+      "sha256": "749b32527a72677134ecd5d53c80ae1332b9cef4d51610d58477a0b48ae510fa"
     },
     {
       "path": "supabase/migrations/00031_household_resource_actions.sql",
-      "sha256": "acf30cf16ec069c4e98e8a9a0ebf6e6cb5725547d2c49707b1f4ded95d3a10e5"
+      "sha256": "2ac45a0c7ec04af18f9ff34044335eb255c04a6f6a32bb27666256425ee14963"
     },
     {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "2aa655416111f2f3400595047687f663f8b0e24f2076810f9dfea9b63bec720a"
+      "sha256": "5c54b08bb08f16449398f62a5e498642c3819d07f0116fd7ccf6c54ca8040e9b"
     }
   ]
 }

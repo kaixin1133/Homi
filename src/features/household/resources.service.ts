@@ -18,7 +18,7 @@ type ResourcesDatabase = {
 }
 
 export class ResourceError extends Error {
-  constructor(public readonly code: 'SETUP_REQUIRED' | 'DENIED' | 'STALE' | 'INVALID' | 'UNKNOWN', message: string) {
+  constructor(public readonly code: 'SETUP_REQUIRED' | 'DENIED' | 'STALE' | 'INVALID' | 'UNKNOWN' | 'INSUFFICIENT_STOCK' | 'FACILITY_UNAVAILABLE', message: string) {
     super(message)
     this.name = 'ResourceError'
   }
@@ -27,6 +27,10 @@ export class ResourceError extends Error {
 export function resourceError(cause: unknown): ResourceError {
   if (cause instanceof ResourceError) return cause
   const code = typeof cause === 'object' && cause !== null && 'code' in cause ? String(cause.code) : ''
+  const domain = typeof cause === 'object' && cause !== null && 'message' in cause ? String(cause.message) : ''
+  if (domain === 'INSUFFICIENT_ASSET_STOCK') return new ResourceError('INSUFFICIENT_STOCK', 'Not enough asset units are available. Another request may have used the remaining stock. Refresh before borrowing.')
+  if (domain === 'INSUFFICIENT_CONSUMABLE_STOCK') return new ResourceError('INSUFFICIENT_STOCK', 'Not enough consumable stock remains to fulfil this request. Refresh the stock before trying again.')
+  if (domain === 'FACILITY_UNAVAILABLE') return new ResourceError('FACILITY_UNAVAILABLE', 'This facility is unavailable. New bookings and rescheduling are blocked; existing bookings remain recorded and may still be cancelled.')
   if (['PGRST202', 'PGRST205', '42P01', '42883'].includes(code)) return new ResourceError('SETUP_REQUIRED', 'Household Resources needs its database setup. Migrations 00030 and 00031 have not been confirmed deployed; existing household membership features remain available below.')
   if (['42501', '28000'].includes(code)) return new ResourceError('DENIED', 'You do not have permission for this action. Refresh your household access and try again.')
   if (['40001', '23505', '55000'].includes(code)) return new ResourceError('STALE', 'This record changed, the time slot is taken, or the action is no longer allowed. Refresh and check its current status.')
