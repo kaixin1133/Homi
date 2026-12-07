@@ -92,6 +92,8 @@ The `postgres` default table ACL in the hosted public schema grants `Dxtm` to `a
 
 **Source comparison:** repository migrations 00010–00012 revoke table privileges from `public` and `anon`, while migration 00013 selectively grants ordinary row-level privileges and revokes some DML. The hosted ACLs still contain the extra privileges above, and hosted table/function state differs from the repository source. Exact deployment provenance remains unknown. Treat the hosted schema as drifted until a complete schema-only dump and source comparison are reviewed.
 
+**Prepared but unexecuted SQL proposal:** `supabase/ops/finance_acl_hardening_proposal.sql`. It has explicit preflight checks for the seven expected tables, their `postgres` ownership and RLS status; it revokes only `TRUNCATE, REFERENCES, TRIGGER, MAINTAIN`; and it verifies those privileges are gone. It does not alter ordinary row-level DML grants, policies, functions or data. The script has not been executed or validated against a disposable PostgreSQL instance. It is not a migration and is not included in the migration manifest or fresh-install bundle.
+
 **Required remediation proposal (NOT EXECUTED):**
 
 1. Prepare a reviewed, narrowly scoped ACL-hardening migration for the seven existing Finance tables that revokes `TRUNCATE, REFERENCES, TRIGGER, MAINTAIN` from `anon`, `authenticated`, and `service_role`, preserving existing SELECT/INSERT/UPDATE/DELETE grants and all RLS policies.
