@@ -1,12 +1,22 @@
 # Chore Exchange persistence proposal (C4, Module 09)
 
-**Status: DESIGN PROPOSAL ONLY (Developer 03, 2026-12-07), revision 2.** No migration file,
+**Status: DESIGN PROPOSAL ONLY (Developer 03, 2026-12-07), revision 3.** No migration file,
 manifest entry, bundle change, SQL execution or deployment is part of this document. The SQL
 below is illustrative design text for review. Decisions E1–E6 were made by Developer 01
-(2026-12-07). Final design approval and a separate authorisation are required before
-migration 00024 is authored.
+(2026-12-07). Developer 01 accepted the C4 architecture in principle after revision 2, subject
+to the revision 3 corrections. Migration 00024 still needs a separate authorisation before it is
+authored. The implementation plan is in
+[CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md](CHORES_EXCHANGE_00024_IMPLEMENTATION_PLAN.md).
 
-Revision 2 applies Developer 01's review:
+Revision 3 applies Developer 01's final review of `ff5f9ad`:
+- C4-R1: §8.4 now matches §4.1. The guard enforces immutability and lifecycle transitions; the
+  RPCs enforce authorisation, business rules and the atomic assignment transfer.
+- C4-R2: test 19 now injects a genuine failure during the second assignment update. The
+  exclusion-before-mutation check stays as a separate test (10).
+- C4-R3: `get_chore_contribution_totals` is classified as a read that takes no lock (§8.1). The
+  departure locking guarantee is limited to the supported Core removal operation (§4.2, §8.1).
+
+Revision 2 applied Developer 01's review:
 - the `updated_at` trigger is defined (§3);
 - the wanted assignment's household is checked before any row lock (§5.2);
 - the guard and RPC responsibilities are separated (§4.1);
@@ -162,8 +172,17 @@ unchanged. The design prevents that as follows:
 **`household_members_expire_chore_exchanges`** (after delete on `household_members`, security
 definer, empty search path). It is a new trigger; the D1 trigger in 00020 is not modified.
 - `perform 1 from public.households where id = old.household_id for update;` This is a no-op on
-  the only removal path (`manage_household_member` already holds the lock) and keeps the
-  household-first order.
+  the supported removal path, Core `manage_household_member` (00007), which locks the household
+  before the membership row. That keeps the household-first order. Application roles have no
+  direct `DELETE` on `household_members` (revoked in 00007), so this is the only removal path
+  clients can use.
+- **Scope of the locking guarantee:** the household-first guarantee covers removals made through
+  `manage_household_member` only. A privileged direct `DELETE` on `household_members` (table
+  owner, `service_role`, dashboard SQL) locks the membership row before the trigger takes the
+  household lock. That is the reverse order, so deadlock freedom is not guaranteed for it. The
+  trigger still expires the departed member's pending exchanges in the same transaction. Removing
+  members through `manage_household_member` only is an operational rule, the same one that
+  already applies to the D1 trigger in 00020.
 - `update public.chore_exchanges set status = 'expired', decided_date = chores_today_myt(),
   decided_at = now() where household_id = old.household_id and status = 'pending' and
   (requester_id = old.user_id or target_member_id = old.user_id);`
@@ -297,22 +316,34 @@ This extends the 00020 order with one final step:
 5. `public.chore_availability` (read only)
 6. `public.chore_exchanges` row
 
-Writes in one household are serialised because every path below takes the household lock first
-(checked against `main` `eb5cc6a`). This is the condition attached to E6:
+Writes in one household are serialised because every **write** path below takes the household
+lock first (checked against `main` `eb5cc6a`). This is the condition attached to E6:
 
-| Path | Household lock first |
+| Write path | Household lock first |
 |---|---|
-| 00021 `create_chore`, `update_chore`, `assign_chore_occurrence`, `complete_chore_assignment`, `get_chore_contribution_totals` | Yes, `chores_lock_household` |
+| 00021 `create_chore`, `update_chore`, `assign_chore_occurrence`, `complete_chore_assignment` | Yes, `chores_lock_household` |
 | 00022 `submit_availability`, `decide_availability`, `withdraw_availability`, `revoke_availability` | Yes, `chores_lock_household` |
 | 00023 `archive_chore` | Yes, `chores_lock_household` |
-| 00020 D1 trigger `chores_release_departed_member` | Yes (already held by Core `manage_household_member`) |
+| 00020 D1 trigger `chores_release_departed_member` | Yes, when fired by Core `manage_household_member`, which already holds the lock (see the scope note below) |
 | 00024 `request_`, `accept_`, `reject_`, `cancel_chore_exchange` | Yes, `chores_lock_household` |
-| 00024 trigger `household_members_expire_chore_exchanges` | Yes (already held by Core `manage_household_member`) |
+| 00024 trigger `household_members_expire_chore_exchanges` | Yes, when fired by Core `manage_household_member`, which already holds the lock (see the scope note below) |
 
-No path locks a row in a household whose lock it does not hold: §5.2 step 5 checks the wanted
-assignment's household before locking it. So no exchange path can deadlock with another Chores
-path, with Core membership removal, or with a request in another household. Any future write
-path on these tables must follow the same protocol.
+Read paths take **no** lock and are not part of the E6 condition:
+
+| Read path | Behaviour |
+|---|---|
+| 00021 `get_chore_contribution_totals` | `stable` function: membership check with `is_household_member`, then one `select` over `chore_assignments`. It takes no household or row lock, so it cannot block or deadlock a writer. It sees only committed data, from one statement snapshot. |
+| Direct `select` on `chores`, `chore_assignments`, `chore_exchanges` (RLS) and the `chore_availability_visible` view | Plain reads, no locks beyond the usual snapshot. |
+
+No write path locks a row in a household whose lock it does not hold: §5.2 step 5 checks the
+wanted assignment's household before locking it. So no exchange path can deadlock with another
+Chores path, with a request in another household, or with a membership removal made through
+`manage_household_member`. Any future write path on these tables must follow the same protocol.
+
+**Scope note on membership departure:** the departure guarantees above apply to the supported
+Core removal operation `manage_household_member`, the only path open to application roles. They
+do not cover arbitrary privileged SQL that deletes `household_members` rows directly, which takes
+the locks in the reverse order (§4.2).
 
 ### 8.2 Duplicate prevention
 
@@ -346,8 +377,13 @@ path on these tables must follow the same protocol.
 - Expiry is the only "failure" that must persist, so `accept_chore_exchange` **returns**
   `'expired'` instead of raising. The client treats it as a completed call with a not-moved
   outcome, which matches the client's `ok: true` with status `expired`.
-- The guard trigger rejects any write that skips the RPC rules, and clients have no write
-  privilege at all (§9).
+- Responsibilities are split as in §4.1. The guard trigger enforces immutability and lifecycle
+  transitions for every writer: no delete, identity and captured facts unchanged, decided rows
+  final, status only leaves `pending`. The RPCs enforce authorisation, the business rules
+  (validity, stale-offer expiry, excluded modes) and the atomic assignment transfer. The guard
+  does not enforce the RPC rules. Clients have no write privilege on these tables, so every
+  client write goes through the RPCs (§9). Privileged direct writes are excluded by the
+  operational rule in §4.1.
 
 ## 9. RLS, household isolation and privileges
 
@@ -412,10 +448,16 @@ Behavioural cases, in the style of `supabase/tests/chores_behavioral_tests.sql`:
 6. Completed, retired or archived offered or wanted rows → refused at request; at acceptance
    the offer expires.
 7. Duplicate pending on the same side and across sides → `EXCHANGE_CONFLICT`.
-8. Every stale fact (assignee, due date, points, requester departed) → `'expired'`, committed.
+8. Every stale fact (assignee, due date, points, row no longer open) → `'expired'`, committed.
+   A departed requester's offer is already expired by the departure trigger (21), so accept
+   returns `EXCHANGE_NOT_PENDING`. The membership check at acceptance is defence in depth.
 9. Excluded modes (`semester-break`, `away`, `other`, legacy) refused at request and acceptance;
    `exam` and `assignment` allowed; pending, rejected, withdrawn and revoked periods ignored.
-10. Exclusion at acceptance rolls back: no partial swap; the offer stays pending.
+10. **Exclusion before mutation:** with an approved exclusion for the target on the offered date
+    (and, separately, for the requester on the wanted date), `accept_chore_exchange` raises
+    `ASSIGNEE_UNAVAILABLE` at §5.3 step 6, before any assignment update. Both assignments keep
+    their owners and `updated_at`; the offer stays pending. This test does not exercise rollback
+    of a partial update (see 19).
 11. Departure trigger expires both directions and does not block `manage_household_member`.
 12. Guard: direct update of a decided row, identity change and delete → refused, including
     for the table owner.
@@ -427,8 +469,10 @@ Cases Developer 01 asked to be explicit:
 
 15. **Cross-household exchange rejection:** a swap whose wanted assignment is in another
     household → `ASSIGNMENT_NOT_FOUND`; a target from another household → `TARGET_NOT_A_MEMBER`.
-    Nothing is inserted, and no row in the other household is locked (checked with
-    `pg_locks` from a second session while the first call is held at a breakpoint).
+    Nothing is inserted. To prove that no row in the other household is locked, a second session
+    first holds the other household's row and the wanted assignment row `for update`. The
+    request then runs with `lock_timeout = '200ms'` and must fail with `ASSIGNMENT_NOT_FOUND`, not
+    with a lock timeout (`55P03`).
 16. **Concurrent cross-household request attempts:** session A requests in household H1 naming
     an assignment of H2; session B at the same time requests in H2 naming an assignment of H1.
     Both are refused without deadlock or lock wait (no `40P01`, finishes within the statement
@@ -439,17 +483,31 @@ Cases Developer 01 asked to be explicit:
 18. **Direct application-role write rejection:** as `authenticated` and `anon`, direct
     `insert`, `update` and `delete` on `chore_exchanges` and `chore_assignments` → permission
     denied (`42501`), including an attempt to set `status = 'accepted'`.
-19. **Atomic two-way swap:** force a failure after the first assignment update (exclusion
-    approved for the requester on the wanted date). Both assignments keep their original owners
-    and the exchange stays pending.
+19. **Atomic two-way swap rollback (fault injection):** in the disposable database only, inside
+    the rolled-back test transaction, attach a test-only `before update` trigger to
+    `chore_assignments` that fires only for the **wanted** row's `assignee_id` change. It first
+    confirms the offered row already has the target as assignee, which proves the first update
+    has run, and then raises `TEST_FAULT_SECOND_UPDATE` (`P0001`). If the offered row is not yet
+    updated, it raises a different message, so the test fails rather than passing for the wrong
+    reason. Call `accept_chore_exchange` on a valid swap and expect `TEST_FAULT_SECOND_UPDATE`.
+    Then check that both assignments keep their original owners and `updated_at`, the exchange
+    is `pending` with null `decided_*` and unchanged `updated_at`, and no other row changed.
+    Drop the test trigger before the next case. Test 10 stays as the separate
+    exclusion-before-mutation check.
 20. **Timestamp updates:** `updated_at` changes on accept, reject, cancel, expiry at acceptance
     and departure expiry; `created_at`, `requested_date` and the captured facts never change.
+    `set_updated_at` uses `now()`, which is fixed for a whole transaction, so the request and the
+    decision run as separate committed transactions in the multi-session harness. Inside one
+    rolled-back transaction `updated_at` would equal `created_at`.
 21. **Membership removal during pending exchanges:** remove the requester, then the target
     (via `manage_household_member`). Each pending exchange involving them is `expired`, with
     `decided_*` set; the removal itself succeeds; D1 still releases their open assignments;
     exchanges between other members are untouched.
-22. **Locking protocol (E6 condition):** for each path in §8.1, a second session's exchange
-    RPC waits on the household lock while the first holds it (verified with `pg_locks`).
+22. **Locking protocol (E6 condition):** for each **write** path in §8.1, a second session's
+    exchange RPC waits on the household lock while the first holds it. This is verified with
+    `lock_timeout`: the exchange RPC fails with `55P03` while the first session holds the lock.
+    For the read path `get_chore_contribution_totals`, the opposite holds: it completes while
+    another session holds the household lock, and it takes no lock itself.
 
 Plus static tests in `src/tests/migrations.test.ts` once a migration is approved: object
 inventory, grants, RLS enabled, function search paths, lock-first ordering.
