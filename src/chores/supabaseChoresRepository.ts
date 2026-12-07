@@ -119,6 +119,7 @@ function toAssignment(row: AssignmentRow): ChoreAssignment {
     workloadPoints: row.workload_points,
     completedDate: row.completed_date,
     creditedMemberId: row.credited_member_id,
+    retiredDate: row.retired_date,
     source: row.source,
   }
 }
@@ -171,11 +172,18 @@ function toExchange(row: ExchangeRow): ChoreExchange {
     requestedAssigneeId: row.requester_id,
     requestedDueDate: row.offered_due_date,
     requestedWorkloadPoints: row.offered_workload_points,
+    ...(row.wanted_assignment_id === null
+      ? {}
+      : {
+          targetAssignmentId: row.wanted_assignment_id,
+          requestedTargetDueDate: row.wanted_due_date ?? undefined,
+          requestedTargetWorkloadPoints: row.wanted_workload_points ?? undefined,
+        }),
   }
 }
 
 function mapExchangeStatus(status: string): ChoreExchange['status'] {
-  if (status === 'pending' || status === 'accepted' || status === 'rejected' || status === 'cancelled') return status
+  if (status === 'pending' || status === 'accepted' || status === 'rejected' || status === 'cancelled' || status === 'expired') return status
   // 'expired' (E3 stale-offer expiry) is displayed as rejected-without-a-
   // decision; the pending check in the UI treats it as decided.
   return 'rejected'
