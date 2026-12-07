@@ -100,3 +100,15 @@ The `postgres` default table ACL in the hosted public schema grants `Dxtm` to `a
 4. Apply only after schema/data backup, source reconciliation, independent review and explicit deployment approval.
 
 No privilege changes or other hosted SQL were executed during this inspection.
+
+### Additional source-to-hosted Finance differences — 8 December 2026
+
+A targeted read-only comparison of repository migrations 00010–00013 against hosted catalog metadata found further differences:
+
+- `public.finance_expenses` in repository migration 00010 defines a required `paid_by_user_id uuid` column and a corresponding index. The hosted relation has no `paid_by_user_id` column and no matching index.
+- Repository migration 00012 defines a globally unique `idempotency_key` and two semantic uniqueness indexes for (expense, payer, amount, date) and (bill, payer, amount, date). Hosted `finance_payments` instead has a unique `(household_id, idempotency_key)` index; the two semantic uniqueness indexes are absent.
+- Hosted `record_finance_payment` is an eight-argument SECURITY DEFINER function with idempotent replay handling and parent-row locking. Repository migration 00013 defines a seven-argument version and does not contain that exact implementation.
+- Hosted helper/RPC SECURITY DEFINER functions include `search_path=public` or `pg_catalog, public` settings, whereas the repository's 00013 source uses an empty search path for these functions. The public schema currently grants USAGE but not CREATE to `anon`, `authenticated`, or `service_role`; this reduces the immediate schema-object shadowing risk, but the source-to-hosted hardening mismatch still requires review.
+
+These are confirmed catalog/source differences. They do not identify who made the changes or when. Do not attempt to make either side match the other by guessing. Preserve the hosted data and obtain a schema-only export plus the exact SQL/change provenance before preparing a forward-only reconciliation migration. Do not edit the historical 00010–00013 files in place.
+
