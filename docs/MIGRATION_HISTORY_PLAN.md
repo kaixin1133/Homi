@@ -76,3 +76,27 @@ After successful adoption, inspect the actual ledger and supported migration lis
 Immediate stop: wrong target or CLI; failed short-ID rehearsal; altered source/bundle hash; unknown/missing schema; unexpected ledger rows; credential/authentication problem; request for initial replay/reset; repair proposes DDL or unapproved versions; partial/uncertain metadata result; dry-run proposes initial or unrelated changes. Preserve evidence and inspect partial state before another attempt. Do not assume the CLI operation is atomic across all versions or that a history edit rolls back schema changes.
 
 Status: procedure prepared, exact pin/map documented; installation/rehearsal/current hosted ledger/repair remain NOT RUN and separately authorised. This is a future operational gate, not a blocker to publishing already-deployed source. Coordinate adoption before future automated feature migrations; cleanup is independent. See [release review](DATABASE_RELEASE_REVIEW.md) and [cleanup plan](CONTROLLED_TEST_DATA_CLEANUP.md).
+
+
+## Additional security finding — Finance table grants (read-only, 8 December 2026)
+
+The hosted Finance tables are owned by `postgres`. Direct privilege inspection using `has_table_privilege` and `pg_class.relacl` found the following effective privileges on **all seven** Finance tables:
+
+- `anon`: `TRUNCATE`, `REFERENCES`, `TRIGGER`, and PostgreSQL 17 `MAINTAIN` are granted; row-level SELECT/INSERT/UPDATE/DELETE are not granted.
+- `authenticated`: `TRUNCATE`, `REFERENCES`, `TRIGGER`, and `MAINTAIN` are granted on all seven tables. Row-level DML privileges also vary by table; for example, `finance_payments` has SELECT but not INSERT/UPDATE/DELETE.
+- `service_role`: `TRUNCATE`, `REFERENCES`, `TRIGGER`, and `MAINTAIN` are granted.
+
+The `postgres` default table ACL in the hosted public schema grants `Dxtm` to `anon` and `service_role`, and `arwdDxtm` to `authenticated`. In PostgreSQL ACL notation, `D` is TRUNCATE, `x` is REFERENCES, `t` is TRIGGER, and `m` is MAINTAIN. This default ACL is a likely source of the unexpected grants for objects created by `postgres`.
+
+**Security significance:** RLS does not filter or constrain the TRUNCATE privilege. These grants violate least privilege and must be removed from client-facing roles. This inspection proves the PostgreSQL privileges exist; it does not prove that a particular Supabase HTTP endpoint exposes arbitrary TRUNCATE statements. Do not test by attempting a destructive operation.
+
+**Source comparison:** repository migrations 00010–00012 revoke table privileges from `public` and `anon`, while migration 00013 selectively grants ordinary row-level privileges and revokes some DML. The hosted ACLs still contain the extra privileges above, and hosted table/function state differs from the repository source. Exact deployment provenance remains unknown. Treat the hosted schema as drifted until a complete schema-only dump and source comparison are reviewed.
+
+**Required remediation proposal (NOT EXECUTED):**
+
+1. Prepare a reviewed, narrowly scoped ACL-hardening migration for the seven existing Finance tables that revokes `TRUNCATE, REFERENCES, TRIGGER, MAINTAIN` from `anon`, `authenticated`, and `service_role`, preserving existing SELECT/INSERT/UPDATE/DELETE grants and all RLS policies.
+2. Review default privileges for the actual object-creating role. Do not globally alter defaults until Core, Finance, and Chores migration grant expectations have been checked.
+3. Verify the final privilege matrix using `has_table_privilege` and confirm all intended row-level grants and RPC execution grants remain unchanged.
+4. Apply only after schema/data backup, source reconciliation, independent review and explicit deployment approval.
+
+No privilege changes or other hosted SQL were executed during this inspection.
