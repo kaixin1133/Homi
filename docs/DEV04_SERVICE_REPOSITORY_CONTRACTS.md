@@ -161,6 +161,10 @@ history locally. History entries always carry `actorId`, `actorName`,
 ## 0.7 Definitive RPC → repository-operation mapping (H-14.1)
 
 All 36 authoritative RPCs from the H-13/H-15 designs, mapped to their repository operation.
+Module allocation: Phase 1 = 17 (Inventory 13 + Maintenance 4 — the shared
+`recover_departed_member_records` is counted once, under Inventory, though it
+also serves Maintenance unassignment); Phase 2 = 19 (Shopping 8 + Bookings 6 +
+Rules 5).
 (H-13's Bookings header said 7; H-15 Correction reconciled it to 6 — see the
 Bookings reconciliation note below.)
 Counts: **Inventory 13, Maintenance 4, Shopping 8, Bookings 6, Rules 5 = 36**
@@ -187,7 +191,7 @@ Developer 01, not silently changed).
 | 9 | `fulfil_item_request` | `fulfilRequest` | Inventory | direct |
 | 10 | `borrow_item_request` | `borrowRequest` | Inventory | direct |
 | 11 | `return_item_request` | `returnRequest` | Inventory | direct |
-| 12 | `recover_departed_member_records` | `recoverDepartedMemberRecords` | Inventory (+ Issues unassign) | direct |
+| 12 | `recover_departed_member_records` | `recoverDepartedMemberRecords` | Inventory (+ Issues unassign) | direct — **shared Phase 1 RPC, counted once (allocated to Inventory)** |
 | 13 | `correct_asset_quantity` | `correctAssetQuantity` | Inventory | direct |
 | 14 | `report_household_issue(p_household_id, …)` | `reportIssue(input & { householdId })` | Maintenance | direct — untrusted selector revalidated server-side |
 | 15 | `add_issue_comment` | `addComment` | Maintenance | direct |

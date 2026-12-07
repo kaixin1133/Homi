@@ -6,27 +6,30 @@ import { deriveStockStatus } from './demoData'
  * sections (react-refresh: kept separate from badge components).
  */
 
-export const STOCK_STATUS_META: Record<DemoStockStatus, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info' }> = {
-  in_stock: { label: 'In stock', tone: 'success' },
-  low: { label: 'Low stock', tone: 'warning' },
-  out: { label: 'Out of stock', tone: 'danger' },
+/** Status icon keys for StatusIndicator (icon + text combinations). */
+export type StatusIconKey = 'dot' | 'check' | 'warning' | 'danger' | 'info' | 'clock'
+
+const STOCK_STATUS_META: Record<DemoStockStatus, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info'; statusIcon: StatusIconKey }> = {
+  in_stock: { label: 'In stock', tone: 'success', statusIcon: 'check' },
+  low: { label: 'Low stock', tone: 'warning', statusIcon: 'warning' },
+  out: { label: 'Out of stock', tone: 'danger', statusIcon: 'danger' },
 }
 
-export const REQUEST_STATUS_META: Record<DemoRequestStatus, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info' }> = {
-  pending: { label: 'Pending', tone: 'warning' },
-  approved: { label: 'Approved', tone: 'info' },
-  borrowed: { label: 'Borrowed', tone: 'warning' },
-  fulfilled: { label: 'Fulfilled', tone: 'success' },
-  cancelled: { label: 'Cancelled', tone: 'neutral' },
-  rejected: { label: 'Rejected', tone: 'danger' },
-  returned: { label: 'Returned', tone: 'success' },
+export const REQUEST_STATUS_META: Record<DemoRequestStatus, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info'; statusIcon: StatusIconKey }> = {
+  pending: { label: 'Pending', tone: 'warning', statusIcon: 'clock' },
+  approved: { label: 'Approved', tone: 'info', statusIcon: 'check' },
+  borrowed: { label: 'Borrowed', tone: 'warning', statusIcon: 'info' },
+  fulfilled: { label: 'Fulfilled', tone: 'success', statusIcon: 'check' },
+  cancelled: { label: 'Cancelled', tone: 'neutral', statusIcon: 'danger' },
+  rejected: { label: 'Rejected', tone: 'danger', statusIcon: 'danger' },
+  returned: { label: 'Returned', tone: 'success', statusIcon: 'check' },
 }
 
-export const ISSUE_STATUS_META: Record<DemoIssueStatus, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info' }> = {
-  open: { label: 'Open', tone: 'info' },
-  in_progress: { label: 'In progress', tone: 'warning' },
-  resolved: { label: 'Resolved', tone: 'success' },
-  closed: { label: 'Closed', tone: 'neutral' },
+export const ISSUE_STATUS_META: Record<DemoIssueStatus, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info'; statusIcon: StatusIconKey }> = {
+  open: { label: 'Open', tone: 'info', statusIcon: 'info' },
+  in_progress: { label: 'In progress', tone: 'warning', statusIcon: 'clock' },
+  resolved: { label: 'Resolved', tone: 'success', statusIcon: 'check' },
+  closed: { label: 'Closed', tone: 'neutral', statusIcon: 'check' },
 }
 
 export const ISSUE_PRIORITY_META: Record<DemoIssuePriority, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info' }> = {

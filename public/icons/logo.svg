@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="homi. logo">
+  <!-- Homi brand mark: rounded dark-green home with a mint doorway,
+       surrounded by a cream-safe outline so it stays legible on any
+       background (headers, taskbars, light or dark home screens).
+       Recognisable at 16 px: one shape, one contrast cut. -->
+  <path
+    d="M256 88c8.7 0 17 3.1 23.6 8.8l129.6 112.2c6.4 5.5 10.4 13.3 11.2 21.7.5 5.5.7 11 .7 16.3v134.5c0 39.6-32.1 71.7-71.7 71.7H162.6c-39.6 0-71.7-32.1-71.7-71.7V247c0-5.3.2-10.8.7-16.3.8-8.4 4.8-16.2 11.2-21.7L232.4 96.8C239 91.1 247.3 88 256 88z"
+    fill="#183B32" />
+  <path
+    d="M232.4 96.8L102.8 209c-6.4 5.5-10.4 13.3-11.2 21.7-.3 3.2-.5 6.4-.6 9.6h330c-.1-3.2-.3-6.4-.6-9.6-.8-8.4-4.8-16.2-11.2-21.7L279.6 96.8C264.4 83.7 247.6 83.7 232.4 96.8z"
+    fill="#64896B" />
+  <path
+    d="M256 240c21.2 0 38.4 17.2 38.4 38.4v133.8h-76.8V278.4c0-21.2 17.2-38.4 38.4-38.4z"
+    fill="#E3EBD9" />
+</svg>

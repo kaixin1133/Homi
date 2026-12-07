@@ -61,6 +61,13 @@ writes its activity/history row in the same transaction.
 All 17 are required by the confirmed Phase 1 workflows. None duplicates
 another; closest pairs (`fulfil` vs `borrow`, `approve` vs `reject`) are
 kind-specific transitions per Developer 01's split-lifecycle decision.
+
+**RPC allocation note (H-17.2):** `recover_departed_member_records` is ONE
+shared Phase 1 RPC, counted exactly once in the overall total of 17. Its
+module-level allocation is to **Shared Inventory** (module count 13) because
+its primary domain is request/loan recovery; it ALSO unassigns Maintenance
+issues, but it is **not** counted again under Maintenance (module count 4).
+Module sums (13 + 4) therefore equal the Phase 1 total precisely.
 **NEEDS APPROVAL**: the per-RPC error-code set, and the following refinements
 identified during this mapping (recommendations, not silent changes):
 - #13 `add_issue_comment`: whether commenting on closed issues is allowed
@@ -78,7 +85,7 @@ identified during this mapping (recommendations, not silent changes):
 | Aspect | Design |
 |---|---|
 | Tables | `household_items`, `item_requests`, `item_activity` |
-| RPCs | #1–#5, #8–#11, #16, #17 |
+| RPCs | #1–#5, #8–#11, #16 (shared, allocated here), #17 — **13 allocated** |
 | Reads | RLS SELECT: active/archived items, requests, activity (member) |
 | Writes | RPC-only (no client INSERT/UPDATE/DELETE grants) |
 | Auth rules | Member view/create/edit/stock; admin archive/approve/reject/fulfil/borrow; requester-or-admin return |
@@ -144,7 +151,7 @@ Missing: everything above.
 | Aspect | Design |
 |---|---|
 | Tables | `household_issues`, `issue_updates` |
-| RPCs | #12–#15, plus #16 for departed-member unassignment |
+| RPCs | #12–#15 — **4 allocated**; #16 (`recover_departed_member_records`) is shared and counted once under Inventory, not here |
 | Reads/Writes | RLS reads; RPC-only writes (comments too) |
 | Auth rules | Member report/comment/view; admin assign/status/resolve/close |
 | Workflows | `open → in_progress → resolved → closed`; reopen `resolved → in_progress`; skip path `open → resolved` |

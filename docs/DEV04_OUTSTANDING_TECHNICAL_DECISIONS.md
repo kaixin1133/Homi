@@ -31,6 +31,7 @@ CONFIRMED or APPLIED — PENDING VERIFICATION status per Developer 01's review.
 
 ### D3. Departed-member recovery shape; member resolution rights; reopen-after-close — CONFIRMED
 - **Decision**: combined `recover_departed_member_records` RPC with per-record internals; issue transitions admin/owner-only; `closed` is terminal.
+- **RPC counting note (H-17.2)**: recovery is ONE shared Phase 1 RPC — counted once in the 17-RPC Phase 1 total, allocated to the Inventory module count (13); it also unassigns Maintenance issues but is not counted again under Maintenance (4). Totals: 13 + 4 = 17 Phase 1; 17 + 19 = 36 overall.
 - **Status**: CONFIRMED. Implementation awaits migration approval.
 
 ### D4. Asset availability at creation; manual availability correction — CONFIRMED
