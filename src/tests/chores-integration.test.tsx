@@ -199,7 +199,8 @@ describe('production /chores — household switching and isolation', () => {
     )
     // The previous household's chore must NOT leak into the new household view.
     expect(screen.queryByText('Rumah A chore')).not.toBeInTheDocument()
-    expect(screen.getByText(/all caught up/i)).toBeInTheDocument()
+    // The new household's session-local repository loads asynchronously too.
+    expect(await screen.findByText(/all caught up/i)).toBeInTheDocument()
   })
 
   it('a stale mutation from the previous household cannot write into the current state', async () => {
