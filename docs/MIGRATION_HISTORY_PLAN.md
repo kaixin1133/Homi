@@ -161,3 +161,11 @@ Supabase documentation:
 
 **Current status:** backup export NOT obtained; no hosted restore point or export has been verified in this session. The Free-plan finding is why the backup step is an external operator prerequisite, not something the database connector can complete.
 
+
+
+### Repository history cross-check — Finance deployment provenance remains unknown
+
+The merged integration review PR #13 (`fix/integration: resolve Finance, Chores and Household review findings`) explicitly states that the Finance migrations 00010–00013 were proposals and that no hosted SQL or migration deployment was performed at that point. The original Developer 02 PR #11 likewise states that no production database migration/deployment was performed. The current hosted project nevertheless contains Finance tables, policies, functions and non-zero Finance data.
+
+This establishes a conflict between the documented deployment history and current hosted state. It does **not** establish whether the objects were subsequently created manually, by another tool/session, or by an unrecorded deployment. Do not attribute the objects to a particular developer or process without evidence. Preserve them and obtain the schema-only export plus deployment/operator history before any migration-ledger repair.
+
