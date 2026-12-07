@@ -621,6 +621,7 @@ export default function FinancePreview() {
               <ExpenseForm
                 members={DEMO_MEMBERS}
                 householdId={DEMO_HOUSEHOLD_ID}
+                currentUserId={DEMO_MEMBERS[0]!.userId}
                 expense={expenseScreen.expense}
                 onSubmit={expenseScreen.expense ? handleExpenseUpdate : handleExpenseCreate}
                 onCancel={() => setExpenseScreen({ name: 'list' })}
@@ -722,6 +723,7 @@ export default function FinancePreview() {
               <UtilityBillForm
                 members={DEMO_MEMBERS}
                 householdId={DEMO_HOUSEHOLD_ID}
+                currentUserId={DEMO_MEMBERS[0]!.userId}
                 bill={billScreen.bill}
                 onSubmit={billScreen.bill ? handleBillUpdate : handleBillCreate}
                 onCancel={() => setBillScreen({ name: 'list' })}
@@ -820,6 +822,7 @@ export default function FinancePreview() {
               <PaymentForm
                 members={DEMO_MEMBERS}
                 householdId={DEMO_HOUSEHOLD_ID}
+                currentUserId={DEMO_MEMBERS[0]!.userId}
                 obligations={obligations}
                 payments={payments}
                 initialObligation={paymentScreen.initial}
