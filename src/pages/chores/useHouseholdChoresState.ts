@@ -5,8 +5,8 @@ import type { SharedHouseholdMember } from '../../types/database'
 import type { AllocationResult, Chore, ChoreAssignment, ChoreExchange, ChoreMemberInput } from '../../types/chores'
 import type { ChoreCardData, ChoreHistoryEntry, DemoAvailability, DemoMember } from '../../types/chores-ui'
 import type { ChoreDraft, CompleteChoreResult, MutationResult, UseChoresDemoStateReturn } from '../../hooks/useChoresDemoState'
-import { createSessionLocalChoresRepository } from '../../chores/sessionLocalChoresRepository'
-import { runRepositoryMutation, type ChoresMemberView, type ChoresScope } from '../../chores/repository-types'
+import { createChoresRepositoryForEnvironment } from '../../chores/repositorySelection'
+import { runRepositoryMutation, type ChoresMemberView, type ChoresRepository, type ChoresScope } from '../../chores/repository-types'
 import * as ops from '../../chores/operations'
 import { todayMYT } from '../../chores/today'
 import { nextDemoId } from '../../utils/chores/demo-data'
@@ -64,9 +64,17 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
 
   // One repository per adapter instance. It enforces scope validation on
   // every write; the adapter additionally guards its own React state.
-  const repositoryRef = useRef<ReturnType<typeof createSessionLocalChoresRepository> | null>(null)
+  //
+  // PRODUCTION stays on the SESSION-LOCAL repository (the database deployment
+  // gate for migrations 00020–00024 is not cleared). The Supabase repository
+  // can be exercised in development ONLY by setting
+  // VITE_CHORES_SUPABASE_ADAPTER=1 in the local .env (git-ignored); it then
+  // requires the same configured Supabase client as the rest of the app.
+  // The gate flip itself (defaulting to Supabase) is a separate, explicitly
+  // approved change.
+  const repositoryRef = useRef<ChoresRepository | null>(null)
   if (repositoryRef.current === null) {
-    repositoryRef.current = createSessionLocalChoresRepository()
+    repositoryRef.current = createChoresRepositoryForEnvironment()
   }
   const repository = repositoryRef.current
 
@@ -241,8 +249,13 @@ export function useHouseholdChoresState(): UseChoresDemoStateReturn {
       if (scope === null) return { ok: false, message: 'Your household is not ready yet.' }
       const outcome = ops.updateChore({ ...state, canManageChores: scope.canManage === true }, choreId, draft)
       if (!outcome.ok) return outcome
+      // The chore row version the user OBSERVED when this view was loaded —
+      // the optimistic-concurrency token the server compares against. Never
+      // reread: a concurrent edit by another member must surface as a
+      // stale-write rejection instead of being silently accepted.
+      const observedVersion = state.chores.find((c) => c.id === choreId)?.expectedUpdatedAt
       const result = await runRepositoryMutation(
-        () => repository.updateChore(scope, choreId, draft, memberViews),
+        () => repository.updateChore(scope, choreId, draft, memberViews, observedVersion),
         'Could not update chore. Please try again.',
       )
       if (!result.ok) return result

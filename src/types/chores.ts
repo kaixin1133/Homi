@@ -57,6 +57,17 @@ export interface Chore {
    * chore, it never deletes history). MYT calendar date the archive happened.
    */
   archivedAt?: ChoreDateOnly | null
+  /**
+   * Server row version (updated_at, ISO instant) as LAST OBSERVED BY THE
+   * USER — the optimistic-concurrency token an edit compares against
+   * server-side (update_chore's p_expected_updated_at). Undefined in
+   * session-local state; a Supabase-backed snapshot always fills it. It is
+   * never reread before mutating: the version the user based their edit on
+   * is the one that must be compared, so a mid-flight change by another
+   * member surfaces as a stale-write rejection instead of being silently
+   * accepted.
+   */
+  expectedUpdatedAt?: string
 }
 
 /** True when the chore is retired and excluded from active views and mutations. */

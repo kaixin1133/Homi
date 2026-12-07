@@ -143,10 +143,13 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       return { ok: true }
     },
 
-    async updateChore(scope, choreId, draft, members): Promise<ChoresMutationResult> {
+    async updateChore(scope, choreId, draft, members, expectedUpdatedAt): Promise<ChoresMutationResult> {
       const error = requireScope(scope)
       if (error !== null) return { ok: false, message: error }
       memberViews = members
+      // Session-local rows carry no server version: the observed-version
+      // token exists only for the Supabase repository's stale-write guard.
+      void expectedUpdatedAt
       const outcome = updateChore(stateWithMembers(scope), choreId, draft)
       if (!outcome.ok) return outcome
       state = outcome.next
@@ -266,6 +269,39 @@ export function createSessionLocalChoresRepository(): ChoresRepository & {
       if (!outcome.ok) return outcome
       state = outcome.next
       return { ok: true }
+    },
+
+    async contributionTotals(scope): Promise<import('./repository-types').ChoresTotalsResult> {
+      const error = requireScope(scope)
+      if (error !== null) return { error }
+      // Mirrors get_chore_contribution_totals: completed rows attributed to
+      // creditedMemberId (former members included), open rows to assignee.
+      const current = state ?? {
+        members: [], chores: [], assignments: [], availability: [], exchanges: [],
+        currentDate: scope.currentDate, currentUserId: scope.currentUserId,
+      }
+      const byMember = new Map<string, { memberId: string; completedCount: number; completedPoints: number; outstandingPoints: number }>()
+      const row = (memberId: string) => {
+        let entry = byMember.get(memberId)
+        if (entry === undefined) {
+          entry = { memberId, completedCount: 0, completedPoints: 0, outstandingPoints: 0 }
+          byMember.set(memberId, entry)
+        }
+        return entry
+      }
+      for (const a of current.assignments) {
+        if (a.completedDate !== null) {
+          const credit = a.creditedMemberId ?? a.assigneeId
+          if (credit !== null) {
+            const entry = row(credit)
+            entry.completedCount += 1
+            entry.completedPoints += a.workloadPoints
+          }
+        } else if (a.retiredDate == null && a.assigneeId !== null) {
+          row(a.assigneeId).outstandingPoints += a.workloadPoints
+        }
+      }
+      return [...byMember.values()].sort((x, y) => x.memberId.localeCompare(y.memberId))
     },
 
     __state: () => state,
