@@ -1,5 +1,11 @@
 # DEVELOPMENT_PROGRESS.md — Homi
 
+## PR #14 review corrections (Developer 03, 2026-12-07)
+
+- **Retired assignments:** `getExchangeableAssignment()` now uses `isAssignmentOpen()`, so a retired occurrence can never be offered, requested in a swap, listed as a swap candidate or moved on acceptance (a pending offer expires), even when its chore is active again. Three regression tests.
+- **Manual assignment UI:** `AssignOccurrenceSheet` shows a "Lighter load" chip for members in an approved Exam/Assignment period (still selectable); excluded members keep the "Away" chip and stay unselectable. One UI test covering all five modes and a normal member.
+- Migrations, manifest and bundle unchanged. No Supabase persistence or deployment.
+
 ## Lifestyle branch updated with main (Developer 03, 2026-12-07)
 
 Merged `origin/main` (`eb5cc6a`, PR #13 integration) into `feature/chores-lifestyle-mode`, together with the T2/T3 test-only commit `9da76c0`. Branch preparation only: draft PR, no merge into main, no Supabase persistence or deployment.

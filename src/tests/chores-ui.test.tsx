@@ -8,6 +8,7 @@ import { ChoresPageProvider } from '../pages/chores/ChoresPageProvider'
 import { useChoresPage } from '../pages/chores/chores-page-context'
 import { useChoresDemoState } from '../hooks/useChoresDemoState'
 import { allocateChore } from '../utils/chores/allocation'
+import { AssignOccurrenceSheet } from '../components/chores/AssignOccurrenceSheet'
 
 // Demo-data UI tests. The demo household is anchored at 2026-12-03, with
 // 17 assignments (7 completed, 3 overdue, 7 pending) across 4 members;
@@ -770,5 +771,44 @@ describe('Chore Exchange (Phase 5)', () => {
     // verifies the assignee is untouched).
     expect(screen.queryByText(/wants to swap with you/i)).not.toBeInTheDocument()
     expect(screen.getByText('Passed')).toBeInTheDocument()
+  })
+})
+
+// Developer 01 PR #14 review item 2: manual assignment shows reduced load.
+describe('AssignOccurrenceSheet — lifestyle modes', () => {
+  it('shows Lighter load for Exam/Assignment (selectable) and keeps excluded members unselectable', () => {
+    const approved = (id: string, mode: 'exam' | 'assignment' | 'away' | 'semester-break' | 'other') => ({
+      id, startDate: '2026-12-08', endDate: '2026-12-15', approved: true, status: 'approved' as const, mode,
+    })
+    const ids = ['exam', 'assignment', 'away', 'semester-break', 'other', 'normal'] as const
+    render(
+      <AssignOccurrenceSheet
+        chore={{ id: 'c1', title: 'Dishes', workloadPoints: 10, startDate: '2026-12-10', recurrence: { pattern: 'daily' }, archivedAt: null }}
+        dueDate="2026-12-10"
+        missed={false}
+        members={ids.map((id) => ({ id, name: `Member ${id}` }))}
+        memberInputs={ids.map((id) => ({
+          memberId: id, completedPoints: 0, outstandingPoints: 0, lastAssignedByChore: {},
+          availability: id === 'normal' ? [] : [approved(`p-${id}`, id)],
+        }))}
+        memberName={(id) => `Member ${id}`}
+        currentDate="2026-12-03"
+        suggest={() => ({ choreId: 'c1', dueDate: '2026-12-10', outcome: 'unassigned', assignedMemberId: null, reason: 'n/a' } as never)}
+        onAssign={() => ({ ok: true })}
+        onClose={() => {}}
+      />,
+    )
+    const row = (id: string) => screen.getByRole('button', { name: new RegExp(`Member ${id}`) })
+    for (const id of ['exam', 'assignment']) {
+      expect(row(id)).toBeEnabled()
+      expect(within(row(id)).getByText('Lighter load')).toBeInTheDocument()
+    }
+    for (const id of ['away', 'semester-break', 'other']) {
+      expect(row(id)).toBeDisabled()
+      expect(within(row(id)).getByText('Away')).toBeInTheDocument()
+      expect(within(row(id)).queryByText('Lighter load')).not.toBeInTheDocument()
+    }
+    expect(row('normal')).toBeEnabled()
+    expect(within(row('normal')).queryByText(/Lighter load|Away/)).not.toBeInTheDocument()
   })
 })

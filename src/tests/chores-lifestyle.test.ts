@@ -308,3 +308,46 @@ describe('Lifestyle modes across assignment paths (C2 merge, exchanges)', () => 
     expect(later.exchanges[0].status).toBe('pending')
   })
 })
+
+// Developer 01 PR #14 review item 1: retired occurrences never take part in
+// an exchange, even when their chore is active again.
+describe('Exchanges reject retired assignments (PR #14 review)', () => {
+  const state = (retiredA1: boolean, retiredA2 = false): ops.ChoresState => ({
+    members: [{ id: 'u1', name: 'Alex' }, { id: 'u2', name: 'Bayu' }],
+    // Chore is active (archivedAt null), e.g. restored after an archive.
+    chores: [{ id: 'c1', title: 'Dishes', workloadPoints: 10, startDate: DUE, recurrence: { pattern: 'daily' }, archivedAt: null }],
+    assignments: [
+      { id: 'a1', choreId: 'c1', assigneeId: 'u1', dueDate: DUE, workloadPoints: 10, completedDate: null, source: 'manual', retiredDate: retiredA1 ? ALLOC_DATE : null },
+      { id: 'a2', choreId: 'c1', assigneeId: 'u2', dueDate: '2026-12-11', workloadPoints: 10, completedDate: null, source: 'manual', retiredDate: retiredA2 ? ALLOC_DATE : null },
+    ],
+    availability: [],
+    exchanges: [],
+    currentUserId: 'u1',
+    currentDate: ALLOC_DATE,
+  })
+
+  it('cannot offer a retired assignment', () => {
+    expect(ops.requestExchange(state(true), 'a1', 'u2', 'x1').ok).toBe(false)
+  })
+
+  it('cannot ask for a retired assignment in a swap, and it is not a swap candidate', () => {
+    expect(ops.requestExchange(state(false, true), 'a1', 'u2', 'x1', 'a2').ok).toBe(false)
+    expect(ops.swapCandidates(state(false, true), 'u2')).toEqual([])
+  })
+
+  it('a pending offer expires if the assignment is retired before acceptance', () => {
+    const offered = ops.requestExchange(state(false), 'a1', 'u2', 'x1')
+    expect(offered.ok).toBe(true)
+    if (!offered.ok) return
+    const retired: ops.ChoresState = {
+      ...offered.next,
+      currentUserId: 'u2',
+      assignments: offered.next.assignments.map((a) => (a.id === 'a1' ? { ...a, retiredDate: ALLOC_DATE } : a)),
+    }
+    const outcome = ops.acceptExchange(retired, 'x1')
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    expect(outcome.next.exchanges[0].status).toBe('expired')
+    expect(outcome.next.assignments.find((a) => a.id === 'a1')!.assigneeId).toBe('u1')
+  })
+})

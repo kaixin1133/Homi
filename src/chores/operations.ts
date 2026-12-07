@@ -812,6 +812,9 @@ function getExchangeableAssignment(
   const assignment = state.assignments.find((a) => a.id === assignmentId)
   if (assignment === undefined) return { ok: false, message: 'That chore no longer exists.' }
   if (assignment.completedDate !== null) return { ok: false, message: 'Completed chores cannot be exchanged.' }
+  // Retired occurrences (from archiving) stay closed even if the chore
+  // becomes active again, so they can never be exchanged.
+  if (!isAssignmentOpen(assignment)) return { ok: false, message: 'This chore occurrence is no longer active.' }
   const chore = state.chores.find((c) => c.id === assignment.choreId)
   if (chore === undefined) return { ok: false, message: 'That chore no longer exists.' }
   if (isChoreArchived(chore)) return { ok: false, message: 'Archived chores cannot be exchanged.' }
