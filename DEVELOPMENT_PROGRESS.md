@@ -1,3 +1,13 @@
+## Developer 01 — PR #18 integration review (2026-12-07)
+
+PR #18 remains a preparation-only integration: production still selects the session-local repository; migrations 00020–00024 remain undeployed; no hosted Supabase data or schema was changed.
+
+- Reviewed the production adapter's load lifecycle and identified a UI gap: repository loading/error feedback was confined to the Team tab, allowing the default To do view to look empty after a failed read. The shared Chores view now displays loading/error/retry state above the tabs, withholds tab content until the repository is ready, and disables Add chore while loading or failed.
+- Updated the production footer and adapter documentation to distinguish the session-local production default from the development-only Supabase opt-in. Updated the shared view comments to describe its demo and household-scoped state sources accurately.
+- Added a GitHub Actions CI workflow for lint, typecheck, unit tests and production build. The first independent run passed lint and typecheck but exposed one asynchronous test race (1,268 passed, 1 failed): the production integration test expected the empty-state text before the session-local repository had reached ready. Updated the test to await the ready-state message and the shared create helper to wait until Add chore is enabled.
+- CI for the latest review head is being rerun. Do not mark this PR ready or merge until the latest head reports lint, typecheck, all tests and build as passing.
+- No SQL migration, Supabase deployment, adapter activation, or real-account write was performed. Those remain separate approval gates.
+
 ## Chores Supabase integration corrections completed (Developer 03, 2026-12-07)
 
 Follow-up to Developer 01's corrective commit `37c2bcf` (dev-only gate via `import.meta.env.DEV`, repository load generation invalidation, fail-closed initial loads, server-authoritative completion points — all preserved and regression-tested). Branch `feature/chores-supabase-integration`, continuing the draft PR. All nine directed responsibilities implemented; production remains session-local, migrations 00020–00024 untouched, nothing deployed.
