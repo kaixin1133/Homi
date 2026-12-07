@@ -1287,4 +1287,1061 @@ begin
   return hid;
 end $$;
 
+
+-- MIGRATION 00010_finance_expenses.sql
+-- Homi migration 00010: Finance expenses and allocations (PROPOSAL — NOT DEPLOYED).
+-- Developer 02 Finance. Requires 00001–00007 applied. Reserved Finance range 00010–00019.
+--
+-- Design notes:
+-- - All monetary amounts are integer sen (RM 1.00 = 100 sen). No floating point.
+-- - Allocations reconcile exactly with their source expense: a deferred trigger
+--   validates sum(allocated_sen) = total_sen at transaction completion.
+-- - userId references auth.users (via profiles.id); participant identity uses
+--   user_id per SHARED_CONTRACTS.md (payer semantics), membership-scoped data
+--   stays household-scoped.
+-- - RLS: household scoping via public.is_household_member(household_id) helpers
+--   established by Core policies (00003/00005 pattern).
+
+-- ---------------------------------------------------------------- expenses
+create table public.finance_expenses (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  created_by uuid not null references public.profiles (id),
+  title text not null check (char_length(btrim(title)) between 1 and 120),
+  description text check (description is null or char_length(description) <= 500),
+  total_sen integer not null check (total_sen >= 0 and total_sen <= 9223372036854775807 / 2),
+  currency text not null default 'MYR' check (currency = 'MYR'),
+  category text not null check (category in (
+    'rent', 'utilities', 'internet', 'groceries', 'household_supplies',
+    'cleaning', 'maintenance', 'other')),
+  expense_date date not null,
+  due_date date check (due_date is null or due_date >= expense_date),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (id, household_id)
+);
+
+comment on table public.finance_expenses is
+  'Finance expense obligations. Integer sen amounts; household-scoped (PROPOSED, not deployed).';
+
+create index finance_expenses_household_idx on public.finance_expenses (household_id, expense_date desc);
+create index finance_expenses_created_by_idx on public.finance_expenses (created_by);
+
+-- ------------------------------------------------------- expense allocations
+create table public.finance_expense_allocations (
+  id uuid primary key default gen_random_uuid(),
+  expense_id uuid not null references public.finance_expenses (id) on delete cascade,
+  household_id uuid not null references public.households (id),
+  user_id uuid not null references public.profiles (id),
+  allocated_sen integer not null check (allocated_sen >= 0),
+  allocation_method text not null check (allocation_method in (
+    'equal', 'custom', 'percentage', 'weighted', 'occupancy', 'hybrid')),
+  created_at timestamptz not null default now(),
+  unique (expense_id, user_id)
+);
+
+comment on table public.finance_expense_allocations is
+  'Per-member allocation shares for an expense. Exact reconciliation enforced by trigger (PROPOSED).';
+
+create index finance_expense_allocations_expense_idx on public.finance_expense_allocations (expense_id);
+create index finance_expense_allocations_household_idx on public.finance_expense_allocations (household_id);
+
+-- Exact reconciliation: allocation sum must equal the expense total.
+create or replace function public.finance_check_allocation_reconciliation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  expense_total integer;
+  allocated_total bigint;
+begin
+  select total_sen into expense_total
+    from public.finance_expenses where id = coalesce(new.expense_id, old.expense_id);
+  select coalesce(sum(allocated_sen), 0) into allocated_total
+    from public.finance_expense_allocations
+    where expense_id = coalesce(new.expense_id, old.expense_id);
+  if allocated_total <> expense_total then
+    raise exception 'FINANCE_ALLOCATION_MISMATCH: allocations total % sen but expense is % sen',
+      allocated_total, expense_total
+      using errcode = 'P0003';
+  end if;
+  return null;
+end;
+$$;
+
+create constraint trigger finance_allocation_reconciliation_trigger
+  after insert or update or delete on public.finance_expense_allocations
+  deferrable initially deferred
+  for each row execute function public.finance_check_allocation_reconciliation();
+
+-- Allocation members must be participants we can verify household-wise: the
+-- allocation's household must match its expense's household.
+alter table public.finance_expense_allocations
+  add constraint finance_allocation_household_matches
+  foreign key (expense_id, household_id)
+  references public.finance_expenses (id, household_id)
+  on delete cascade;
+
+-- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
+-- internal, never client APIs.
+revoke all on function public.finance_check_allocation_reconciliation() from public, anon;
+
+
+-- MIGRATION 00011_finance_utility_bills.sql
+-- Homi migration 00011: Finance utility bills (PROPOSAL — NOT DEPLOYED).
+-- Separate obligation type from expenses — never merged with finance_expenses.
+
+create table public.finance_utility_bills (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  created_by uuid not null references public.profiles (id),
+  utility_type text not null check (utility_type in ('electricity', 'water', 'internet', 'other')),
+  description text not null check (char_length(btrim(description)) between 1 and 120),
+  total_sen integer not null check (total_sen >= 0),
+  period_start date not null,
+  period_end date not null check (period_end >= period_start),
+  issue_date date not null,
+  due_date date check (due_date is null or due_date >= issue_date),
+  paid_by_user_id uuid not null references public.profiles (id),
+  status text not null default 'pending' check (status in ('pending', 'partially_settled', 'settled')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (id, household_id)
+);
+
+comment on table public.finance_utility_bills is
+  'Finance utility-bill obligations. Status is derived from payments by the application layer and maintained transactionally (PROPOSED, not deployed).';
+
+create index finance_utility_bills_household_idx on public.finance_utility_bills (household_id, issue_date desc);
+create index finance_utility_bills_payer_idx on public.finance_utility_bills (paid_by_user_id);
+
+-- Bill participants (who shares the cost).
+create table public.finance_utility_bill_participants (
+  bill_id uuid not null references public.finance_utility_bills (id) on delete cascade,
+  household_id uuid not null references public.households (id),
+  user_id uuid not null references public.profiles (id),
+  occupancy_days integer check (occupancy_days is null or occupancy_days > 0),
+  primary key (bill_id, user_id)
+);
+
+create index finance_utility_bill_participants_household_idx on public.finance_utility_bill_participants (household_id);
+
+-- Bill allocations, reconciling exactly with the bill total.
+create table public.finance_utility_bill_allocations (
+  id uuid primary key default gen_random_uuid(),
+  bill_id uuid not null references public.finance_utility_bills (id) on delete cascade,
+  household_id uuid not null references public.households (id),
+  user_id uuid not null references public.profiles (id),
+  allocated_sen integer not null check (allocated_sen >= 0),
+  allocation_method text not null check (allocation_method in (
+    'equal', 'custom', 'percentage', 'weighted', 'occupancy', 'hybrid')),
+  created_at timestamptz not null default now(),
+  unique (bill_id, user_id)
+);
+
+create index finance_utility_bill_allocations_bill_idx on public.finance_utility_bill_allocations (bill_id);
+
+create or replace function public.finance_check_bill_allocation_reconciliation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  bill_total integer;
+  allocated_total bigint;
+begin
+  select total_sen into bill_total
+    from public.finance_utility_bills where id = coalesce(new.bill_id, old.bill_id);
+  select coalesce(sum(allocated_sen), 0) into allocated_total
+    from public.finance_utility_bill_allocations
+    where bill_id = coalesce(new.bill_id, old.bill_id);
+  if allocated_total <> bill_total then
+    raise exception 'FINANCE_BILL_ALLOCATION_MISMATCH: allocations total % sen but bill is % sen',
+      allocated_total, bill_total
+      using errcode = 'P0003';
+  end if;
+  return null;
+end;
+$$;
+
+create constraint trigger finance_bill_allocation_reconciliation_trigger
+  after insert or update or delete on public.finance_utility_bill_allocations
+  deferrable initially deferred
+  for each row execute function public.finance_check_bill_allocation_reconciliation();
+
+-- SECURITY DEFINER hardening (Core 00005 convention): trigger functions are
+-- internal, never client APIs.
+revoke all on function public.finance_check_bill_allocation_reconciliation() from public, anon;
+
+
+-- MIGRATION 00012_finance_payments.sql
+-- Homi migration 00012: Finance payments (PROPOSAL — NOT DEPLOYED).
+-- A payment is money already paid toward ONE obligation (expense or utility
+-- bill). Duplicate prevention is enforced by a unique constraint on the
+-- semantic identity (obligation, payer, amount, date) plus an idempotency key.
+-- Overpayment is rejected by a transactional RPC (00013).
+
+create table public.finance_payments (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  obligation_type text not null check (obligation_type in ('expense', 'utility_bill')),
+  expense_id uuid references public.finance_expenses (id),
+  bill_id uuid references public.finance_utility_bills (id),
+  -- Exactly one obligation reference must be set, matching the type.
+  constraint finance_payment_single_obligation check (
+    (obligation_type = 'expense' and expense_id is not null and bill_id is null)
+    or (obligation_type = 'utility_bill' and bill_id is not null and expense_id is null)
+  ),
+  payer_user_id uuid not null references public.profiles (id),
+  recipient_user_id uuid references public.profiles (id),
+  amount_sen integer not null check (amount_sen > 0),
+  payment_date date not null,
+  method text check (method is null or char_length(method) <= 40),
+  note text check (note is null or char_length(note) <= 200),
+  status text not null default 'confirmed' check (status = 'confirmed'),
+  idempotency_key uuid not null default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  -- Duplicate prevention: identical semantic payment cannot repeat.
+  unique (household_id, obligation_type, expense_id, bill_id, payer_user_id, amount_sen, payment_date)
+);
+
+comment on table public.finance_payments is
+  'Recorded payments toward finance obligations. Authoritative for settlement status (PROPOSED, not deployed).';
+
+create index finance_payments_household_idx on public.finance_payments (household_id, payment_date desc);
+create index finance_payments_expense_idx on public.finance_payments (expense_id) where expense_id is not null;
+create index finance_payments_bill_idx on public.finance_payments (bill_id) where bill_id is not null;
+create index finance_payments_payer_idx on public.finance_payments (payer_user_id);
+
+
+-- MIGRATION 00013_finance_budgets_and_rpc.sql
+-- Homi migration 00013: Finance budgets + settlement status RPC (PROPOSAL — NOT DEPLOYED).
+
+create table public.finance_budgets (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id),
+  category text not null check (
+    category in (
+      'rent', 'utilities', 'internet', 'groceries', 'household_supplies',
+      'cleaning', 'maintenance', 'other'
+    )
+    or category ~ '^utility:(electricity|water|internet|other)$'
+  ),
+  planned_sen integer not null check (planned_sen >= 0),
+  period_start date not null,
+  period_end date not null check (period_end >= period_start),
+  note text check (note is null or char_length(note) <= 200),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  -- One budget per category per non-overlapping period (application validates
+  -- overlap; DB enforces the exact (category, period) duplicate case).
+  unique (household_id, category, period_start, period_end)
+);
+
+comment on table public.finance_budgets is
+  'Household category budgets per period. Actual spending derives from finance_expenses/finance_utility_bills (PROPOSED, not deployed).';
+
+create index finance_budgets_household_idx on public.finance_budgets (household_id, period_start desc);
+
+-- ------------------------------------------------------------------ RLS
+-- Helper (mirrors the Core policy pattern): membership check via
+-- household_members. SECURITY DEFINER with pinned search path, following
+-- the deployed Core conventions.
+
+create or replace function public.is_finance_household_member(target_household_id uuid)
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select exists (
+    select 1 from public.household_members hm
+    where hm.household_id = target_household_id
+      and hm.user_id = auth.uid()
+  )
+$$;
+
+alter table public.finance_expenses enable row level security;
+alter table public.finance_expense_allocations enable row level security;
+alter table public.finance_utility_bills enable row level security;
+alter table public.finance_utility_bill_participants enable row level security;
+alter table public.finance_utility_bill_allocations enable row level security;
+alter table public.finance_payments enable row level security;
+alter table public.finance_budgets enable row level security;
+
+-- Household members can read; only members can insert; updates/deletes are
+-- member-scoped (creator- or member-wide per shared contract: household data
+-- is shared, so any member may maintain records; RLS enforces membership).
+
+create policy finance_expenses_select on public.finance_expenses
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_expenses_insert on public.finance_expenses
+  for insert to authenticated
+  with check (
+    public.is_finance_household_member(household_id)
+    and created_by = auth.uid()
+  );
+
+create policy finance_expenses_update on public.finance_expenses
+  for update to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_expenses_delete on public.finance_expenses
+  for delete to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_expense_allocations_select on public.finance_expense_allocations
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_expense_allocations_write on public.finance_expense_allocations
+  for all to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_bills_select on public.finance_utility_bills
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_bills_insert on public.finance_utility_bills
+  for insert to authenticated
+  with check (
+    public.is_finance_household_member(household_id)
+    and created_by = auth.uid()
+    and paid_by_user_id = auth.uid()
+  );
+
+create policy finance_bills_update on public.finance_utility_bills
+  for update to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_bills_delete on public.finance_utility_bills
+  for delete to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_bill_participants_all on public.finance_utility_bill_participants
+  for all to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_bill_allocations_select on public.finance_utility_bill_allocations
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_bill_allocations_write on public.finance_utility_bill_allocations
+  for all to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_payments_select on public.finance_payments
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_payments_insert on public.finance_payments
+  for insert to authenticated
+  with check (
+    public.is_finance_household_member(household_id)
+    and payer_user_id = auth.uid()
+  );
+
+create policy finance_payments_update on public.finance_payments
+  for update to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_payments_delete on public.finance_payments
+  for delete to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_budgets_select on public.finance_budgets
+  for select to authenticated
+  using (public.is_finance_household_member(household_id));
+
+create policy finance_budgets_insert on public.finance_budgets
+  for insert to authenticated
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_budgets_update on public.finance_budgets
+  for update to authenticated
+  using (public.is_finance_household_member(household_id))
+  with check (public.is_finance_household_member(household_id));
+
+create policy finance_budgets_delete on public.finance_budgets
+  for delete to authenticated
+  using (public.is_finance_household_member(household_id));
+
+-- ------------------------------------------------------- atomic payment RPC
+-- Records a payment and updates the obligation status in ONE transaction,
+-- rejecting overpayments and duplicates atomically. The caller's household
+-- membership is validated inside the RPC (never trusts client household ids).
+
+create or replace function public.record_finance_payment(
+  p_obligation_type text,
+  p_obligation_id uuid,
+  p_amount_sen integer,
+  p_payment_date date,
+  p_payer_user_id uuid,
+  p_method text default null,
+  p_note text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_household_id uuid;
+  v_total_sen integer;
+  v_paid_sen bigint;
+  v_payment_id uuid;
+begin
+  if p_amount_sen is null or p_amount_sen <= 0 then
+    raise exception 'FINANCE_INVALID_AMOUNT: payment must be a positive integer of sen, got %', p_amount_sen
+      using errcode = '22023';
+  end if;
+
+  -- Resolve the obligation and its household.
+  if p_obligation_type = 'expense' then
+    select household_id, total_sen into v_household_id, v_total_sen
+      from public.finance_expenses where id = p_obligation_id for update;
+  elsif p_obligation_type = 'utility_bill' then
+    select household_id, total_sen into v_household_id, v_total_sen
+      from public.finance_utility_bills where id = p_obligation_id for update;
+  else
+    raise exception 'FINANCE_INVALID_TYPE: unknown obligation type %', p_obligation_type
+      using errcode = '22023';
+  end if;
+
+  if v_household_id is null then
+    raise exception 'FINANCE_OBLIGATION_NOT_FOUND: no such obligation'
+      using errcode = 'P0002';
+  end if;
+
+  -- Authoritative membership check inside the RPC.
+  if not public.is_finance_household_member(v_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED: caller is not a member of this household'
+      using errcode = '42501';
+  end if;
+
+  -- Ensure payment is recorded under the authenticated user's identity.
+  if p_payer_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: payer must be the authenticated user'
+      using errcode = '42501';
+  end if;
+
+  -- Overpayment guard against current recorded payments.
+  select coalesce(sum(amount_sen), 0) into v_paid_sen
+    from public.finance_payments
+    where household_id = v_household_id
+      and obligation_type = p_obligation_type
+      and ((p_obligation_type = 'expense' and expense_id = p_obligation_id)
+        or (p_obligation_type = 'utility_bill' and bill_id = p_obligation_id));
+
+  if v_paid_sen + p_amount_sen > v_total_sen then
+    raise exception 'FINANCE_EXCEEDS_REMAINING: payment % sen exceeds remaining % sen of % sen',
+      p_amount_sen, v_total_sen - v_paid_sen, v_total_sen
+      using errcode = 'P0003';
+  end if;
+
+  -- Insert (the unique constraint rejects exact duplicates atomically).
+  insert into public.finance_payments (
+    household_id, obligation_type, expense_id, bill_id,
+    payer_user_id, amount_sen, payment_date, method, note
+  ) values (
+    v_household_id, p_obligation_type,
+    case when p_obligation_type = 'expense' then p_obligation_id end,
+    case when p_obligation_type = 'utility_bill' then p_obligation_id end,
+    p_payer_user_id, p_amount_sen, p_payment_date, p_method, p_note
+  )
+  returning id into v_payment_id;
+
+  -- Keep the bill status column in sync (expenses derive status dynamically;
+  -- bills persist it for history).
+  if p_obligation_type = 'utility_bill' then
+    select coalesce(sum(amount_sen), 0) into v_paid_sen
+      from public.finance_payments
+      where household_id = v_household_id and bill_id = p_obligation_id;
+    update public.finance_utility_bills
+      set status = case
+            when v_paid_sen >= total_sen then 'settled'
+            when v_paid_sen > 0 then 'partially_settled'
+            else 'pending'
+          end,
+          updated_at = now()
+      where id = p_obligation_id;
+  end if;
+
+  return v_payment_id;
+end;
+$$;
+
+revoke all on function public.record_finance_payment(text, uuid, integer, date, uuid, text, text) from public, anon;
+grant execute on function public.record_finance_payment(text, uuid, integer, date, uuid, text, text) to authenticated;
+
+-- SECURITY DEFINER function hardening (Core 00005 convention): functions
+-- declared SECURITY DEFINER must not be executable by anon/PUBLIC; RLS
+-- helpers are internal predicates, never client APIs.
+revoke all on function public.is_finance_household_member(uuid) from public, anon;
+
+
+-- MIGRATION 00014_finance_transactional_edits.sql
+-- Homi migration 00014: transactional expense/bill edit RPCs (PROPOSAL — NOT DEPLOYED).
+--
+-- WHY: updateExpense/updateUtilityBill (src/features/finance/services/updateService.ts)
+-- replaced allocations with DELETE + INSERT across separate PostgREST statements.
+-- Each statement commits independently, but the allocation-reconciliation
+-- constraint triggers (00010/00011) are DEFERRED to each statement's commit.
+-- Deleting the last allocation row for an obligation whose total was already
+-- raised therefore aborts the whole edit with FINANCE_ALLOCATION_MISMATCH and
+-- leaves the row half-updated (total changed, allocations stale).
+--
+-- FIX: perform total + allocation replacement inside ONE transaction so the
+-- deferred triggers evaluate the final consistent state at COMMIT.
+-- SECURITY DEFINER + membership check preserve the same authorisation RLS
+-- provides; no policy is weakened.
+
+-- 00014's expense-edit RPC references the payer field. Add it before defining
+-- that function so a clean sequential migration run is valid. Existing payer
+-- identity is unknown; do not infer it from created_by.
+alter table public.finance_expenses add column paid_by_user_id uuid references public.profiles(id);
+
+alter table public.finance_utility_bill_participants add column allocation_input jsonb not null default '{}'::jsonb;
+
+-- Transactional expense edit: updates the total and replaces allocations.
+create or replace function public.update_finance_expense_allocations(
+  p_expense_id uuid,
+  p_household_id uuid,
+  p_total_sen integer,
+  p_allocations jsonb,  -- [{user_id, allocated_sen, allocation_method}]
+  p_fields jsonb default '{}'::jsonb  -- optional {title, category, expense_date, due_date}
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_method text;
+  v_total integer;
+begin
+  -- Authorisation: caller must be a household member (mirrors RLS).
+  if not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  -- The expense must exist in exactly this household.
+  if not exists (
+    select 1 from public.finance_expenses
+    where id = p_expense_id and household_id = p_household_id
+  ) then
+    raise exception 'FINANCE_NOT_AUTHORISED' using errcode = '42501';
+  end if;
+
+  -- NULL total means "fields-only edit": keep the stored total so the final
+  -- reconciliation trigger still compares against a defined number.
+  v_total := coalesce(p_total_sen, (select total_sen from public.finance_expenses where id = p_expense_id));
+
+  -- Optional field updates.
+  if p_fields ? 'title' then
+    update public.finance_expenses set title = p_fields->>'title', updated_at = now()
+    where id = p_expense_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'category' then
+    update public.finance_expenses set category = p_fields->>'category', updated_at = now()
+    where id = p_expense_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'expense_date' then
+    update public.finance_expenses set expense_date = (p_fields->>'expense_date')::date, updated_at = now()
+    where id = p_expense_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'due_date' then
+    update public.finance_expenses
+    set due_date = nullif(p_fields->>'due_date', '')::date, updated_at = now()
+    where id = p_expense_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'paid_by_user_id' then
+    if not exists (select 1 from public.household_members where household_id = p_household_id and user_id = (p_fields->>'paid_by_user_id')::uuid) then
+      raise exception 'FINANCE_PAYER_NOT_MEMBER' using errcode = '42501';
+    end if;
+    update public.finance_expenses set paid_by_user_id = (p_fields->>'paid_by_user_id')::uuid, updated_at = now()
+    where id = p_expense_id and household_id = p_household_id;
+  end if;
+
+  -- Replace allocations and total in ONE transaction. The deferred
+  -- reconciliation trigger validates the final state at commit.
+  -- A NULL total with an EMPTY allocation list is a pure fields-only edit:
+  -- allocation rows are left untouched (deleting them would break
+  -- reconciliation). A non-null total or a non-empty list always means
+  -- "replace the allocation set".
+  if p_total_sen is not null or jsonb_array_length(p_allocations) > 0 then
+    delete from public.finance_expense_allocations
+    where expense_id = p_expense_id and household_id = p_household_id;
+
+    if jsonb_array_length(p_allocations) > 0 then
+      insert into public.finance_expense_allocations
+        (expense_id, household_id, user_id, allocated_sen, allocation_method)
+      select
+        p_expense_id,
+        p_household_id,
+        (a->>'user_id')::uuid,
+        (a->>'allocated_sen')::integer,
+        coalesce(a->>'allocation_method', 'equal')
+      from jsonb_array_elements(p_allocations) as a;
+    end if;
+
+    update public.finance_expenses
+    set total_sen = v_total, updated_at = now()
+    where id = p_expense_id and household_id = p_household_id;
+  end if;
+end;
+$$;
+
+-- Transactional utility-bill edit: same pattern for bills.
+create or replace function public.update_finance_bill_allocations(
+  p_bill_id uuid,
+  p_household_id uuid,
+  p_total_sen integer,
+  p_allocations jsonb,
+  p_fields jsonb default '{}'::jsonb  -- optional {description, due_date, period_start, period_end}
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_total integer;
+begin
+  if not public.is_finance_household_member(p_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED' using errcode = '42501';
+  end if;
+  if not exists (
+    select 1 from public.finance_utility_bills
+    where id = p_bill_id and household_id = p_household_id
+  ) then
+    raise exception 'FINANCE_NOT_AUTHORISED' using errcode = '42501';
+  end if;
+
+  -- NULL total means "fields-only edit": keep the stored total.
+  v_total := coalesce(p_total_sen, (select total_sen from public.finance_utility_bills where id = p_bill_id));
+
+  if p_fields ? 'description' then
+    update public.finance_utility_bills set description = p_fields->>'description', updated_at = now()
+    where id = p_bill_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'due_date' then
+    update public.finance_utility_bills
+    set due_date = nullif(p_fields->>'due_date', '')::date, updated_at = now()
+    where id = p_bill_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'period_start' then
+    update public.finance_utility_bills set period_start = (p_fields->>'period_start')::date, updated_at = now()
+    where id = p_bill_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'period_end' then
+    update public.finance_utility_bills set period_end = (p_fields->>'period_end')::date, updated_at = now()
+    where id = p_bill_id and household_id = p_household_id;
+  end if;
+  if p_fields ? 'participants' then
+    if jsonb_typeof(p_fields->'participants') <> 'array' then raise exception 'FINANCE_INVALID_PARTICIPANTS' using errcode='22023'; end if;
+    if exists (
+      select 1 from jsonb_array_elements(p_fields->'participants') p
+      where not exists (select 1 from public.household_members m where m.household_id=p_household_id and m.user_id=(p->>'userId')::uuid)
+    ) then raise exception 'FINANCE_PARTICIPANT_NOT_MEMBER' using errcode='42501'; end if;
+    delete from public.finance_utility_bill_participants where bill_id=p_bill_id and household_id=p_household_id;
+    insert into public.finance_utility_bill_participants (bill_id,household_id,user_id,occupancy_days,allocation_input)
+      select p_bill_id,p_household_id,(p->>'userId')::uuid,nullif(p->>'occupancyDays','')::integer,p-'userId'-'occupancyDays'
+      from jsonb_array_elements(p_fields->'participants') p;
+  end if;
+
+  -- Same fields-only guard as the expense RPC.
+  if p_total_sen is not null or jsonb_array_length(p_allocations) > 0 then
+    delete from public.finance_utility_bill_allocations
+    where bill_id = p_bill_id and household_id = p_household_id;
+
+    if jsonb_array_length(p_allocations) > 0 then
+      insert into public.finance_utility_bill_allocations
+        (bill_id, household_id, user_id, allocated_sen, allocation_method)
+      select
+        p_bill_id,
+        p_household_id,
+        (a->>'user_id')::uuid,
+        (a->>'allocated_sen')::integer,
+        coalesce(a->>'allocation_method', 'equal')
+      from jsonb_array_elements(p_allocations) as a;
+    end if;
+
+    update public.finance_utility_bills
+    set total_sen = v_total, updated_at = now()
+    where id = p_bill_id and household_id = p_household_id;
+  end if;
+end;
+$$;
+
+revoke all on function public.update_finance_expense_allocations(uuid, uuid, integer, jsonb, jsonb) from public, anon;
+revoke all on function public.update_finance_bill_allocations(uuid, uuid, integer, jsonb, jsonb) from public, anon;
+grant execute on function public.update_finance_expense_allocations(uuid, uuid, integer, jsonb, jsonb) to authenticated;
+grant execute on function public.update_finance_bill_allocations(uuid, uuid, integer, jsonb, jsonb) to authenticated;
+
+
+-- MIGRATION 00015_finance_integrity_repairs.sql
+-- Finance repair proposal. Not deployed; see supabase/README.md.
+-- Preserve creator identity separately; historical payer is unknown and must
+-- remain NULL until a user verifies it.
+alter table public.finance_expenses add column if not exists paid_by_user_id uuid references public.profiles(id);
+
+-- Persist original split inputs in addition to exact sen results.
+alter table public.finance_utility_bill_allocations add column allocation_input jsonb not null default '{}'::jsonb;
+alter table public.finance_expense_allocations add column allocation_input jsonb not null default '{}'::jsonb;
+alter table public.finance_utility_bill_participants add column if not exists allocation_input jsonb not null default '{}'::jsonb;
+
+-- Serialize category period edits/creates before checking overlap.
+create or replace function public.finance_reject_overlapping_budget()
+returns trigger language plpgsql security definer set search_path=public as $$
+begin
+  perform pg_advisory_xact_lock(hashtextextended(new.household_id::text||':'||new.category,0));
+  if exists(select 1 from public.finance_budgets b where b.household_id=new.household_id and b.category=new.category
+    and b.id is distinct from new.id and daterange(b.period_start,b.period_end,'[]') && daterange(new.period_start,new.period_end,'[]')) then
+    raise exception 'FINANCE_BUDGET_PERIOD_OVERLAP' using errcode='23P01';
+  end if;
+  return new;
+end $$;
+drop trigger if exists finance_budget_no_overlap on public.finance_budgets;
+create trigger finance_budget_no_overlap before insert or update on public.finance_budgets
+for each row execute function public.finance_reject_overlapping_budget();
+revoke all on function public.finance_reject_overlapping_budget() from public,anon;
+
+create or replace function public.create_finance_expense(p_data jsonb,p_allocations jsonb)
+returns uuid language plpgsql security definer set search_path=public as $$
+declare v_id uuid; v_household uuid := (p_data->>'household_id')::uuid; v_total integer := (p_data->>'total_sen')::integer;
+begin
+  if not public.is_finance_household_member(v_household) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
+  if (p_data->>'created_by')::uuid is distinct from auth.uid() then raise exception 'FINANCE_CREATOR_NOT_AUTHORISED' using errcode='42501'; end if;
+  if jsonb_typeof(p_allocations)<>'array' or jsonb_array_length(p_allocations)=0 or
+     (select coalesce(sum((a->>'allocated_sen')::bigint),0) from jsonb_array_elements(p_allocations) a)<>v_total then
+    raise exception 'FINANCE_ALLOCATION_MISMATCH' using errcode='P0003'; end if;
+  if not exists(select 1 from public.household_members where household_id=v_household and user_id=(p_data->>'paid_by_user_id')::uuid) then raise exception 'FINANCE_PAYER_NOT_MEMBER' using errcode='42501'; end if;
+  if exists(select 1 from jsonb_array_elements(p_allocations) a where not exists(select 1 from public.household_members where household_id=v_household and user_id=(a->>'user_id')::uuid)) then raise exception 'FINANCE_PARTICIPANT_NOT_MEMBER' using errcode='42501'; end if;
+  insert into public.finance_expenses(household_id,created_by,paid_by_user_id,title,description,total_sen,category,expense_date,due_date)
+  values(v_household,(p_data->>'created_by')::uuid,(p_data->>'paid_by_user_id')::uuid,p_data->>'title',p_data->>'description',v_total,p_data->>'category',(p_data->>'expense_date')::date,nullif(p_data->>'due_date','')::date) returning id into v_id;
+  insert into public.finance_expense_allocations(expense_id,household_id,user_id,allocated_sen,allocation_method)
+  select v_id,v_household,(a->>'user_id')::uuid,(a->>'allocated_sen')::integer,coalesce(a->>'allocation_method','equal') from jsonb_array_elements(p_allocations) a;
+  return v_id;
+end $$;
+
+create or replace function public.create_finance_bill(p_data jsonb,p_participants jsonb,p_allocations jsonb)
+returns uuid language plpgsql security definer set search_path=public as $$
+declare v_id uuid; v_household uuid := (p_data->>'household_id')::uuid; v_total integer := (p_data->>'total_sen')::integer;
+begin
+  if not public.is_finance_household_member(v_household) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
+  if (p_data->>'created_by')::uuid is distinct from auth.uid() then raise exception 'FINANCE_CREATOR_NOT_AUTHORISED' using errcode='42501'; end if;
+  if not exists(select 1 from public.household_members where household_id=v_household and user_id=(p_data->>'paid_by_user_id')::uuid) then raise exception 'FINANCE_PAYER_NOT_MEMBER' using errcode='42501'; end if;
+  if jsonb_typeof(p_participants)<>'array' or jsonb_array_length(p_participants)=0 or jsonb_typeof(p_allocations)<>'array' or jsonb_array_length(p_allocations)=0 or
+    (select coalesce(sum((a->>'allocated_sen')::bigint),0) from jsonb_array_elements(p_allocations) a)<>v_total then raise exception 'FINANCE_ALLOCATION_MISMATCH' using errcode='P0003'; end if;
+  if jsonb_array_length(p_allocations)<>jsonb_array_length(p_participants)
+    or exists(select 1 from jsonb_array_elements(p_allocations) a where not exists(select 1 from jsonb_array_elements(p_participants) p where (p->>'userId')::uuid=(a->>'user_id')::uuid))
+    or exists(select 1 from jsonb_array_elements(p_participants) p where not exists(select 1 from jsonb_array_elements(p_allocations) a where (p->>'userId')::uuid=(a->>'user_id')::uuid)) then
+    raise exception 'FINANCE_PARTICIPANT_ALLOCATION_MISMATCH' using errcode='P0003';
+  end if;
+  if exists(select 1 from jsonb_array_elements(p_participants) a where not exists(select 1 from public.household_members where household_id=v_household and user_id=(a->>'userId')::uuid)) or exists(select 1 from jsonb_array_elements(p_allocations) a where not exists(select 1 from public.household_members where household_id=v_household and user_id=(a->>'user_id')::uuid)) then raise exception 'FINANCE_PARTICIPANT_NOT_MEMBER' using errcode='42501'; end if;
+  insert into public.finance_utility_bills(household_id,created_by,utility_type,description,total_sen,period_start,period_end,issue_date,due_date,paid_by_user_id,status)
+  values(v_household,(p_data->>'created_by')::uuid,p_data->>'utility_type',p_data->>'description',v_total,(p_data->>'period_start')::date,(p_data->>'period_end')::date,(p_data->>'issue_date')::date,nullif(p_data->>'due_date','')::date,(p_data->>'paid_by_user_id')::uuid,'pending') returning id into v_id;
+  insert into public.finance_utility_bill_participants(bill_id,household_id,user_id,occupancy_days,allocation_input)
+  select v_id,v_household,(a->>'userId')::uuid,nullif(a->>'occupancyDays','')::integer,a-'userId'-'occupancyDays' from jsonb_array_elements(p_participants) a;
+  insert into public.finance_utility_bill_allocations(bill_id,household_id,user_id,allocated_sen,allocation_method)
+  select v_id,v_household,(a->>'user_id')::uuid,(a->>'allocated_sen')::integer,coalesce(a->>'allocation_method','equal') from jsonb_array_elements(p_allocations) a;
+  return v_id;
+end $$;
+
+-- Remove the semantic uniqueness rule, which incorrectly rejects two real
+-- equal-amount payments on the same date. Drop by definition to cover names
+-- truncated by PostgreSQL's identifier limit as well as the explicit name.
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+    where conrelid = 'public.finance_payments'::regclass
+      and contype = 'u'
+      and pg_get_constraintdef(oid) = 'UNIQUE (household_id, obligation_type, expense_id, bill_id, payer_user_id, amount_sen, payment_date)'
+  loop
+    execute format('alter table public.finance_payments drop constraint %I', c.conname);
+  end loop;
+end $$;
+
+create unique index if not exists finance_payments_household_idempotency_key_uidx
+  on public.finance_payments (household_id, idempotency_key);
+
+-- Keep cross-household references impossible, while retaining payment history
+-- by RESTRICTing obligation deletion rather than cascading financial records.
+-- Idempotent: re-running after a partial apply must not fail (42710).
+alter table public.finance_payments
+  drop constraint if exists finance_payment_expense_household_fk;
+alter table public.finance_payments
+  add constraint finance_payment_expense_household_fk
+  foreign key (expense_id, household_id)
+  references public.finance_expenses (id, household_id) on delete restrict;
+alter table public.finance_payments
+  drop constraint if exists finance_payment_bill_household_fk;
+alter table public.finance_payments
+  add constraint finance_payment_bill_household_fk
+  foreign key (bill_id, household_id)
+  references public.finance_utility_bills (id, household_id) on delete restrict;
+alter table public.finance_utility_bill_participants
+  drop constraint if exists finance_bill_participant_household_fk;
+alter table public.finance_utility_bill_participants
+  add constraint finance_bill_participant_household_fk
+  foreign key (bill_id, household_id)
+  references public.finance_utility_bills (id, household_id) on delete cascade;
+alter table public.finance_utility_bill_allocations
+  drop constraint if exists finance_bill_allocation_household_fk;
+alter table public.finance_utility_bill_allocations
+  add constraint finance_bill_allocation_household_fk
+  foreign key (bill_id, household_id)
+  references public.finance_utility_bills (id, household_id) on delete cascade;
+
+-- Membership is checked when financial identities are written. A membership
+-- FK is intentionally not used: removing a housemate must not erase or make
+-- historical financial records undeletable.
+create or replace function public.finance_require_member_for_row()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_user uuid;
+begin
+  if tg_table_name = 'finance_expenses' then
+    if not exists (select 1 from public.household_members where household_id=new.household_id and user_id=new.created_by) then
+      raise exception 'FINANCE_CREATOR_NOT_MEMBER' using errcode='23503';
+    end if;
+    if new.paid_by_user_id is not null and not exists (select 1 from public.household_members where household_id=new.household_id and user_id=new.paid_by_user_id) then
+      raise exception 'FINANCE_PAYER_NOT_MEMBER' using errcode='23503';
+    end if;
+    return new;
+  elsif tg_table_name = 'finance_utility_bills' then
+    if not exists (select 1 from public.household_members where household_id=new.household_id and user_id=new.created_by) or
+       not exists (select 1 from public.household_members where household_id=new.household_id and user_id=new.paid_by_user_id) then
+      raise exception 'FINANCE_BILL_IDENTITY_NOT_MEMBER' using errcode='23503';
+    end if;
+    return new;
+  elsif tg_table_name = 'finance_payments' then
+    v_user := new.payer_user_id;
+    if not exists (select 1 from public.household_members where household_id=new.household_id and user_id=v_user) or
+       (new.recipient_user_id is not null and not exists (select 1 from public.household_members where household_id=new.household_id and user_id=new.recipient_user_id)) then
+      raise exception 'FINANCE_PAYMENT_IDENTITY_NOT_MEMBER' using errcode='23503';
+    end if;
+    return new;
+  else
+    if not exists (select 1 from public.household_members where household_id=new.household_id and user_id=new.user_id) then
+      raise exception 'FINANCE_PARTICIPANT_NOT_MEMBER' using errcode='23503';
+    end if;
+    return new;
+  end if;
+end $$;
+
+drop trigger if exists finance_expense_member_guard on public.finance_expenses;
+create trigger finance_expense_member_guard before insert or update of household_id, created_by, paid_by_user_id
+  on public.finance_expenses for each row execute function public.finance_require_member_for_row();
+drop trigger if exists finance_bill_member_guard on public.finance_utility_bills;
+create trigger finance_bill_member_guard before insert or update of household_id, created_by, paid_by_user_id
+  on public.finance_utility_bills for each row execute function public.finance_require_member_for_row();
+drop trigger if exists finance_payment_member_guard on public.finance_payments;
+create trigger finance_payment_member_guard before insert or update of household_id, payer_user_id, recipient_user_id
+  on public.finance_payments for each row execute function public.finance_require_member_for_row();
+drop trigger if exists finance_expense_allocation_member_guard on public.finance_expense_allocations;
+create trigger finance_expense_allocation_member_guard before insert or update of household_id, user_id
+  on public.finance_expense_allocations for each row execute function public.finance_require_member_for_row();
+drop trigger if exists finance_bill_participant_member_guard on public.finance_utility_bill_participants;
+create trigger finance_bill_participant_member_guard before insert or update of household_id, user_id
+  on public.finance_utility_bill_participants for each row execute function public.finance_require_member_for_row();
+drop trigger if exists finance_bill_allocation_member_guard on public.finance_utility_bill_allocations;
+create trigger finance_bill_allocation_member_guard before insert or update of household_id, user_id
+  on public.finance_utility_bill_allocations for each row execute function public.finance_require_member_for_row();
+revoke all on function public.finance_require_member_for_row() from public, anon, authenticated;
+
+-- A payment serializes on its parent obligation. This trigger also protects
+-- direct/RLS updates and edit RPCs from lowering an obligation below history.
+create or replace function public.finance_guard_paid_obligation_total()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_paid bigint;
+begin
+  if new.total_sen < old.total_sen then
+    if tg_table_name = 'finance_expenses' then
+      select coalesce(sum(amount_sen),0) into v_paid from public.finance_payments where household_id=old.household_id and expense_id=old.id;
+    else
+      select coalesce(sum(amount_sen),0) into v_paid from public.finance_payments where household_id=old.household_id and bill_id=old.id;
+    end if;
+    if new.total_sen < v_paid then
+      raise exception 'FINANCE_TOTAL_BELOW_RECORDED_PAYMENTS' using errcode='23514';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists finance_expense_paid_total_guard on public.finance_expenses;
+create trigger finance_expense_paid_total_guard before update of total_sen on public.finance_expenses
+  for each row execute function public.finance_guard_paid_obligation_total();
+drop trigger if exists finance_bill_paid_total_guard on public.finance_utility_bills;
+create trigger finance_bill_paid_total_guard before update of total_sen on public.finance_utility_bills
+  for each row execute function public.finance_guard_paid_obligation_total();
+revoke all on function public.finance_guard_paid_obligation_total() from public, anon, authenticated;
+
+-- RLS calls this safe boolean predicate as the authenticated role.
+grant execute on function public.is_finance_household_member(uuid) to authenticated;
+
+-- Payment mutations must go through the transactional RPCs below.
+drop policy if exists finance_payments_insert on public.finance_payments;
+drop policy if exists finance_payments_update on public.finance_payments;
+drop policy if exists finance_payments_delete on public.finance_payments;
+revoke insert, update, delete on public.finance_payments from anon, authenticated;
+
+-- Replace the legacy RPC with an idempotent form. A retry returns the original
+-- payment only when the key and complete request payload match exactly.
+drop function if exists public.record_finance_payment(text, uuid, integer, date, uuid, text, text);
+drop function if exists public.record_finance_payment(text, uuid, integer, date, uuid, text, text, uuid);
+create function public.record_finance_payment(
+  p_obligation_type text,
+  p_obligation_id uuid,
+  p_amount_sen integer,
+  p_payment_date date,
+  p_payer_user_id uuid,
+  p_method text default null,
+  p_note text default null,
+  p_idempotency_key uuid default gen_random_uuid()
+) returns uuid language plpgsql security definer set search_path=public as $$
+declare
+  v_household_id uuid;
+  v_total_sen bigint;
+  v_paid_sen bigint;
+  v_payment_id uuid;
+  v_existing public.finance_payments%rowtype;
+begin
+  if p_amount_sen is null or p_amount_sen <= 0 or p_payment_date is null or p_idempotency_key is null then
+    raise exception 'FINANCE_INVALID_PAYMENT' using errcode='22023';
+  end if;
+  if p_obligation_type='expense' then
+    select household_id,total_sen into v_household_id,v_total_sen from public.finance_expenses where id=p_obligation_id for update;
+  elsif p_obligation_type='utility_bill' then
+    select household_id,total_sen into v_household_id,v_total_sen from public.finance_utility_bills where id=p_obligation_id for update;
+  else
+    raise exception 'FINANCE_INVALID_TYPE' using errcode='22023';
+  end if;
+  if v_household_id is null then raise exception 'FINANCE_OBLIGATION_NOT_FOUND' using errcode='P0002'; end if;
+  if not public.is_finance_household_member(v_household_id) or p_payer_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501';
+  end if;
+
+  select * into v_existing from public.finance_payments
+    where household_id=v_household_id and idempotency_key::text=p_idempotency_key::text;
+  if found then
+    if v_existing.obligation_type=p_obligation_type
+      and coalesce(v_existing.expense_id,v_existing.bill_id)=p_obligation_id
+      and v_existing.payer_user_id=p_payer_user_id
+      and v_existing.amount_sen=p_amount_sen
+      and v_existing.payment_date=p_payment_date
+      and v_existing.method is not distinct from p_method
+      and v_existing.note is not distinct from p_note then
+      return v_existing.id;
+    end if;
+    raise exception 'FINANCE_IDEMPOTENCY_KEY_REUSED' using errcode='23505';
+  end if;
+
+  select coalesce(sum(amount_sen),0) into v_paid_sen from public.finance_payments
+    where household_id=v_household_id and obligation_type=p_obligation_type
+      and ((p_obligation_type='expense' and expense_id=p_obligation_id)
+        or (p_obligation_type='utility_bill' and bill_id=p_obligation_id));
+  if v_paid_sen+p_amount_sen>v_total_sen then
+    raise exception 'FINANCE_EXCEEDS_REMAINING' using errcode='P0003';
+  end if;
+  insert into public.finance_payments(
+    household_id,obligation_type,expense_id,bill_id,payer_user_id,amount_sen,payment_date,method,note,idempotency_key
+  ) values (
+    v_household_id,p_obligation_type,
+    case when p_obligation_type='expense' then p_obligation_id end,
+    case when p_obligation_type='utility_bill' then p_obligation_id end,
+    p_payer_user_id,p_amount_sen,p_payment_date,p_method,p_note,p_idempotency_key
+  ) on conflict (household_id,idempotency_key) do nothing returning id into v_payment_id;
+
+  if v_payment_id is null then
+    select * into v_existing from public.finance_payments
+      where household_id=v_household_id and idempotency_key::text=p_idempotency_key::text;
+    if v_existing.obligation_type=p_obligation_type
+      and coalesce(v_existing.expense_id,v_existing.bill_id)=p_obligation_id
+      and v_existing.payer_user_id=p_payer_user_id
+      and v_existing.amount_sen=p_amount_sen
+      and v_existing.payment_date=p_payment_date
+      and v_existing.method is not distinct from p_method
+      and v_existing.note is not distinct from p_note then
+      return v_existing.id;
+    end if;
+    raise exception 'FINANCE_IDEMPOTENCY_KEY_REUSED' using errcode='23505';
+  end if;
+
+  if p_obligation_type='utility_bill' then
+    select coalesce(sum(amount_sen),0) into v_paid_sen from public.finance_payments where household_id=v_household_id and bill_id=p_obligation_id;
+    update public.finance_utility_bills set status=case when v_paid_sen>=v_total_sen then 'settled' when v_paid_sen>0 then 'partially_settled' else 'pending' end,updated_at=now()
+      where id=p_obligation_id and household_id=v_household_id;
+  end if;
+  return v_payment_id;
+end $$;
+revoke all on function public.record_finance_payment(text,uuid,integer,date,uuid,text,text,uuid) from public,anon;
+grant execute on function public.record_finance_payment(text,uuid,integer,date,uuid,text,text,uuid) to authenticated;
+
+create or replace function public.update_finance_payment(
+  p_payment_id uuid, p_household_id uuid, p_amount_sen integer,
+  p_payment_date date, p_method text, p_note text
+) returns void language plpgsql security definer set search_path = public as $$
+declare v_type text; v_obligation uuid; v_total bigint; v_paid bigint; v_locked_id uuid;
+begin
+  if p_amount_sen is null or p_amount_sen <= 0 or p_payment_date is null then raise exception 'FINANCE_INVALID_PAYMENT' using errcode='22023'; end if;
+  if not public.is_finance_household_member(p_household_id) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
+  select obligation_type,coalesce(expense_id,bill_id) into v_type,v_obligation
+    from public.finance_payments where id=p_payment_id and household_id=p_household_id;
+  if v_obligation is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  -- Parent-first locking serializes edits with payment create/delete operations.
+  if v_type='expense' then select total_sen into v_total from public.finance_expenses where id=v_obligation and household_id=p_household_id for update;
+  else select total_sen into v_total from public.finance_utility_bills where id=v_obligation and household_id=p_household_id for update; end if;
+  if v_total is null then raise exception 'FINANCE_OBLIGATION_NOT_FOUND' using errcode='P0002'; end if;
+  select id into v_locked_id from public.finance_payments where id=p_payment_id and household_id=p_household_id for update;
+  if v_locked_id is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  select coalesce(sum(amount_sen),0) into v_paid from public.finance_payments where household_id=p_household_id and obligation_type=v_type and ((v_type='expense' and expense_id=v_obligation) or (v_type='utility_bill' and bill_id=v_obligation)) and id<>p_payment_id;
+  if v_paid+p_amount_sen>v_total then raise exception 'FINANCE_EXCEEDS_REMAINING' using errcode='P0003'; end if;
+  update public.finance_payments set amount_sen=p_amount_sen,payment_date=p_payment_date,method=p_method,note=p_note,updated_at=now() where id=p_payment_id and household_id=p_household_id;
+  if v_type='utility_bill' then
+    select coalesce(sum(amount_sen),0) into v_paid from public.finance_payments where household_id=p_household_id and bill_id=v_obligation;
+    update public.finance_utility_bills set status=case when v_paid>=v_total then 'settled' when v_paid>0 then 'partially_settled' else 'pending' end,updated_at=now() where id=v_obligation and household_id=p_household_id;
+  end if;
+end $$;
+
+create or replace function public.delete_finance_payment(p_payment_id uuid,p_household_id uuid)
+returns void language plpgsql security definer set search_path=public as $$
+declare v_type text; v_obligation uuid; v_total bigint; v_paid bigint; v_locked_id uuid;
+begin
+  if not public.is_finance_household_member(p_household_id) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
+  select obligation_type,coalesce(expense_id,bill_id) into v_type,v_obligation from public.finance_payments where id=p_payment_id and household_id=p_household_id;
+  if v_obligation is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  if v_type='utility_bill' then select total_sen into v_total from public.finance_utility_bills where id=v_obligation and household_id=p_household_id for update;
+  else select total_sen into v_total from public.finance_expenses where id=v_obligation and household_id=p_household_id for update; end if;
+  if v_total is null then raise exception 'FINANCE_OBLIGATION_NOT_FOUND' using errcode='P0002'; end if;
+  select id into v_locked_id from public.finance_payments where id=p_payment_id and household_id=p_household_id for update;
+  if v_locked_id is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  delete from public.finance_payments where id=p_payment_id and household_id=p_household_id;
+  if v_type='utility_bill' then
+    select coalesce(sum(amount_sen),0) into v_paid from public.finance_payments where household_id=p_household_id and bill_id=v_obligation;
+    update public.finance_utility_bills set status=case when v_paid>=v_total then 'settled' when v_paid>0 then 'partially_settled' else 'pending' end,updated_at=now() where id=v_obligation and household_id=p_household_id;
+  end if;
+end $$;
+revoke all on function public.update_finance_payment(uuid,uuid,integer,date,text,text) from public,anon;
+revoke all on function public.delete_finance_payment(uuid,uuid) from public,anon;
+grant execute on function public.update_finance_payment(uuid,uuid,integer,date,text,text) to authenticated;
+grant execute on function public.delete_finance_payment(uuid,uuid) to authenticated;
+revoke all on function public.create_finance_expense(jsonb,jsonb) from public,anon;
+revoke all on function public.create_finance_bill(jsonb,jsonb,jsonb) from public,anon;
+grant execute on function public.create_finance_expense(jsonb,jsonb) to authenticated;
+grant execute on function public.create_finance_bill(jsonb,jsonb,jsonb) to authenticated;
+
 COMMIT;

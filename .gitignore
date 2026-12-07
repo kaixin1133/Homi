@@ -11,3 +11,9 @@ coverage/
 .DS_Store
 Thumbs.db
 npm-debug.log*
+supabase/gemini.env
+.tmp-scan/
+.tmp-tok/
+.tmp-verify15/
+supabase/.temp/
+supabase/gemini.env

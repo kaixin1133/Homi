@@ -1,6 +1,7 @@
 import type { RouteObject } from 'react-router-dom'
 import { Outlet } from 'react-router-dom'
 import { AppLayout, PublicLayout } from '../components/layout'
+import { FinancePage } from '../features/finance/FinancePage'
 import { ProtectedRoute } from './ProtectedRoute'
 import { HouseholdRequiredRoute } from './HouseholdRequiredRoute'
 import {
@@ -58,7 +59,7 @@ export const routes: RouteObject[] = [
         ),
         children: [
           { path: '/home', element: <ModulePlaceholderPage module="Home Dashboard" /> },
-          { path: '/finance', element: <ModulePlaceholderPage module="Finance" /> },
+          { path: '/finance', element: <FinancePage /> },
           { path: '/chores', element: <ModulePlaceholderPage module="Chores" /> },
           { path: '/household', element: <ModulePlaceholderPage module="Household" /> },
           { path: '/household/invitations', element: <InvitationsPage /> },

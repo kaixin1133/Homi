@@ -71,7 +71,7 @@ describe('ProtectedRoute (mocked Supabase)', () => {
     mock.__setMemberships([{ id: 'mem-1', household_id: 'hh-1', user_id: 'user-alice', role: 'owner', joined_at: '2026-12-01T00:00:00Z' }])
     const router = await renderAt('/home')
     await waitFor(() => expect(router.state.location.pathname).toBe('/home'))
-    expect(await screen.findByText('Home Dashboard module')).toBeInTheDocument()
+    expect(await screen.findByText(/Home Dashboard is coming soon/)).toBeInTheDocument()
   })
 
   it('requires authentication for household setup (no unauthenticated data access)', async () => {

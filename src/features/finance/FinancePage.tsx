@@ -8,6 +8,7 @@
  * MUJI styling is inherited from the finance-muji scope applied by the app
  * layout wrapper (FinanceContent) so production and preview share one theme.
  */
+import './ui/muji.css'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -17,26 +18,43 @@ import { identityToken, useFinanceReadiness } from './financeContext'
 import { listExpenses } from './services/expenseService'
 import { ExpenseSection } from './ExpenseSection'
 import { BillSection } from './BillSection'
-import { paymentsByExpenseMap, paymentsByBillMap } from './financeAdapters'
+import { paymentsByExpenseMap, paymentsByBillMap, toDomainBudget } from './financeAdapters'
 import { listPayments } from './services/paymentService'
 import { listUtilityBills } from './services/billBudgetService'
 import type { FinanceServiceError } from './serviceErrors'
 import type { ExpenseRow, ExpenseAllocationRow } from './services/expenseService'
 import type { PaymentRow } from './services/paymentService'
 import type { UtilityBillRow } from './services/billBudgetService'
-import { formatMYR } from '../../utils/currency'
+import { BudgetSection } from './BudgetSection'
+import { AnalyticsSection, MoveOutSection } from './AnalyticsSection'
+import { PaymentSection } from './PaymentSection'
+import { listBudgets } from './services/billBudgetService'
 
 export interface FinanceDataSnapshot {
   expenses: (ExpenseRow & { allocations: ExpenseAllocationRow[] })[]
   payments: PaymentRow[]
   bills: UtilityBillRow[]
+  budgets: import('./services/billBudgetService').BudgetRow[]
 }
 
-type LoadState =
-  | { kind: 'idle' }
-  | { kind: 'loading' }
-  | { kind: 'ready'; data: FinanceDataSnapshot }
-  | { kind: 'error'; error: FinanceServiceError }
+type FinanceSection = 'expenses' | 'bills' | 'payments' | 'budget' | 'moveout' | 'analytics'
+
+type FinanceResource<T> =
+  | { status: 'loading' }
+  | { status: 'success'; data: T }
+  | { status: 'error'; error: FinanceServiceError }
+
+interface FinanceLoadState {
+  kind: 'ready'
+  token: string
+  requestId: number
+  expenses: FinanceResource<FinanceDataSnapshot['expenses']>
+  payments: FinanceResource<FinanceDataSnapshot['payments']>
+  bills: FinanceResource<FinanceDataSnapshot['bills']>
+  budgets: FinanceResource<FinanceDataSnapshot['budgets']>
+}
+
+type LoadState = { kind: 'idle' | 'loading' } | FinanceLoadState
 
 const REASON_MESSAGES: Record<string, { title: string; description: string }> = {
   'auth-loading': { title: 'Signing you in…', description: 'Your finance data will appear once your session is ready.' },
@@ -53,52 +71,100 @@ const REASON_MESSAGES: Record<string, { title: string; description: string }> = 
 export function FinancePage() {
   const readiness = useFinanceReadiness()
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'idle' })
+  const [reloadSequence, setReloadSequence] = useState(0)
+  const [actionError, setActionError] = useState<{ token: string; message: string } | null>(null)
+  const [activeSection, setActiveSection] = useState<FinanceSection>('expenses')
+  // A scan that detects a DIFFERENT document type routes the user to the
+  // matching section (e.g. a TNB bill scanned from Expenses → Utility bills).
+  // ScanUpload reports ScanMode values ('utility_bill'/'payment') which must be
+  // mapped to section keys — an unmapped value previously crashed
+  // requiredResources[...] with undefined.
+  const handleScanSwitch = (target: 'expense' | 'bills' | 'payments') => {
+    const section: FinanceSection | null =
+      target === 'bills' ? 'bills' : target === 'payments' ? 'payments' : null
+    if (section) setActiveSection(section)
+  }
+  const sectionTabs: { key: FinanceSection; label: string }[] = [
+    { key: 'expenses', label: 'Expenses' },
+    { key: 'bills', label: 'Utility bills' },
+    { key: 'payments', label: 'Payments' },
+    { key: 'budget', label: 'Budget' },
+    { key: 'moveout', label: 'Move-out' },
+    { key: 'analytics', label: 'Analytics' },
+  ]
   // Stale-response guard: async results from a previous user/household are
   // discarded when the identity token changes (Phase A requirement 10).
   const identityRef = useRef<string>(identityToken(readiness.userId, readiness.activeHouseholdId))
+  const requestIdRef = useRef(0)
+
+  const reloadData = () => {
+    setActionError(null)
+    setReloadSequence((current) => current + 1)
+  }
 
   useEffect(() => {
     const token = identityToken(readiness.userId, readiness.activeHouseholdId)
-    const identityChanged = token !== identityRef.current
     identityRef.current = token
-    if (!readiness.isReady || identityChanged) {
-      // Account/household switch: clear previous household state immediately.
-      setLoadState({ kind: 'idle' })
+    if (!readiness.isReady) {
       return
     }
+    // A newly ready identity must load immediately. Returning on
+    // identityChanged here strands the page in its loading state because the
+    // loadState update does not change this effect's dependencies.
     const householdId = readiness.activeHouseholdId
     if (!householdId) return
 
     let cancelled = false
-    Promise.resolve().then(() => {
-      if (!cancelled) setLoadState({ kind: 'loading' })
+    const requestId = ++requestIdRef.current
+    setLoadState({
+      kind: 'ready', token, requestId,
+      expenses: { status: 'loading' },
+      payments: { status: 'loading' },
+      bills: { status: 'loading' },
+      budgets: { status: 'loading' },
     })
-    Promise.all([listExpenses(householdId), listPayments(householdId), listUtilityBills(householdId)])
-      .then(([expenses, payments, bills]) => {
-        if (cancelled || identityRef.current !== token) return // stale response
-        const firstError = [expenses, payments, bills].find((r) => 'error' in r)
-        if (firstError && 'error' in firstError) {
-          setLoadState({ kind: 'error', error: firstError.error })
+
+    const update = (apply: (current: FinanceLoadState) => FinanceLoadState) => {
+      if (cancelled || identityRef.current !== token) return
+      setLoadState((current) => current.kind === 'ready' && current.requestId === requestId ? apply(current) : current)
+    }
+    const failUnexpectedly = (resource: string): FinanceServiceError => ({
+      code: 'NETWORK_ERROR', message: `${resource}: Could not load this Finance data. Check your connection and retry.`,
+    })
+    const run = <T extends object,>(
+      resource: string,
+      request: () => Promise<T | { error: FinanceServiceError }>,
+      save: (current: FinanceLoadState, result: T) => FinanceLoadState,
+      saveError: (current: FinanceLoadState, error: FinanceServiceError) => FinanceLoadState,
+    ) => {
+      void request().then((result) => {
+        if ('error' in result) {
+          const error = { ...result.error, message: `${resource}: ${result.error.message}` }
+          update((current) => saveError(current, error))
         } else {
-          setLoadState({
-            kind: 'ready',
-            data: {
-              expenses: 'expenses' in expenses ? expenses.expenses : [],
-              payments: 'payments' in payments ? payments.payments : [],
-              bills: 'bills' in bills ? bills.bills : [],
-            },
-          })
+          update((current) => save(current, result))
         }
+      }).catch(() => {
+        update((current) => saveError(current, failUnexpectedly(resource)))
       })
-      .catch(() => {
-        if (!cancelled && identityRef.current === token) {
-          setLoadState({ kind: 'error', error: { code: 'NETWORK_ERROR', message: 'Could not load finance data.' } })
-        }
-      })
+    }
+
+    run('expenses', () => listExpenses(householdId),
+      (current, result) => ({ ...current, expenses: { status: 'success', data: result.expenses } }),
+      (current, error) => ({ ...current, expenses: { status: 'error', error } }))
+    run('payments', () => listPayments(householdId),
+      (current, result) => ({ ...current, payments: { status: 'success', data: result.payments } }),
+      (current, error) => ({ ...current, payments: { status: 'error', error } }))
+    run('utility bills', () => listUtilityBills(householdId),
+      (current, result) => ({ ...current, bills: { status: 'success', data: result.bills } }),
+      (current, error) => ({ ...current, bills: { status: 'error', error } }))
+    run('budgets', () => listBudgets(householdId),
+      (current, result) => ({ ...current, budgets: { status: 'success', data: result.budgets } }),
+      (current, error) => ({ ...current, budgets: { status: 'error', error } }))
     return () => {
       cancelled = true
     }
-  }, [readiness.isReady, readiness.userId, readiness.activeHouseholdId, readiness.reason])
+  }, [readiness.isReady, readiness.userId, readiness.activeHouseholdId, readiness.reason, reloadSequence])
 
   if (!readiness.isReady) {
     if (readiness.reason === 'error') {
@@ -124,80 +190,173 @@ export function FinancePage() {
     )
   }
 
+
+  const currentToken = identityToken(readiness.userId, readiness.activeHouseholdId)
+  const currentLoad = loadState.kind === 'ready' && loadState.token === currentToken ? loadState : null
+  const expenseRows = currentLoad?.expenses.status === 'success' ? currentLoad.expenses.data : []
+  const paymentRows = currentLoad?.payments.status === 'success' ? currentLoad.payments.data : []
+  const billRows = currentLoad?.bills.status === 'success' ? currentLoad.bills.data : []
+  const budgetRows = currentLoad?.budgets.status === 'success' ? currentLoad.budgets.data : []
+
+  const financeObligations = [
+    ...expenseRows.map((expense) => ({
+      type: 'expense' as const,
+      id: expense.id,
+      householdId: expense.householdId,
+      totalSen: expense.totalSen,
+      incurredDate: expense.expenseDate,
+      // Category drives budget aggregation (budgetCategoryFor) — without it
+      // no expense would ever count toward any budget's actual spending.
+      expenseCategory: expense.category,
+      paidByUserId: expense.paidByUserId,
+      status: 'pending' as const,
+      participantUserIds: expense.allocations.map((a) => a.userId),
+      allocationUnavailable: expense.paidByUserId == null,
+      allocation: expense.allocations.length > 0
+        ? { allocations: expense.allocations.map((a) => ({ userId: a.userId, allocatedSen: a.allocatedSen })) }
+        : null,
+    })),
+    ...billRows.map((bill) => ({
+      type: 'utility_bill' as const,
+      id: bill.id,
+      householdId: bill.householdId,
+      totalSen: bill.totalSen,
+      incurredDate: bill.issueDate,
+      // Route each bill to its own utility budget category.
+      utilityType: bill.utilityType,
+      paidByUserId: bill.paidByUserId,
+      status: bill.status,
+      participantUserIds: bill.participants.map((p) => p.userId),
+      allocation: bill.allocations.length ? { allocations: bill.allocations.map((a) => ({ userId: a.userId, allocatedSen: a.allocatedSen })) } : null,
+      allocationUnavailable: bill.allocationInputAvailable === false && bill.allocationSharesComplete !== true,
+    })),
+  ]
+
+  const requiredResources: Record<FinanceSection, { label: string; state: FinanceResource<unknown> }[]> = {
+    expenses: [
+      { label: 'Expenses', state: currentLoad?.expenses ?? { status: 'loading' } },
+      { label: 'Payments', state: currentLoad?.payments ?? { status: 'loading' } },
+    ],
+    bills: [
+      { label: 'Utility bills', state: currentLoad?.bills ?? { status: 'loading' } },
+      { label: 'Payments', state: currentLoad?.payments ?? { status: 'loading' } },
+    ],
+    payments: [
+      { label: 'Expenses', state: currentLoad?.expenses ?? { status: 'loading' } },
+      { label: 'Utility bills', state: currentLoad?.bills ?? { status: 'loading' } },
+      { label: 'Payments', state: currentLoad?.payments ?? { status: 'loading' } },
+    ],
+    budget: [{ label: 'Budgets', state: currentLoad?.budgets ?? { status: 'loading' } }],
+    moveout: [
+      { label: 'Expenses', state: currentLoad?.expenses ?? { status: 'loading' } },
+      { label: 'Utility bills', state: currentLoad?.bills ?? { status: 'loading' } },
+      { label: 'Payments', state: currentLoad?.payments ?? { status: 'loading' } },
+    ],
+    analytics: [
+      { label: 'Expenses', state: currentLoad?.expenses ?? { status: 'loading' } },
+      { label: 'Utility bills', state: currentLoad?.bills ?? { status: 'loading' } },
+      { label: 'Payments', state: currentLoad?.payments ?? { status: 'loading' } },
+    ],
+  }
+  const sectionResources = requiredResources[activeSection]
+  const failedResource = sectionResources.find((resource) => resource.state.status === 'error')
+  const pendingResource = sectionResources.find((resource) => resource.state.status === 'loading')
+  const incompleteActuals = currentLoad !== null && (currentLoad.expenses.status !== 'success' || currentLoad.bills.status !== 'success')
+  const budgetLoadError = currentLoad?.budgets.status === 'error'
+  const analyticsBudgetError = currentLoad?.budgets.status === 'error'
+
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Finance"
-        actions={
-          readiness.activeHouseholdName && (
-            <span className="text-xs text-forest/60">{readiness.activeHouseholdName}</span>
-          )
-        }
-      />
-      {loadState.kind === 'loading' || loadState.kind === 'idle' ? (
-        <Card title="Loading your household finances…">
-          <LoadingIndicator label="Loading finance data…" />
-        </Card>
-      ) : loadState.kind === 'error' ? (
+    <div className="finance-muji space-y-5">
+      <header className="muji-fade">
+        <p className="text-xs uppercase tracking-[0.2em] text-forest/60">Homi household finance</p>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-forest">Your household money, calmly organised</h1>
+        <p className="mt-1 text-sm text-forest/60">Let's keep our household spending balanced.</p>
+      </header>
+      <div role="tablist" aria-label="Finance sections" className="flex flex-wrap gap-2">
+        {sectionTabs.map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === key}
+            onClick={() => setActiveSection(key)}
+            className={`min-h-touch rounded-full border px-5 text-sm transition-colors duration-200 ${
+              activeSection === key
+                ? 'border-[#B87961] bg-[#B87961] text-[#F7F4ED]'
+                : 'border-[#A99A88]/50 bg-[#E9E1D4] text-forest hover:bg-[#D5C6B2]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {actionError?.token === currentToken && <p role="alert" className="rounded-card border border-amber/50 bg-amber/10 p-3 text-sm text-forest">{actionError.message}</p>}
+      {currentLoad && expenseRows.length === 0 && paymentRows.length === 0 && billRows.length === 0
+        && currentLoad.expenses.status === 'success' && currentLoad.payments.status === 'success' && currentLoad.bills.status === 'success' && (
+          <EmptyState
+            title="Nothing here yet"
+            description="Your household has no expenses, bills or payments recorded yet. Use the Add buttons below to record your first expense, bill or payment."
+          />
+        )}
+      {!currentLoad ? (
+        <Card title="Loading your household finances…"><LoadingIndicator label="Starting Finance data requests…" /></Card>
+      ) : failedResource ? (
         <ErrorState
-          title="Finance data could not load"
-          description={loadState.error.message}
-          action={<Button onClick={() => setLoadState({ kind: 'idle' })}>Retry</Button>}
+          title={`${failedResource.label} could not load`}
+          description={failedResource.state.status === 'error' ? failedResource.state.error.message : 'The request failed.'}
+          action={<Button onClick={reloadData}>Retry this Finance load</Button>}
         />
-      ) : loadState.data.expenses.length === 0 && loadState.data.payments.length === 0 && loadState.data.bills.length === 0 ? (
-        <EmptyState
-          title="Nothing here yet"
-          description="Your household has no expenses, bills or payments recorded yet. Add your first expense to get started."
-        />
+      ) : pendingResource ? (
+        <Card title={`Loading ${pendingResource.label.toLowerCase()}…`}><LoadingIndicator label="Loading this section…" /></Card>
       ) : (
         <div className="space-y-4">
-          <FinanceSummary data={loadState.data} memberNames={Object.fromEntries(readiness.members.map((m) => [m.userId, m.displayName]))} />
-          <ExpenseSection
-            householdId={readiness.activeHouseholdId!}
-            userId={readiness.userId!}
-            members={readiness.members}
-            expenses={loadState.data.expenses}
-            paymentsByExpense={paymentsByExpenseMap(loadState.data.payments)}
-            onDataChanged={() => setLoadState({ kind: 'idle' })}
-            onError={(message) => setLoadState({ kind: 'error', error: { code: 'UNKNOWN', message } })}
-          />
-          <BillSection
-            householdId={readiness.activeHouseholdId!}
-            userId={readiness.userId!}
-            members={readiness.members}
-            bills={loadState.data.bills}
-            paymentsByBill={paymentsByBillMap(loadState.data.payments)}
-            onDataChanged={() => setLoadState({ kind: 'idle' })}
-            onError={(message) => setLoadState({ kind: 'error', error: { code: 'UNKNOWN', message } })}
-          />
+          {activeSection === 'expenses' && (
+            <>
+              <ExpenseSection householdId={readiness.activeHouseholdId!} userId={readiness.userId!} members={readiness.members}
+                expenses={expenseRows} paymentsByExpense={paymentsByExpenseMap(paymentRows)} onDataChanged={reloadData} onError={(message) => setActionError({ token: currentToken, message })}
+                onScanSwitch={handleScanSwitch} />
+            </>
+          )}
+          {activeSection === 'bills' && (
+            <BillSection householdId={readiness.activeHouseholdId!} userId={readiness.userId!} members={readiness.members}
+              bills={billRows} paymentsByBill={paymentsByBillMap(paymentRows)} onDataChanged={reloadData} onError={(message) => setActionError({ token: currentToken, message })}
+              onScanSwitch={handleScanSwitch} />
+          )}
+          {activeSection === 'payments' && (
+            <PaymentSection householdId={readiness.activeHouseholdId!} userId={readiness.userId!} members={readiness.members}
+              snapshot={{ expenses: expenseRows, payments: paymentRows, bills: billRows, budgets: budgetRows }} payments={paymentRows as never}
+              onDataChanged={reloadData} onError={(message) => setActionError({ token: currentToken, message })}
+              onScanSwitch={handleScanSwitch} />
+          )}
+          {activeSection === 'budget' && (
+            <>
+              {incompleteActuals && <p role="status" className="rounded-card border border-amber/50 bg-amber/10 p-3 text-sm text-forest">Some expense or bill data did not load. Budget actuals are incomplete until those records load.</p>}
+              {budgetLoadError && <p role="alert" className="rounded-card border border-amber/50 bg-amber/10 p-3 text-sm text-forest">{currentLoad.budgets.status === 'error' ? currentLoad.budgets.error.message : 'Budget data is unavailable.'}</p>}
+              <BudgetSection householdId={readiness.activeHouseholdId!} members={readiness.members} obligations={financeObligations}
+                budgets={budgetRows.map((row) => toDomainBudget(row, new Date().toISOString()))} onDataChanged={reloadData} onError={(message) => setActionError({ token: currentToken, message })} />
+            </>
+          )}
+          {activeSection === 'moveout' && (
+            <MoveOutSection householdId={readiness.activeHouseholdId!} members={readiness.members}
+              snapshot={{ expenses: expenseRows, payments: paymentRows, bills: billRows, budgets: budgetRows }} payments={paymentRows as never} />
+          )}
+          {activeSection === 'analytics' && (
+            <>
+              {analyticsBudgetError && <p role="status" className="rounded-card border border-amber/50 bg-amber/10 p-3 text-sm text-forest">Budget analytics are unavailable because budget data did not load. Other loaded analytics remain available.</p>}
+              <AnalyticsSection members={readiness.members}
+                snapshot={{ expenses: expenseRows, payments: paymentRows, bills: billRows, budgets: budgetRows }} payments={paymentRows as never}
+                budgets={budgetRows.map((row) => toDomainBudget(row, new Date().toISOString()))}
+                categoryLabel={(category) => {
+                  if (category.startsWith('utility:')) {
+                    const t = category.slice('utility:'.length)
+                    return `Utility — ${t.charAt(0).toUpperCase()}${t.slice(1)}`
+                  }
+                  return category.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+                }} />
+            </>
+          )}
         </div>
       )}
-    </div>
-  )
-}
-
-function FinanceSummary({ data, memberNames }: { data: FinanceDataSnapshot; memberNames: Record<string, string> }) {
-  const obligationSen =
-    data.expenses.reduce((acc, e) => acc + e.totalSen, 0) + data.bills.reduce((acc, b) => acc + b.totalSen, 0)
-  const paidSen = data.payments.reduce((acc, p) => acc + p.amountSen, 0)
-  return (
-    <div className="grid grid-cols-2 gap-3">
-      <Card title="Household spending">
-        <p className="text-lg font-bold">{formatMYR(obligationSen)}</p>
-        <p className="mt-1 text-xs text-forest/60">{data.expenses.length + data.bills.length} obligations recorded</p>
-      </Card>
-      <Card title="Payments made">
-        <p className="text-lg font-bold">{formatMYR(paidSen)}</p>
-        <p className="mt-1 text-xs text-forest/60">{data.payments.length} payments recorded</p>
-      </Card>
-      <div className="col-span-2">
-        <Card title="Still to settle">
-          <p className="text-lg font-bold">{formatMYR(Math.max(0, obligationSen - paidSen))}</p>
-          <p className="mt-1 text-xs text-forest/60">
-            {memberNames ? `Across ${Object.keys(memberNames).length} household members` : ''}
-          </p>
-        </Card>
-      </div>
     </div>
   )
 }

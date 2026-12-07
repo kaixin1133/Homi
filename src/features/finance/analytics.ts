@@ -28,9 +28,11 @@ export interface AnalyticsObligation {
   incurredDate: string
   category?: ExpenseCategory
   utilityType?: UtilityType
-  paidByUserId: string
+  paidByUserId: string | null
   participantUserIds: string[]
   allocation?: { allocations: { userId: string; allocatedSen: number }[] } | null
+  /** Excludes this obligation from member-responsibility shares when they cannot be reconstructed. */
+  allocationUnavailable?: boolean
 }
 
 export type AnalyticsPayment = {
@@ -355,6 +357,7 @@ export function memberResponsibility(obligations: AnalyticsObligation[], payment
 
   for (const obligation of obligations) {
     if (obligation.participantUserIds.length === 0) continue
+    if (obligation.allocationUnavailable) continue
     const shares = new Map<string, number>()
     if (obligation.allocation && obligation.allocation.allocations.length > 0) {
       const relevant = obligation.allocation.allocations.filter((a) =>

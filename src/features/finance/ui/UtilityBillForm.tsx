@@ -17,12 +17,18 @@ import type { AllocationResult } from '../types'
 import { formatMYR, parseMYRToSen, todayInMYT } from './display'
 import { AllocationBreakdown } from './AllocationBreakdown'
 import { UTILITY_TYPE_LABELS } from './display'
+import { ScanUpload } from './ScanUpload'
+import { parseScanAmountToSen, normaliseScanDate, type ScanOutcome } from '../scan/scanTypes'
 import type { ExpenseFormMember } from './ExpenseForm'
 
 export interface UtilityBillFormProps {
   members: ExpenseFormMember[]
   householdId: string
+  /** Optional Smart Scan service override for tests/previews. */
+  scanService?: unknown
   bill?: UtilityBill
+  /** Fired when the scanned document is of ANOTHER type. */
+  onScanSwitch?: (target: 'expense' | 'bills' | 'payments') => void
   onSubmit: (input: CreateUtilityBillInput) => void
   onCancel: () => void
 }
@@ -61,13 +67,13 @@ function defaultState(members: ExpenseFormMember[], bill?: UtilityBill): FormSta
     dueDate: bill?.dueDate ?? '',
     paidByUserId: bill?.paidByUserId ?? members[0]?.userId ?? '',
     participantIds: bill?.participants.map((p) => p.userId) ?? members.map((m) => m.userId),
-    method: 'equal',
+    method: bill?.allocation?.method ?? 'equal',
     fixedText: '',
-    percentage: {},
-    weight: {},
-    occupancyDays: {},
-    customAmount: {},
-    variableWeight: {},
+    percentage: Object.fromEntries((bill?.participants ?? []).filter((p) => p.percentage !== undefined).map((p) => [p.userId, String(p.percentage)])),
+    weight: Object.fromEntries((bill?.participants ?? []).filter((p) => p.weight !== undefined).map((p) => [p.userId, String(p.weight)])),
+    occupancyDays: Object.fromEntries((bill?.participants ?? []).filter((p) => p.occupancyDays !== undefined).map((p) => [p.userId, String(p.occupancyDays)])),
+    customAmount: Object.fromEntries((bill?.allocation?.allocations ?? []).map((a) => [a.userId, (a.allocatedSen / 100).toFixed(2)])),
+    variableWeight: Object.fromEntries((bill?.participants ?? []).filter((p) => p.variableWeight !== undefined).map((p) => [p.userId, String(p.variableWeight)])),
   }
 }
 
@@ -76,7 +82,9 @@ function defaultState(members: ExpenseFormMember[], bill?: UtilityBill): FormSta
  * allocation preview runs through the F1 engine; submission is blocked
  * when the allocation cannot be built or fails validation.
  */
-export function UtilityBillForm({ members, householdId, bill, onSubmit, onCancel }: UtilityBillFormProps) {
+type BillScanOutcome = ScanOutcome<'utility_bill'>
+
+export function UtilityBillForm({ members, householdId, bill, scanService, onScanSwitch, onSubmit, onCancel }: UtilityBillFormProps) {
   const [state, setState] = useState<FormState>(() => defaultState(members, bill))
   const [submittedIssues, setSubmittedIssues] = useState<UtilityBillValidationIssue[]>([])
 
@@ -167,6 +175,68 @@ export function UtilityBillForm({ members, householdId, bill, onSubmit, onCancel
     />
   )
 
+  // Smart Scan prefill (Part 3): populates provider, type, period, dates and
+  // amount. NEVER touches participants, payer, allocation or settlement status.
+  // A scanned bill is an obligation — it never creates a payment record.
+  const handleBillScanError = (error: { code: string; message: string }) => {
+    setSubmittedIssues((prev) => [
+      ...prev,
+      { code: 'SCAN_ERROR', field: 'scan', message: error.message } as never,
+    ])
+  }
+
+  const handleBillScanDetected = (result: { detectedDocumentType: string; extractedFields: Record<string, { value: unknown }> | null }) => {
+    if (result.detectedDocumentType !== 'utility_bill') return
+    const f = result.extractedFields ?? {}
+    handleBillScan({
+      success: true,
+      mode: 'utility_bill',
+      fields: {
+        provider: { value: (f.provider?.value as string | null) ?? null },
+        billType: { value: (f.bill_type?.value as string | null) ?? null },
+        accountNumber: { value: (f.account_number?.value as string | null) ?? null },
+        billReference: { value: (f.bill_reference?.value as string | null) ?? null },
+        periodStart: { value: (f.period_start?.value as string | null) ?? null },
+        periodEnd: { value: (f.period_end?.value as string | null) ?? null },
+        issueDate: { value: (f.issue_date?.value as string | null) ?? null },
+        dueDate: { value: (f.due_date?.value as string | null) ?? null },
+        totalAmountSen: { value: (f.total_amount_due?.value as number | null) ?? null },
+        currency: { value: (f.currency?.value as string | null) ?? null },
+        previousBalanceSen: { value: null },
+        currentChargesSen: { value: null },
+        taxSen: { value: null },
+      } as never,
+      warnings: [],
+      missingFields: [],
+    } as never)
+  }
+
+  const handleBillScan = (outcome: BillScanOutcome) => {
+    if (!outcome.success) return
+    const fields = outcome.fields
+    const scanAmount = parseScanAmountToSen(fields.totalAmountSen?.value ?? null)
+    const scanPeriodStart = normaliseScanDate(fields.periodStart?.value)
+    const scanPeriodEnd = normaliseScanDate(fields.periodEnd?.value)
+    const scanIssue = normaliseScanDate(fields.issueDate?.value)
+    const scanDue = normaliseScanDate(fields.dueDate?.value)
+    const scanProvider = fields.provider?.value ?? ''
+    const scanType = fields.billType?.value
+    const knownTypes = ['electricity', 'water', 'internet', 'other']
+    setState((prev) => ({
+      ...prev,
+      description: scanProvider || prev.description,
+      amountText: scanAmount !== null ? (scanAmount / 100).toFixed(2) : prev.amountText,
+      periodStart: scanPeriodStart ?? prev.periodStart,
+      periodEnd: scanPeriodEnd ?? prev.periodEnd,
+      issueDate: scanIssue ?? prev.issueDate,
+      dueDate: scanDue ?? prev.dueDate,
+      utilityType:
+        scanType && knownTypes.includes(scanType)
+          ? (scanType as UtilityType)
+          : prev.utilityType,
+    }))
+  }
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     if (totalSen === null) {
@@ -206,6 +276,15 @@ export function UtilityBillForm({ members, householdId, bill, onSubmit, onCancel
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <ScanUpload
+        householdId={householdId}
+        hostLabel='Utility bills'
+        service={scanService as never}
+        onDetected={handleBillScanDetected}
+        onError={handleBillScanError}
+        onSwitchRequested={(target) => onScanSwitch?.(target === 'utility_bill' ? 'bills' : target === 'payment' ? 'payments' : 'expense')}
+      />
+
       <Card title={bill ? 'Edit utility bill' : 'New utility bill'}>
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">

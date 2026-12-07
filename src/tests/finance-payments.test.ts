@@ -213,6 +213,16 @@ describe('validateEditedTotals and recalculation', () => {
 })
 
 describe('calculateHouseholdBalances', () => {
+  it('omits a bill with unavailable allocation data instead of equal-splitting it', () => {
+    const unavailable = { ...bill, allocationUnavailable: true }
+    expect(calculateHouseholdBalances([unavailable], [])).toEqual([])
+  })
+
+  it('does not substitute expense creator when baseline schema has no payer column', () => {
+    const unavailablePayer = { ...expense, paidByUserId: null }
+    expect(calculateHouseholdBalances([unavailablePayer], [])).toEqual([])
+  })
+
   it('produces a zero-sum balance with equal shares when no allocation exists', () => {
     const balances = calculateHouseholdBalances([expense], [])
     // user-a paid the full 10000 but owes a 5000 share → +5000 (should receive).

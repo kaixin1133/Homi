@@ -26,8 +26,10 @@ const read = (path: string) =>
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
 
-  it('contains the seven expected sequential migrations', () => {
-    expect(files).toEqual([
+  it('contains the seven core migrations followed by sequential Finance proposals', () => {
+    // Core owns 00001-00007 (immutable). The Finance developer owns the
+    // reserved 00010-00019 range per docs/TEAM_DEVELOPMENT_RULES.md.
+    expect(files.filter((f) => f.startsWith('0000'))).toEqual([
       '00001_core_tables.sql',
       '00002_updated_at_triggers.sql',
       '00003_rls_policies.sql',
@@ -36,6 +38,15 @@ describe('SQL migration files', () => {
       '00006_hardened_profile_trigger.sql',
       '00007_database_recovery.sql',
     ])
+    expect(files.filter((f) => /^0001[0-9]/.test(f)))
+      .toEqual([
+        '00010_finance_expenses.sql',
+        '00011_finance_utility_bills.sql',
+        '00012_finance_payments.sql',
+        '00013_finance_budgets_and_rpc.sql',
+        '00014_finance_transactional_edits.sql',
+        '00015_finance_integrity_repairs.sql',
+      ])
   })
 
   it('creates the four core tables', () => {
@@ -102,6 +113,19 @@ describe('SQL migration files', () => {
     const sql = read('00004_auto_profile.sql')
     expect(sql).toContain('create trigger on_auth_user_created')
     expect(sql).toContain('on conflict (id) do nothing')
+  })
+
+  it('declares payment idempotency, total guards, household constraints, and RPC-only payment writes in 00015', () => {
+    const sql = read('00015_finance_integrity_repairs.sql')
+    expect(sql).toContain('finance_payments_household_idempotency_key_uidx')
+    expect(sql).toContain('on conflict (household_id,idempotency_key) do nothing')
+    expect(sql).toContain('FINANCE_IDEMPOTENCY_KEY_REUSED')
+    expect(sql).toContain('finance_guard_paid_obligation_total')
+    expect(sql).toContain('FINANCE_TOTAL_BELOW_RECORDED_PAYMENTS')
+    expect(sql).toContain('finance_payment_expense_household_fk')
+    expect(sql).toContain('finance_payment_bill_household_fk')
+    expect(sql).toContain('revoke insert, update, delete on public.finance_payments from anon, authenticated')
+    expect(sql).toContain('grant execute on function public.record_finance_payment(text,uuid,integer,date,uuid,text,text,uuid) to authenticated')
   })
 })
 
@@ -533,12 +557,33 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
   })
 
   it('worktree files match committed blobs semantically (LF-normalised)', () => {
+    // The generated bundle (deploy_fresh_database.sql) is a BUILD ARTIFACT:
+    // scripts/build-database-bundle.mjs regenerates it from the migration
+    // sources whenever migrations change, so its worktree copy legitimately
+    // differs from the last committed blob until the regeneration is
+    // committed. Bundle integrity is enforced separately by
+    // `build-database-bundle.mjs --check` (bundle == sources). The seven
+    // immutable Core migrations keep the strict worktree-vs-blob comparison.
+    const generatedBundlePath = 'supabase/deploy_fresh_database.sql'
     for (const { path } of manifest.files) {
       const blob = gitBlob(path)
       if (blob === null) continue
+      if (path === generatedBundlePath) continue
       const worktree = readFileSync(join(process.cwd(), path), 'utf8')
       expect(worktree.replace(/\r\n/g, '\n')).toBe(blob.replace(/\r\n/g, '\n'))
     }
+    // The generated bundle must still be consistent with its sources now:
+    // every migration source file appears in the bundle, in order, under the
+    // generator's header.
+    const bundleWorktree = readFileSync(join(process.cwd(), generatedBundlePath), 'utf8')
+    expect(
+      bundleWorktree.startsWith(
+        '-- GENERATED deployment bundle; DO NOT EDIT. Migrations are the source of truth.',
+      ),
+    ).toBe(true)
+    const bundleMigrations = [...bundleWorktree.matchAll(/-- MIGRATION (\d+_.+\.sql)/g)].map((m) => m[1])
+    const sourceMigrations = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()
+    expect(bundleMigrations).toEqual(sourceMigrations)
   })
 })
 

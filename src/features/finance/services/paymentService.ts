@@ -34,6 +34,8 @@ export interface RecordPaymentCommand {
   paymentDate: string
   method?: string | null
   note?: string | null
+  /** Stable across retries of this same form submission. */
+  idempotencyKey: string
 }
 
 function toPaymentRow(db: FinancePaymentRow): PaymentRow {
@@ -56,6 +58,18 @@ function requireClient() {
   return getFinanceSupabase()
 }
 
+function logPaymentFailure(error: unknown, operation: string): void {
+  const raw = typeof error === 'object' && error !== null ? error as Record<string, unknown> : {}
+  // Error messages and request values can contain user or financial data. Log
+  // only the operation, stable database/network code, and HTTP status.
+  console.error('[finance-payment]', {
+    operation,
+    code: typeof raw.code === 'string' ? raw.code.slice(0, 40) : undefined,
+    status: typeof raw.status === 'number' ? raw.status : undefined,
+    errorType: error instanceof Error ? error.name : typeof error,
+  })
+}
+
 /**
  * Records a payment atomically via the record_finance_payment RPC.
  * Rejects overpayments and duplicates; validates household membership
@@ -74,10 +88,15 @@ export async function recordPayment(
       p_payer_user_id: command.payerUserId,
       p_method: command.method ?? null,
       p_note: command.note ?? null,
+      p_idempotency_key: command.idempotencyKey,
     })
     if (error) throw error
-    return { paymentId: data as string }
+    if (typeof data !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data)) {
+      throw Object.assign(new Error('Invalid payment RPC response'), { code: 'INVALID_RPC_RESPONSE' })
+    }
+    return { paymentId: data }
   } catch (error) {
+    logPaymentFailure(error, 'record')
     return { error: classifyFinanceError(error) }
   }
 }
@@ -96,6 +115,7 @@ export async function listPayments(
     if (error) throw error
     return { payments: (data ?? []).map((db) => toPaymentRow(db)) }
   } catch (error) {
+    logPaymentFailure(error, 'delete')
     return { error: classifyFinanceError(error) }
   }
 }
@@ -107,11 +127,31 @@ export async function deletePayment(
 ): Promise<{ ok: true } | { error: FinanceServiceError }> {
   try {
     const client = requireClient()
-    const { error } = await client
-      .from('finance_payments')
-      .delete()
-      .eq('id', paymentId)
-      .eq('household_id', householdId)
+    const { error } = await client.rpc('delete_finance_payment', {
+      p_payment_id: paymentId,
+      p_household_id: householdId,
+    })
+    if (error) throw error
+    return { ok: true }
+  } catch (error) {
+    logPaymentFailure(error, 'update')
+    return { error: classifyFinanceError(error) }
+  }
+}
+
+export async function updatePayment(
+  command: { householdId: string; paymentId: string; amountSen: number; paymentDate: string; method: string | null; note: string | null },
+): Promise<{ ok: true } | { error: FinanceServiceError }> {
+  try {
+    const client = requireClient()
+    const { error } = await client.rpc('update_finance_payment', {
+      p_payment_id: command.paymentId,
+      p_household_id: command.householdId,
+      p_amount_sen: command.amountSen,
+      p_payment_date: command.paymentDate,
+      p_method: command.method,
+      p_note: command.note,
+    })
     if (error) throw error
     return { ok: true }
   } catch (error) {

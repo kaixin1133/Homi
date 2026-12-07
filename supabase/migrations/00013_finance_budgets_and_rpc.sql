@@ -191,10 +191,10 @@ begin
   -- Resolve the obligation and its household.
   if p_obligation_type = 'expense' then
     select household_id, total_sen into v_household_id, v_total_sen
-      from public.finance_expenses where id = p_obligation_id;
+      from public.finance_expenses where id = p_obligation_id for update;
   elsif p_obligation_type = 'utility_bill' then
     select household_id, total_sen into v_household_id, v_total_sen
-      from public.finance_utility_bills where id = p_obligation_id;
+      from public.finance_utility_bills where id = p_obligation_id for update;
   else
     raise exception 'FINANCE_INVALID_TYPE: unknown obligation type %', p_obligation_type
       using errcode = '22023';
@@ -208,6 +208,12 @@ begin
   -- Authoritative membership check inside the RPC.
   if not public.is_finance_household_member(v_household_id) then
     raise exception 'FINANCE_NOT_AUTHORISED: caller is not a member of this household'
+      using errcode = '42501';
+  end if;
+
+  -- Ensure payment is recorded under the authenticated user's identity.
+  if p_payer_user_id is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: payer must be the authenticated user'
       using errcode = '42501';
   end if;
 

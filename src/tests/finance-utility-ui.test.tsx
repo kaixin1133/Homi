@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { UtilityBillList, UtilityFilterBar, UtilityOverview } from '../features/finance/ui/UtilityBillViews'
 import { UtilityBillForm } from '../features/finance/ui/UtilityBillForm'
 import { UtilityBillDetail, DeleteUtilityBillDialog } from '../features/finance/ui/UtilityBillDetail'
+import { BillSummary } from '../features/finance/ui/BillSummary'
 import type { CreateUtilityBillInput, UtilityBill } from '../features/finance/utilityBills'
 
 const memberNames = { 'user-a': 'Amy', 'user-b': 'Ben' }
@@ -207,5 +208,157 @@ describe('DeleteUtilityBillDialog', () => {
     )
     expect(screen.getByText(/Deletion blocked/)).toBeInTheDocument()
     expect(screen.getByText(/settlement history/)).toBeInTheDocument()
+  })
+})
+
+describe('Unified Utility Bills overview card (overview-card task)', () => {
+  type SummaryBill = Parameters<typeof BillSummary>[0]['bills'][number]
+
+  function renderWithBills(bills: UtilityBill[]) {
+    return renderWithRouter(
+      <BillSummary
+        bills={bills.map(
+          (b): SummaryBill => ({
+            id: b.id,
+            description: b.description,
+            utilityType: b.utilityType,
+            totalSen: b.totalSen,
+            status: b.status,
+            dueDate: b.dueDate,
+            paidSen: (b as { paidSen?: number }).paidSen ?? 0,
+          }),
+        )}
+        overdueChecker={() => false}
+      />,
+    )
+  }
+
+  it('renders the unified overview card with reconciling totals', () => {
+    renderWithBills([
+      { ...bill, utilityType: 'electricity' as const, totalSen: 24000, paidSen: 8000 },
+      { ...bill, id: 'b2', utilityType: 'water' as const, totalSen: 12000, paidSen: 12000 },
+    ] as unknown as UtilityBill[])
+    expect(screen.getByText('Utility Bills overview')).toBeInTheDocument()
+    // Total bills 36000; paid applied = min(8000,24000)+min(12000,12000)=20000; outstanding 16000.
+    expect(screen.getAllByText('RM 360.00').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('RM 200.00').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('RM 160.00').length).toBeGreaterThan(0)
+    expect(screen.getAllByText((_, el) => /Payment completion[: ]?56%/.test(el?.textContent ?? '') || /Payment completion[: ]?56%/.test(el?.getAttribute('aria-label') ?? '')).length).toBeGreaterThan(0)
+  })
+
+  it('reflects partial payments correctly (not fully paid)', () => {
+    renderWithBills([{ ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 8000  }] as unknown as UtilityBill[])
+    // paid 8000 of 24000 → 33%
+    expect(screen.getAllByText((_, el) => /Payment completion[: ]?33%/.test(el?.textContent ?? '') || /Payment completion[: ]?33%/.test(el?.getAttribute('aria-label') ?? '')).length).toBeGreaterThan(0)
+    expect(screen.getByText(/1 open bills|1 open bill/)).toBeInTheDocument()
+  })
+
+  it('shows a completed state for fully paid bills', () => {
+    renderWithBills([{ ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 24000  }] as unknown as UtilityBill[])
+    expect(screen.getAllByText((_, el) => /Payment completion[: ]?100%/.test(el?.textContent ?? '') || /Payment completion[: ]?100%/.test(el?.getAttribute('aria-label') ?? '')).length).toBeGreaterThan(0)
+    expect(screen.getByText(/All utility bills are fully paid/)).toBeInTheDocument()
+  })
+
+  it('prevents overpayment from inflating completion past 100%', () => {
+    renderWithBills([{ ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 30000  }] as unknown as UtilityBill[])
+    expect(screen.getAllByText((_, el) => /Payment completion[: ]?100%/.test(el?.textContent ?? '') || /Payment completion[: ]?100%/.test(el?.getAttribute('aria-label') ?? '')).length).toBeGreaterThan(0)
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).not.toContain('125%')
+  })
+
+  it('handles empty and zero-total states safely', () => {
+    renderWithBills([])
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).not.toContain('NaN')
+    expect(bodyText).not.toContain('Infinity')
+  })
+
+  it('shows per-utility-type distribution', () => {
+    renderWithBills([
+      { ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 0 },
+      { ...bill, id: 'b2', utilityType: 'water', totalSen: 12000, paidSen: 0 },
+    ] as unknown as UtilityBill[])
+    expect(screen.getByText('Bill distribution by utility')).toBeInTheDocument()
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').includes('Electricity: RM 240.00')).length).toBeGreaterThan(0)
+  })
+
+  it('keeps expense payments out of utility calculations', () => {
+    // Only bill-linked paidSen is passed in; an expense payment of RM 500 is
+    // never supplied to BillSummary, so it cannot leak into these figures.
+    renderWithBills([{ ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 0  }] as unknown as UtilityBill[])
+    expect(screen.getAllByText((_, el) => /Payment completion[: ]?0%/.test(el?.textContent ?? '') || /Payment completion[: ]?0%/.test(el?.getAttribute('aria-label') ?? '')).length).toBeGreaterThan(0)
+  })
+})
+
+describe('BillSummary redesign — single donut + status rows (final task)', () => {
+  function renderSummary(bills: UtilityBill[]) {
+    return renderWithRouter(
+      <BillSummary
+        bills={bills.map((b) => ({
+          id: b.id,
+          description: b.description,
+          utilityType: b.utilityType,
+          totalSen: b.totalSen,
+          status: b.status,
+          dueDate: b.dueDate,
+          paidSen: (b as { paidSen?: number }).paidSen ?? 0,
+        }))}
+        overdueChecker={() => false}
+      />,
+    )
+  }
+
+  it('renders exactly ONE donut chart (bill distribution by utility)', () => {
+    renderSummary([
+      { ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 8000 },
+      { ...bill, id: 'b2', utilityType: 'water', totalSen: 12000, paidSen: 0 },
+    ] as unknown as UtilityBill[])
+    // Two card titles must NOT both be present: only the unified overview.
+    expect(screen.getByText('Utility Bills overview')).toBeInTheDocument()
+    expect(screen.queryByText('Bill status — settled versus outstanding')).not.toBeInTheDocument()
+    // One donut: the by-utility legend items exist; settled/outstanding legend
+    // items (from the removed donut) must not.
+    const legend = screen.getAllByText(/Electricity|Water/)
+    expect(legend.length).toBeGreaterThan(0)
+  })
+
+  it('shows payment-status rows with correct counts and amounts', () => {
+    renderSummary([
+      { ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 24000 }, // fully settled
+      { ...bill, id: 'b2', utilityType: 'water', totalSen: 12000, paidSen: 4000 }, // partial
+      { ...bill, id: 'b3', utilityType: 'internet', totalSen: 6000, paidSen: 0 }, // unpaid
+    ] as unknown as UtilityBill[])
+    expect(screen.getByText('Payment status')).toBeInTheDocument()
+    // Settled: 1 of 3 bills, RM 240.00
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').includes('1 of 3 bills')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('RM 240.00').length).toBeGreaterThan(0)
+    // Partial: RM 120.00
+    expect(screen.getAllByText('RM 120.00').length).toBeGreaterThan(0)
+    // Unpaid: RM 60.00
+    expect(screen.getAllByText('RM 60.00').length).toBeGreaterThan(0)
+  })
+
+  it('does not classify a partially paid bill as fully settled', () => {
+    renderSummary([{ ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 4000  }] as unknown as UtilityBill[])
+    // Partial row carries the RM 240 obligation; the settled row must show zero.
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).toContain('Partially paid')
+    expect(screen.getByText('Unpaid')).toBeInTheDocument()
+  })
+
+  it('zero-total bills classify as fully settled (safe)', () => {
+    renderSummary([{ ...bill, id: 'b9', utilityType: 'other', totalSen: 0, paidSen: 0  }] as unknown as UtilityBill[])
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').includes('1 of 1 bills')).length).toBeGreaterThan(0)
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).not.toContain('NaN')
+  })
+
+  it('preserves monetary and record completion separately', () => {
+    renderSummary([{ ...bill, utilityType: 'electricity', totalSen: 24000, paidSen: 8000  }] as unknown as UtilityBill[])
+    // Monetary completion lives in the progress bar's aria-label; record
+    // completion is the visible "Record completion:" line.
+    const bar = screen.getByRole('progressbar', { name: /Payment completion: 33%/ })
+    expect(bar.getAttribute('aria-label')).toContain('RM 80.00 paid of RM 240.00')
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').includes('Record completion: 0%')).length).toBeGreaterThan(0)
   })
 })

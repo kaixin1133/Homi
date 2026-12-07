@@ -121,14 +121,21 @@ describe('Membership-aware routing (mocked Supabase)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /retry/i }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/home'))
-    expect(await screen.findByText('Home Dashboard module')).toBeInTheDocument()
+    expect(await screen.findByText(/Home Dashboard is coming soon/)).toBeInTheDocument()
   })
 
   it('grants household-dependent access with a validated active household', async () => {
     seedMembership()
     const router = await renderAt('/finance')
     await waitFor(() => expect(router.state.location.pathname).toBe('/finance'))
-    expect(await screen.findByText('Finance module')).toBeInTheDocument()
+    // /finance now renders the real FinancePage (Developer 02, Phase A/E).
+    // The membership gate passes (status=ready → page mounts); the page then
+    // queries the finance tables, which this test's Supabase mock does not
+    // implement, so the page shows its explicit error state — proving the
+    // route granted access and the page handled data failure without any
+    // demo-data fallback.
+    expect(await screen.findByText('Expenses could not load')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/finance')
   })
 
   it('keeps /profile reachable without a household (auth-only route)', async () => {
@@ -173,7 +180,7 @@ describe('Household switcher UI (mocked Supabase)', () => {
     ])
     // Wait for real module content: pathname alone is vacuous (initial entry).
     await renderAt('/home')
-    await screen.findByText('Home Dashboard module')
+    await screen.findByText(/Home Dashboard is coming soon/)
     // The switcher shows the active household's actual name.
     // Both mobile-header and desktop-sidebar switchers render in jsdom.
     const switcher = screen.getAllByRole('button', { name: /active household: rumah a/i })[0]!
@@ -188,7 +195,7 @@ describe('Household switcher UI (mocked Supabase)', () => {
   it('offers create/join from the switcher menu', async () => {
     seedMembership()
     const router = await renderAt('/home')
-    await screen.findByText('Home Dashboard module')
+    await screen.findByText(/Home Dashboard is coming soon/)
     const user = userEvent.setup()
     await user.click(screen.getAllByRole('button', { name: /active household: rumah a/i })[0]!)
     const link = screen.getByRole('link', { name: /create or join another household/i })

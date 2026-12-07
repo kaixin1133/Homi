@@ -59,10 +59,12 @@ export interface MoveOutObligation {
   householdId: string
   totalSen: number
   incurredDate: string
-  paidByUserId: string
+  paidByUserId: string | null
   participantUserIds: string[]
   /** F1 allocation result shares, when available. */
   allocation?: { allocations: { userId: string; allocatedSen: number }[] } | null
+  /** Excludes the obligation from settlement totals when no reliable member share exists. */
+  allocationUnavailable?: boolean
 }
 
 export interface MoveOutInput {
@@ -222,6 +224,7 @@ export function calculateMoveOutSettlement(input: MoveOutInput): {
   for (const obligation of input.obligations) {
     // Inclusion rule: incurred on or before the move-out date.
     if (obligation.incurredDate > input.settlementDate) continue
+    if (obligation.allocationUnavailable || obligation.paidByUserId == null) continue
 
     const key = `${obligation.type}:${obligation.id}`
     const obligationPayments = relevantPayments.filter(

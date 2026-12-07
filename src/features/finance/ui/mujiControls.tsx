@@ -26,7 +26,7 @@ export function MujiProgress({ percent, label, tone = 'ok', detail }: MujiProgre
       <div
         className="h-2.5 w-full overflow-hidden rounded-full bg-[#D5C6B2]/60"
         role="progressbar"
-        aria-valuenow={Math.round(clamped)}
+        aria-valuenow={Math.round(percent)}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={`${label}: ${Math.round(percent)}%${detail ? ` — ${detail}` : ''}`}

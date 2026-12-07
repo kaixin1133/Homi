@@ -68,6 +68,15 @@ describe('validateMoveOutInput', () => {
 })
 
 describe('calculateMoveOutSettlement', () => {
+  it('does not equal-split an obligation marked allocation-unavailable', () => {
+    const { settlement } = calculateMoveOutSettlement({
+      ...baseInput,
+      obligations: [obligation({ type: 'utility_bill', allocationUnavailable: true })],
+    })
+    expect(settlement.lines).toEqual([])
+    expect(settlement.totalResponsibilitySen).toBe(0)
+  })
+
   it('gives a member with no obligations a settled position', () => {
     const { settlement } = calculateMoveOutSettlement({ ...baseInput, obligations: [] })
     expect(settlement.lines).toEqual([])

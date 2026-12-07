@@ -86,7 +86,7 @@ export interface Expense {
   /** Optional payment deadline, "YYYY-MM-DD". */
   dueDate: string | null
   /** The member who paid (userId, never a membershipId). */
-  paidByUserId: string
+  paidByUserId: string | null
   participants: ExpenseParticipant[]
   status: ExpenseStatus
   /** Allocation breakdown produced by the F1 engine, if already split. */

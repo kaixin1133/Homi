@@ -15,6 +15,8 @@ import {
   type ExpenseValidationIssue,
 } from '../expenses'
 import { CATEGORY_LABELS, formatMYR, parseMYRToSen, todayInMYT } from './display'
+import { ScanUpload } from './ScanUpload'
+import { parseScanAmountToSen, normaliseScanDate, type ScanOutcome } from '../scan/scanTypes'
 import { AllocationBreakdown } from './AllocationBreakdown'
 
 export interface ExpenseFormMember {
@@ -24,11 +26,16 @@ export interface ExpenseFormMember {
 
 export interface ExpenseFormProps {
   members: ExpenseFormMember[]
+  /** Optional Smart Scan service override for tests/previews. */
+  scanService?: unknown
   /** Authoritative household for the created/updated expense (supplied by
    * the caller — household context in production, demo value in previews). */
   householdId: string
   /** When provided the form edits this expense; otherwise it creates one. */
   expense?: Expense
+  /** Fired when the scanned document is of ANOTHER type — the parent routes
+   * the user to the matching Finance section. */
+  onScanSwitch?: (target: 'expense' | 'bills' | 'payments') => void
   onSubmit: (input: CreateExpenseInput) => void
   onCancel: () => void
 }
@@ -66,7 +73,8 @@ function defaultState(members: ExpenseFormMember[], expense?: Expense): FormStat
     amountText: expense ? (expense.totalSen / 100).toFixed(2) : '',
     expenseDate: expense?.expenseDate ?? today,
     dueDate: expense?.dueDate ?? '',
-    paidByUserId: expense?.paidByUserId ?? members[0]?.userId ?? '',
+    // A payer is a financial fact; do not infer it from creator or member order.
+    paidByUserId: expense?.paidByUserId ?? '',
     participantIds: expense?.participants.map((p) => p.userId) ?? members.map((m) => m.userId),
     allocationMethod: 'equal',
     customAmounts: {},
@@ -79,7 +87,9 @@ function defaultState(members: ExpenseFormMember[], expense?: Expense): FormStat
  * the F1 engine before submission and stale/inconsistent allocations are
  * rejected by the domain validators on submit.
  */
-export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel }: ExpenseFormProps) {
+type ExpenseScanOutcome = ScanOutcome<'expense'>
+
+export function ExpenseForm({ members, householdId, expense, scanService, onScanSwitch, onSubmit, onCancel }: ExpenseFormProps) {
   const [state, setState] = useState<FormState>(() => defaultState(members, expense))
   const [submittedIssues, setSubmittedIssues] = useState<ExpenseValidationIssue[]>([])
 
@@ -127,6 +137,75 @@ export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel 
     })
   }
 
+  // Smart Scan prefill (Part 2): populates existing fields only. Never
+  // touches participants, allocation method or payment records — the user
+  // confirms those. Category suggestions are limited to household-purchase
+  // categories; unknown AI categories keep the current selection.
+  const handleExpenseScanError = (error: { code: string; message: string }) => {
+    setSubmittedIssues((prev) => [
+      ...prev,
+      { code: 'SCAN_ERROR', field: 'scan', message: error.message } as never,
+    ])
+  }
+
+  const handleExpenseScanDetected = (result: { detectedDocumentType: string; extractedFields: Record<string, { value: unknown }> | null }) => {
+    if (result.detectedDocumentType !== 'expense') return
+    const f = result.extractedFields ?? {}
+    // Line items are the most reliable description source on itemised
+    // receipts when the model omits merchant_name/description.
+    const rawLineItems = Array.isArray(f.line_items?.value) ? f.line_items.value as { description?: unknown; quantity?: unknown; total_price?: unknown; unit_price?: unknown }[] : []
+    handleExpenseScan({
+      success: true,
+      mode: 'expense',
+      fields: {
+        merchantName: { value: (f.merchant_name?.value as string | null) ?? null },
+        description: { value: (f.description?.value as string | null) ?? null },
+        date: { value: (f.date?.value as string | null) ?? null },
+        totalAmountSen: { value: (f.total_amount?.value as number | null) ?? null },
+        subtotalSen: { value: (f.subtotal?.value as number | null) ?? null },
+        taxSen: { value: (f.tax?.value as number | null) ?? null },
+        currency: { value: (f.currency?.value as string | null) ?? null },
+        receiptReference: { value: (f.receipt_reference?.value as string | null) ?? null },
+        category: { value: (f.category?.value as string | null) ?? null },
+        lineItems: rawLineItems.length > 0
+          ? (rawLineItems.map((item) => ({
+              description: typeof item?.description === 'string' ? item.description : '',
+              quantity: typeof item?.quantity === 'number' ? item.quantity : null,
+              priceSen: parseScanAmountToSen((item?.total_price ?? item?.unit_price) as number | string | null) ?? 0,
+            })) as never)
+          : null,
+      } as never,
+      warnings: [],
+      missingFields: [],
+    } as never)
+  }
+
+  const handleExpenseScan = (outcome: ExpenseScanOutcome) => {
+    if (!outcome.success) return
+    const fields = outcome.fields
+    const scanDescription =
+      fields.description?.value ?? fields.merchantName?.value ??
+      // Itemised receipts often omit merchant/description; the first line
+      // items describe the purchase. Prefilled as editable text, never saved
+      // automatically.
+      (fields.lineItems ?? []).map((item) => item?.description).filter((text): text is string => Boolean(text?.trim())).slice(0, 3).join(', ')
+    const scanSen = parseScanAmountToSen(fields.totalAmountSen?.value ?? null)
+    const scanDate = normaliseScanDate(fields.date?.value)
+    const scanCategory = fields.category?.value
+    if (scanDescription || scanSen !== null || scanDate) {
+      setState((prev) => ({
+        ...prev,
+        description: scanDescription || prev.description,
+        amountText: scanSen !== null ? (scanSen / 100).toFixed(2) : prev.amountText,
+        expenseDate: scanDate ?? prev.expenseDate,
+        category:
+          scanCategory && (HOUSEHOLD_PURCHASE_CATEGORIES as readonly string[]).includes(scanCategory)
+            ? (scanCategory as ExpenseCategory)
+            : prev.category,
+      }))
+    }
+  }
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     if (totalSen === null) {
@@ -163,6 +242,15 @@ export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel 
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <ScanUpload
+        householdId={householdId}
+        hostLabel='Expenses'
+        service={scanService as never}
+        onDetected={handleExpenseScanDetected as never}
+        onError={handleExpenseScanError as never}
+        onSwitchRequested={(target) => onScanSwitch?.(target === 'utility_bill' ? 'bills' : target === 'payment' ? 'payments' : 'expense')}
+      />
+
       <Card title={expense ? 'Edit expense' : 'New expense'}>
         <div className="space-y-4">
           <TextInput
@@ -226,6 +314,7 @@ export function ExpenseForm({ members, householdId, expense, onSubmit, onCancel 
             onChange={(e) => setState((prev) => ({ ...prev, paidByUserId: e.target.value }))}
             error={issueFor('paidByUserId')}
           >
+            <option value="">Choose who paid</option>
             {members.map((member) => (
               <option key={member.userId} value={member.userId}>
                 {member.displayName}

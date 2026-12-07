@@ -15,6 +15,7 @@ export interface ExpenseRow {
   id: string
   householdId: string
   createdBy: string
+  paidByUserId: string | null
   title: string
   description: string | null
   totalSen: number
@@ -36,6 +37,7 @@ export interface ExpenseAllocationRow {
 export interface CreateExpenseCommand {
   householdId: string
   createdBy: string
+  paidByUserId: string
   title: string
   description: string | null
   totalSen: number
@@ -51,6 +53,7 @@ function toExpenseRow(db: FinanceExpenseRow): ExpenseRow {
     id: db.id,
     householdId: db.household_id,
     createdBy: db.created_by,
+    paidByUserId: db.paid_by_user_id ?? null,
     title: db.title,
     description: db.description,
     totalSen: db.total_sen,
@@ -114,42 +117,18 @@ export async function createExpense(
 ): Promise<{ expense: ExpenseRow } | { error: FinanceServiceError }> {
   try {
     const client = requireClient()
-    const { allocations, ...expenseFields } = command
-    const { data: inserted, error: insertError } = await client
-      .from('finance_expenses')
-      .insert({
-        household_id: expenseFields.householdId,
-        created_by: expenseFields.createdBy,
-        title: expenseFields.title,
-        description: expenseFields.description,
-        total_sen: expenseFields.totalSen,
-        category: expenseFields.category,
-        expense_date: expenseFields.expenseDate,
-        due_date: expenseFields.dueDate,
-      })
-      .select()
-      .single()
-    if (insertError) throw insertError
-    const expense = toExpenseRow(inserted)
-
-    if (allocations.length > 0) {
-      const { error: allocationError } = await client.from('finance_expense_allocations').insert(
-        allocations.map((a) => ({
-          expense_id: expense.id,
-          household_id: expense.householdId,
-          user_id: a.userId,
-          allocated_sen: a.allocatedSen,
-          allocation_method: a.method,
-        })),
-      )
-      if (allocationError) {
-        // Reconciliation or membership failure: roll back the expense so no
-        // unreconciled obligation is persisted.
-        await client.from('finance_expenses').delete().eq('id', expense.id)
-        throw allocationError
-      }
-    }
-    return { expense }
+    const { data: expenseId, error } = await client.rpc('create_finance_expense', {
+      p_data: {
+        household_id: command.householdId, created_by: command.createdBy, paid_by_user_id: command.paidByUserId,
+        title: command.title, description: command.description, total_sen: command.totalSen,
+        category: command.category, expense_date: command.expenseDate, due_date: command.dueDate,
+      },
+      p_allocations: command.allocations.map((a) => ({ user_id: a.userId, allocated_sen: a.allocatedSen, allocation_method: a.method })),
+    })
+    if (error) throw error
+    const { data, error: readError } = await client.from('finance_expenses').select('*').eq('id', expenseId).eq('household_id', command.householdId).single()
+    if (readError) throw readError
+    return { expense: toExpenseRow(data) }
   } catch (error) {
     return { error: classifyFinanceError(error) }
   }
