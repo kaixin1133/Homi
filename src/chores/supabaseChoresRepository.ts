@@ -239,7 +239,13 @@ export function createSupabaseChoresRepository(): ChoresRepository {
   /** Re-reads the chore row to supply update_chore's optimistic-version arg. */
   async function expectedUpdatedAt(choreId: string): Promise<string> {
     const supabase = requireClient()
-    const { data, error } = await supabase.from('chores').select('updated_at').eq('id', choreId).maybeSingle()
+    if (loadedScope === null) throw choresError('INVALID_HOUSEHOLD')
+    const { data, error } = await supabase
+      .from('chores')
+      .select('updated_at')
+      .eq('id', choreId)
+      .eq('household_id', loadedScope.householdId)
+      .maybeSingle()
     if (error) throw classifyChoresError(error)
     if (data === null) throw choresError('CHORE_NOT_FOUND')
     return (data as { updated_at: string }).updated_at
@@ -248,11 +254,13 @@ export function createSupabaseChoresRepository(): ChoresRepository {
   /** Re-reads the occurrence row's assignee for the stale-write guard arg. */
   async function expectedAssignee(choreId: string, dueDate: string): Promise<string | null> {
     const supabase = requireClient()
+    if (loadedScope === null) throw choresError('INVALID_HOUSEHOLD')
     const { data, error } = await supabase
       .from('chore_assignments')
       .select('assignee_id')
       .eq('chore_id', choreId)
       .eq('due_date', dueDate)
+      .eq('household_id', loadedScope.householdId)
       .maybeSingle()
     if (error) throw classifyChoresError(error)
     return data === null ? null : (data as { assignee_id: string | null }).assignee_id
@@ -263,7 +271,6 @@ export function createSupabaseChoresRepository(): ChoresRepository {
 
     async load(scope: ChoresScope): Promise<ChoresSnapshot> {
       const supabase = requireClient()
-      loadedScope = scope
       const householdId = scope.householdId
 
       const [choresRes, assignmentsRes, availabilityRes, exchangesRes] = await Promise.all([
@@ -275,6 +282,8 @@ export function createSupabaseChoresRepository(): ChoresRepository {
       const failure = choresRes.error ?? assignmentsRes.error ?? availabilityRes.error ?? exchangesRes.error
       if (failure) throw classifyChoresError(failure)
 
+      // A failed or superseded read must not open the mutation gate.
+      loadedScope = scope
       return {
         chores: ((choresRes.data ?? []) as unknown as ChoreRow[]).map(toChore),
         assignments: ((assignmentsRes.data ?? []) as unknown as AssignmentRow[]).map(toAssignment),
