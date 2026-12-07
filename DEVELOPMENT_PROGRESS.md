@@ -1,3 +1,10 @@
+## Developer 01 — Chores hosted deployment and acceptance preparation (2026-12-07)
+
+- Added [the deployment, dashboard verification, dev-adapter activation and C01–C22 real-account acceptance plan](docs/CHORES_SUPABASE_DEPLOYMENT_AND_REAL_ACCOUNT_ACCEPTANCE.md).
+- Added `supabase/chores_post_deployment_verify.sql`, a read-only post-deployment catalogue/privilege check for Chores tables, RLS policies, reason-masked availability view, RPC grants/signatures, fixed-search-path SECURITY DEFINER RPCs, triggers and key constraints.
+- Linked both artifacts from `supabase/README.md`. The plan distinguishes local PostgreSQL/CI evidence from hosted acceptance and explicitly excludes Finance and separate Household Resources migrations.
+- No hosted SQL, migration-history write, adapter activation, test-account creation, real-account write, cleanup, or production-default change was performed. Migrations 00020–00024 remain not deployed and pending Developer 01 approval.
+
 ## Developer 01 — PR #18 integration review (2026-12-07)
 
 PR #18 remains a preparation-only integration: production still selects the session-local repository; migrations 00020–00024 remain undeployed; no hosted Supabase data or schema was changed.
@@ -5,22 +12,22 @@ PR #18 remains a preparation-only integration: production still selects the sess
 - Reviewed the production adapter's load lifecycle and identified a UI gap: repository loading/error feedback was confined to the Team tab, allowing the default To do view to look empty after a failed read. The shared Chores view now displays loading/error/retry state above the tabs, withholds tab content until the repository is ready, and disables Add chore while loading or failed.
 - Updated the production footer and adapter documentation to distinguish the session-local production default from the development-only Supabase opt-in. Updated the shared view comments to describe its demo and household-scoped state sources accurately.
 - Added a GitHub Actions CI workflow for lint, typecheck, unit tests and production build. The first independent run passed lint and typecheck but exposed one asynchronous test race (1,268 passed, 1 failed): the production integration test expected the empty-state text before the session-local repository had reached ready. Updated the test to await the ready-state message, the shared create helper to wait until Add chore is enabled, and the household-switch test to await the new scope's empty state.
-- CI for the latest review head is being rerun. Do not mark this PR ready or merge until the latest head reports lint, typecheck, all tests and build as passing.
+- CI passed on review head `0978f9850295d8fe89068f6caa186e3380a743b0`: lint PASS, typecheck PASS, 1,269/1,269 tests across 69 files PASS, and production build PASS (both push and pull-request runs). PR #18 was marked ready and squash-merged into `main` as `433cf943566757863dd4c0526e342a919d91cdea`. Post-merge CI passed on main head `9a8cfd5c7d69459694f1789cee226d7965034f56`: lint PASS, typecheck PASS, 1,269/1,269 tests across 69 files PASS, and production build PASS.
 - No SQL migration, Supabase deployment, adapter activation, or real-account write was performed. Those remain separate approval gates.
 
 ## Chores Supabase integration corrections completed (Developer 03, 2026-12-07)
 
-Follow-up to Developer 01's corrective commit `37c2bcf` (dev-only gate via `import.meta.env.DEV`, repository load generation invalidation, fail-closed initial loads, server-authoritative completion points — all preserved and regression-tested). Branch `feature/chores-supabase-integration`, continuing the draft PR. All nine directed responsibilities implemented; production remains session-local, migrations 00020–00024 untouched, nothing deployed.
+Follow-up to Developer 01's corrective commit `37c2bcf` (dev-only gate via `import.meta.env.DEV`, repository load generation invalidation, fail-closed initial loads, server-authoritative completion points — all preserved and regression-tested). Branch `feature/chores-supabase-integration` was squash-merged through PR #18 as `433cf943566757863dd4c0526e342a919d91cdea`. All nine directed responsibilities implemented; production remains session-local, migrations 00020–00024 untouched, nothing deployed.
 
 1. **Corrective-commit regressions (5 tests):** load invalidates the mutation scope while in flight; a superseded load throws instead of installing stale state; a failed load leaves no usable scope (mutations rejected); completion points are server-authoritative; the dev-only gate ignores the adapter flag outside development builds (`vi.stubEnv`).
 2. **Authoritative contribution totals in the UI:** the production adapter loads `contributionTotals` beside every snapshot and reconcile; `ContributionSummaryBoard` renders each member's earned points from the server record and lists former members' completed history with a "Former member · moved out" row (no fabricated names — Core RLS hides their profiles).
-3. **Visible loading/error/retry states:** the adapter exposes `loadPhase` (`loading`/`ready`/`error`) and `retryLoad`; the Chores page's Team section shows an alert with a retry button when the repository load fails.
+3. **Visible loading/error/retry states:** the adapter exposes `loadPhase` (`loading`/`ready`/`error`) and `retryLoad`; the shared Chores view displays loading/error/retry feedback above all tabs, withholds tab content until ready, and disables Add chore while loading or failed.
 4. **Optimistic-concurrency tokens from form-open:** the edit overlay captures `chore.expectedUpdatedAt` when the form OPENS; the submit compares against that token (not the state at submit time), so a background refresh cannot silently revalidate the user's edit.
 5. **First-time vs recurring assignments (5 tests):** a first-time occurrence is refused without an observed assignee (STALE_ASSIGNMENT) unless the UI supplies the assignee it rendered (explicit null); a recurring occurrence uses the snapshot-observed assignee as the guard; the server's STALE_ASSIGNMENT maps to the refresh message.
 6. **Exchange expiry feedback:** `accept_chore_exchange`'s verdict now travels on the result (`{ ok: true, outcome: 'expired' }`); the adapter reports "This exchange offer expired — a chore changed before it was accepted, so nothing moved." after the reconcile confirms the expired row.
 7. **Saved-but-refresh-failed:** every mutation site distinguishes a successful write whose confirming refresh failed ("Your change was saved, but this view could not refresh…") from an actual mutation failure — never inviting a duplicate retry of an applied write.
 8. **Isolated local integration testing:** new `chores-supabase-adapter-integration.test.tsx` (7 tests) renders the real production adapter inside the shared Auth/Household providers with the repository-selection module forced to the Supabase repository against an in-memory chores backend (typed rows, RLS surfaces, RPC state transitions): load phases, error+retry recovery, totals with former members, exactly-once completion, expiry feedback, and the saved-but-stale path.
-9. **Full verification:** lint PASS, typecheck PASS, build PASS, **1269/1269 tests in 69 files** (repository suite 69; adapter-integration suite 7 new), PostgreSQL validator 91 PASS / 0 FAIL, `git diff --check` clean. Remaining gated: adapter activation, real-account testing, deployment.
+9. **Full verification:** lint PASS, typecheck PASS, build PASS, **1269/1269 tests in 69 files** (repository suite 69; adapter-integration suite 7 new), PostgreSQL validator 91 PASS / 0 FAIL, `git diff --check` clean. Remaining gated: deployment and dashboard verification of migrations 00020–00024, adapter activation, and real-account testing.
 
 ## Chores Supabase integration preparation (Developer 03, 2026-12-07)
 
@@ -34,7 +41,7 @@ Authorised by Developer 01 (offline integration preparation; the production adap
 - **Availability lifecycle verified**: member withdrawal → `withdraw_availability` (`AVAILABILITY_NOT_ACTIVE` mapped); admin revocation → `revoke_availability` (`AVAILABILITY_NOT_APPROVED` mapped).
 - Tests: 59 in `chores-supabase-repository.test.ts` (was 34) — new coverage for observed-version concurrency (snapshot token, caller token, refusal on unobserved), no-preread assertions, contribution totals (both repositories), five-mode submission, withdrawal/revocation, and the two-way/hand-over/expiry exchange cases. Plus one repository-selection default test.
 - Verification on the branch: lint PASS, typecheck PASS, build PASS, **1252/1252 tests in 68 files** PASS. All repository tests run against a mocked client; nothing touched hosted Supabase; migrations 00020–00024 unchanged; no shared auth or routing files modified.
-- Remaining (gated): adapter activation after deployment verification (gates 3/4), real-account testing, UI consumption of `contributionTotals`.
+- Remaining (gated): deployment and dashboard verification of migrations 00020–00024, adapter activation, and real-account testing. The Team UI now consumes `contributionTotals`.
 
 ## PR #17 — Chores Supabase repository and service layer integrated (Developer 03, 2026-12-07)
 
