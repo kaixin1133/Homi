@@ -496,6 +496,22 @@ describe('supabaseChoresRepository — exchange RPC integration (00024)', () => 
     })
   })
 
+  it('requestExchange passes the target assignment for a two-way swap', async () => {
+    mock.__setRpcResult('request_chore_exchange', 'ex-swap')
+    const repo = await importRepository()
+    await repo.load(scope)
+    const result = await repo.requestExchange(scope, 'asgn-1', BOB, 'unused-local-id', 'asgn-2')
+    expect(result).toEqual({ ok: true })
+    expect(mock.__rpcCalls().at(-1)).toEqual({
+      fn: 'request_chore_exchange',
+      args: {
+        p_offered_assignment_id: 'asgn-1',
+        p_target_member_id: BOB,
+        p_wanted_assignment_id: 'asgn-2',
+      },
+    })
+  })
+
   it('acceptExchange calls accept_chore_exchange and succeeds on accepted', async () => {
     mock.__setRpcResult('accept_chore_exchange', 'accepted')
     const repo = await importRepository()
