@@ -209,9 +209,9 @@ describe('supabaseChoresRepository — load reads only the RLS-gated surfaces', 
         member_id: ALICE,
         start_date: '2026-12-05',
         end_date: '2026-12-09',
-        mode: null,
-        reason: 'Away',
-        status: 'pending',
+        mode: 'exam',
+        reason: 'Exam week',
+        status: 'withdrawn',
         decided_by: null,
         decided_at: null,
         created_at: '2026-12-05T00:00:00Z',
@@ -270,8 +270,9 @@ describe('supabaseChoresRepository — load reads only the RLS-gated surfaces', 
       id: 'av-1',
       memberId: ALICE,
       approved: false,
-      status: 'pending',
-      reason: 'Away',
+      status: 'withdrawn',
+      mode: 'exam',
+      reason: 'Exam week',
     })
     expect(snapshot.exchanges).toHaveLength(1)
     expect(snapshot.exchanges[0]).toMatchObject({
@@ -402,13 +403,14 @@ describe('supabaseChoresRepository — RPC argument mapping', () => {
     expect(mock.__rpcCalls().at(-1)).toMatchObject({ fn: 'archive_chore', args: { p_chore_id: 'chore-1' } })
   })
 
-  it('submitAvailability calls submit_availability with mode null (legacy period)', async () => {
+  it('submitAvailability preserves the selected lifestyle mode', async () => {
     const repo = await importRepository()
     await repo.load(scope)
     const result = await repo.submitAvailability(scope, ALICE, {
       startDate: '2026-12-05',
       endDate: '2026-12-09',
-      reason: 'Away',
+      reason: 'Family emergency',
+      mode: 'other',
     }, 'unused-local-id')
     expect(result).toEqual({ ok: true })
 
@@ -418,8 +420,8 @@ describe('supabaseChoresRepository — RPC argument mapping', () => {
       p_household_id: HH,
       p_start_date: '2026-12-05',
       p_end_date: '2026-12-09',
-      p_mode: null,
-      p_reason: 'Away',
+      p_mode: 'other',
+      p_reason: 'Family emergency',
     })
   })
 
@@ -434,12 +436,20 @@ describe('supabaseChoresRepository — RPC argument mapping', () => {
     })
   })
 
-  it('revokeAvailability (own request) maps to withdraw_availability', async () => {
+  it('withdrawAvailability maps to the member-owned withdraw_availability RPC', async () => {
     const repo = await importRepository()
     await repo.load(scope)
-    const result = await repo.revokeAvailability(scope, 'av-1', ALICE)
+    const result = await repo.withdrawAvailability(scope, 'av-1', ALICE)
     expect(result).toEqual({ ok: true })
     expect(mock.__rpcCalls().at(-1)).toEqual({ fn: 'withdraw_availability', args: { p_availability_id: 'av-1' } })
+  })
+
+  it('revokeAvailability maps to the admin revoke_availability RPC', async () => {
+    const repo = await importRepository()
+    await repo.load(scope)
+    const result = await repo.revokeAvailability(scope, 'av-1')
+    expect(result).toEqual({ ok: true })
+    expect(mock.__rpcCalls().at(-1)).toEqual({ fn: 'revoke_availability', args: { p_availability_id: 'av-1' } })
   })
 })
 
