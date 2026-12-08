@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Plus, KeyRound } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Plus, KeyRound, Info } from 'lucide-react'
 import { Button, Card, TextInput, LoadingIndicator, PageHeader } from '../components/ui'
 import { useAuth } from '../auth'
 import { useSignOutAction } from '../auth/useSignOutAction'
@@ -28,6 +28,8 @@ function HouseholdSetupContent() {
   const { signingOut, handleSignOut, logoutError } = useSignOutAction()
   const { memberships, status, scopeGeneration, captureScope, refreshMemberships, switchHousehold } = useActiveHousehold()
   const navigate = useNavigate()
+  const location = useLocation()
+  const showHouseholdRequired = status === 'empty' && location.state?.householdRequired === true
   const beginOperation = useHouseholdOperation()
   const mounted = useRef(false)
   useLayoutEffect(() => {
@@ -167,6 +169,15 @@ function HouseholdSetupContent() {
     <>
       <PageHeader title="Set up your household" />
       <div className="space-y-4">
+        {showHouseholdRequired && (
+          <div role="alert" className="flex items-start gap-3 rounded-card border border-sage/40 bg-mint p-4 text-forest">
+            <Info size={20} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <div>
+              <p className="text-sm font-semibold">Set up a household first</p>
+              <p className="mt-1 text-sm">Create or join a household to access Home, Finance, Chores and Household features.</p>
+            </div>
+          </div>
+        )}
         <Card>
           {lookupLoading ? (
             <LoadingIndicator label="Loading your households…" />
