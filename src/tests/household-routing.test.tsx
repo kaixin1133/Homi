@@ -115,11 +115,11 @@ describe('Membership-aware routing (mocked Supabase)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     const user = userEvent.setup()
     for (const label of ['Home', 'Finance', 'Chores', 'Household']) {
-      await user.click(screen.getAllByRole('link', { name: label, exact: true }).at(-1)!)
+      await user.click(screen.getAllByRole('link', { name: label }).at(-1)!)
       await waitFor(() => expect(router.state.location.pathname).toBe('/household/setup'))
       expect(await screen.findByRole('alert')).toHaveTextContent('Set up a household first')
     }
-    await user.click(screen.getAllByRole('link', { name: 'Profile', exact: true }).at(-1)!)
+    await user.click(screen.getAllByRole('link', { name: 'Profile' }).at(-1)!)
     await waitFor(() => expect(router.state.location.pathname).toBe('/profile'))
     expect(screen.queryByText('Set up a household first')).not.toBeInTheDocument()
   })
