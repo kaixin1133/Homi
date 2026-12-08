@@ -1,6 +1,16 @@
 # Chores Supabase deployment, adapter activation and real-account acceptance
 
-**Status:** preparation document only. No hosted migration, adapter activation, or real-account write is authorised by this document.
+**Status:** Hosted Chores migration and catalogue verification completed; development adapter acceptance and production activation remain pending. The historical preflight below is retained as evidence, not current state.
+
+## Hosted deployment checkpoint — 8 December 2026
+
+PR #25 merged at `dc037657f4d8f12345d66881d5d1980fe59a9f53`; combined application and disposable PostgreSQL CI run 47958692089 passed. Fresh roles/public schema/public data exports were confirmed by Developer 01; restore was not tested.
+
+- Chores 00020–00024 applied in source order in one guarded migration, ledger `20261208011116_homi_chores_00020_00024`. Post-deployment catalogue assertions passed: four RLS tables, reason-masking view, policies, grants, 14 business RPCs, internal helper restrictions, triggers and constraints. Household/Finance record counts preserved. Production adapter still session-local; real-account acceptance pending.
+- Finance ACL hardening applied as `20261208011150_homi_finance_acl_hardening`; all seven tables retain RLS and excess TRUNCATE/REFERENCES/TRIGGER/MAINTAIN privileges removed from anon/authenticated/service_role. Payment direct client writes denied.
+- Three payment RPC definitions extracted from 00015, retaining the existing eight-argument record signature via CREATE OR REPLACE, applied as `20261208011418_homi_finance_payment_rpc_reconciliation`. Catalogue verification passed for fixed search paths and authenticated-only execution; payer-only edit/delete and household locks present. No full 00014/00015 replay or full Finance parity claim; real-account transaction tests pending.
+- Historical ledger adoption is still incomplete. Do not run db push or replay fresh-install SQL on hosted Homi. Finance and Chores production activation, Smart Scan and Google OAuth acceptance remain separate gates.
+
 
 **Source baseline:** `main` at `837b223a52f15df915e3c186656d2c1e15b214da` (7 December 2026).
 
