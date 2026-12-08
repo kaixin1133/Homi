@@ -55,6 +55,10 @@ export interface UtilityBill {
   paidByUserId: string
   participants: UtilityBillParticipant[]
   allocation: AllocationResult | null
+  /** False means participant method inputs could not be loaded from the schema. */
+  allocationInputAvailable?: boolean
+  /** Persisted allocations cover every participant and sum to totalSen. */
+  allocationSharesComplete?: boolean
   status: UtilityBillStatus
   createdAt: string
   updatedAt: string

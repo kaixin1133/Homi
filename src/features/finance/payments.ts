@@ -27,10 +27,12 @@ export interface ObligationSummary {
   id: string
   householdId: string
   totalSen: number
-  paidByUserId: string
+  paidByUserId: string | null
   status: ObligationStatus
   /** userIds of members responsible for the obligation. */
   participantUserIds: string[]
+  /** Do not derive member shares when saved allocation inputs and shares are unavailable. */
+  allocationUnavailable?: boolean
 }
 
 export type PaymentStatus = 'confirmed'
@@ -92,6 +94,7 @@ export type PaymentIssueCode =
   | 'PAYMENT_NOT_FOUND'
   | 'NO_FIELDS_TO_UPDATE'
   | 'WOULD_OVERPAY'
+  | 'PAYMENT_SAVE_FAILED'
 
 export interface PaymentValidationIssue {
   code: PaymentIssueCode
@@ -381,6 +384,7 @@ export function calculateHouseholdBalances(
   }
 
   for (const obligation of obligations) {
+    if (obligation.allocationUnavailable || obligation.paidByUserId == null) continue
     // The obligation's payer advanced the whole total; they are owed it back.
     adjust(obligation.paidByUserId, obligation.totalSen)
 

@@ -136,3 +136,10 @@ Common error families: authentication 28000, permission 42501, invalid input/exp
 ## Chores hosted deployment and acceptance
 
 Migrations 00020–00024 remain **not deployed** and require Developer 01's explicit approval. Do not replay the fresh-install bundle on the existing project. Before any authorised deployment, follow [the Chores deployment and real-account acceptance plan](../docs/CHORES_SUPABASE_DEPLOYMENT_AND_REAL_ACCOUNT_ACCEPTANCE.md). After the five migrations are deployed in order, run the read-only [Chores post-deployment verification script](chores_post_deployment_verify.sql) in Supabase SQL Editor. It verifies catalogue objects, RLS policies, effective client privileges, RPC signatures and triggers; it does not replace authenticated real-account acceptance.
+
+
+## PR #24 Finance integration candidate — NOT DEPLOYED
+
+00013 is preserved byte-for-byte from main. 00014/00015 and payment-upgrade scripts remain unapproved proposals. Do not replay the fresh-install bundle on an existing project. Production Finance is gated; schema/RPC/grant reconciliation and Smart Scan development acceptance remain outstanding. No Edge Function deployment or production activation is authorised.
+
+Migrations 00010–00015 define the Finance schema and repair proposals. They have not been applied to the managed project. Migration 00015 adds the expense payer, transactional expense/bill creation, atomic payment edit/delete, and allocation metadata. It requires independent SQL review and real PostgreSQL validation before deployment. The latest repair source must be included in the fresh-install bundle; that bundle must never be replayed against the existing managed project.

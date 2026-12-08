@@ -35,7 +35,7 @@ export function ExpenseList({ expenses, memberNames, onSelect }: ExpenseListProp
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold">{expense.description}</p>
                     <p className="mt-0.5 text-xs text-forest/60">
-                      {CATEGORY_LABELS[expense.category]} · Paid by {nameOf(expense.paidByUserId)} ·{' '}
+                      {CATEGORY_LABELS[expense.category]} · Paid by {expense.paidByUserId ? nameOf(expense.paidByUserId) : 'Not recorded'} ·{' '}
                       {formatExpenseDate(expense.expenseDate)}
                     </p>
                   </div>

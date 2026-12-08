@@ -15,3 +15,10 @@ npm-debug.log*
 # Nested duplicate checkout of this repository kept in the working tree
 # (status under review) — never commit it.
 /Homi/
+
+# Finance development-only local artifacts
+supabase/gemini.env
+.tmp-scan/
+.tmp-tok/
+.tmp-verify15/
+supabase/.temp/

@@ -2,11 +2,13 @@
  * Finance Database typing extension (Phase B).
  *
  * The shared `src/types/supabase.ts` Database generic covers the seven Core
- * migrations only. Finance tables (migrations 00010–00013, PROPOSED) are
- * typed here so Finance services get full type safety WITHOUT modifying the
+ * migrations only. Finance tables and proposed RPCs are hand-maintained here
+ * for local type checking WITHOUT modifying the
  * shared Core file. When the project adopts `supabase gen types` centrally,
  * this extension should be folded into the generated output (flagged for
- * Developer 01).
+ * Developer 01). Optional columns distinguish observed baseline absence from
+ * proposed post-00015 fields. Relationship tuples are client typing
+ * placeholders, not verified catalog relationships.
  *
  * This module only extends typing — it does not create a second client.
  */
@@ -19,7 +21,8 @@ export type FinanceExpenseRow = {
   id: string
   household_id: string
   created_by: string
-  paid_by_user_id: string
+  /** Absent from the deployed baseline schema until Finance migration 00015. */
+  paid_by_user_id?: string | null
   title: string
   description: string | null
   total_sen: number
@@ -38,6 +41,8 @@ export type FinanceExpenseAllocationRow = {
   user_id: string
   allocated_sen: number
   allocation_method: 'equal' | 'custom' | 'percentage' | 'weighted' | 'occupancy' | 'hybrid'
+  /** Added by proposed 00015; absent in the currently observed baseline. */
+  allocation_input?: Record<string, unknown> | null
   created_at: string
 }
 
@@ -63,6 +68,8 @@ export type FinanceUtilityBillParticipantRow = {
   household_id: string
   user_id: string
   occupancy_days: number | null
+  /** Added by proposed 00014; absent in the currently observed baseline. */
+  allocation_input?: Record<string, unknown> | null
 }
 
 export type FinanceUtilityBillAllocationRow = {
@@ -72,6 +79,8 @@ export type FinanceUtilityBillAllocationRow = {
   user_id: string
   allocated_sen: number
   allocation_method: FinanceExpenseAllocationRow['allocation_method']
+  /** Added by proposed 00015; absent in the currently observed baseline. */
+  allocation_input?: Record<string, unknown> | null
   created_at: string
 }
 
@@ -122,18 +131,12 @@ type FinanceTables = {
 type FinanceViews = Record<string, { Row: Record<string, unknown>; Relationships: [] }>
 
 type FinanceFunctions = {
-  create_finance_expense: {
-    Args: {
-      p_household_id: string
-      p_paid_by_user_id: string
-      p_title: string
-      p_description: string | null
-      p_total_sen: number
-      p_category: string
-      p_expense_date: string
-      p_due_date: string | null
-      p_allocations: unknown
-    }
+  update_finance_utility_bill: {
+    Args: { p_bill_id: string; p_household_id: string; p_patch: unknown; p_allocations?: unknown }
+    Returns: string
+  }
+  update_finance_expense: {
+    Args: { p_expense_id: string; p_household_id: string; p_patch: unknown; p_allocations?: unknown }
     Returns: string
   }
   create_finance_utility_bill: {
@@ -152,14 +155,10 @@ type FinanceFunctions = {
     }
     Returns: string
   }
-  update_finance_expense: {
-    Args: { p_expense_id: string; p_household_id: string; p_patch: unknown; p_allocations?: unknown }
-    Returns: string
-  }
-  update_finance_utility_bill: {
-    Args: { p_bill_id: string; p_household_id: string; p_patch: unknown; p_allocations?: unknown }
-    Returns: string
-  }
+  create_finance_expense: { Args: { p_data: Record<string, unknown>; p_allocations: Record<string, unknown>[] }; Returns: string }
+  create_finance_bill: { Args: { p_data: Record<string, unknown>; p_participants: Record<string, unknown>[]; p_allocations: Record<string, unknown>[] }; Returns: string }
+  update_finance_payment: { Args: { p_payment_id: string; p_household_id: string; p_amount_sen: number; p_payment_date: string; p_method: string | null; p_note: string | null }; Returns: undefined }
+  delete_finance_payment: { Args: { p_payment_id: string; p_household_id: string }; Returns: undefined }
   record_finance_payment: {
     Args: {
       p_obligation_type: string
@@ -169,13 +168,28 @@ type FinanceFunctions = {
       p_payer_user_id: string
       p_method?: string | null
       p_note?: string | null
+      /** Proposed 00015 contract; generated callers should always provide a stable key. */
+      p_idempotency_key?: string
     }
     Returns: string
   }
-  delete_finance_payment: {
+  update_finance_expense_allocations: {
     Args: {
-      p_payment_id: string
+      p_expense_id: string
       p_household_id: string
+      p_total_sen: number | null
+      p_allocations: { user_id: string; allocated_sen: number; allocation_method: string }[]
+      p_fields: Record<string, unknown>
+    }
+    Returns: undefined
+  }
+  update_finance_bill_allocations: {
+    Args: {
+      p_bill_id: string
+      p_household_id: string
+      p_total_sen: number | null
+      p_allocations: { user_id: string; allocated_sen: number; allocation_method: string }[]
+      p_fields: Record<string, unknown>
     }
     Returns: undefined
   }

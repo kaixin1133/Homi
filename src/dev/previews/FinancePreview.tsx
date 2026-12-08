@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { EmptyState } from '../../components/ui/Feedback'
 import { TextInput } from '../../components/ui/Input'
+import { Calculator, ChartNoAxesCombined, ChartPie, Plus, Receipt, Wallet, Zap } from 'lucide-react'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { ExpenseBrowser } from '../../features/finance/ui/ExpenseBrowser'
 import { paymentsByExpenseMap } from '../../features/finance/financeAdapters'
@@ -54,6 +55,7 @@ import { WhatIfWorkspace } from '../../features/finance/ui/WhatIfWorkspace'
 import { MoveOutCalculator } from '../../features/finance/ui/MoveOutCalculator'
 import { AnalyticsView } from '../../features/finance/ui/AnalyticsView'
 import { PaymentForm } from '../../features/finance/ui/PaymentForm'
+import type { PaymentFormObligation } from '../../features/finance/ui/paymentLabels'
 import { PaymentDetail, DeletePaymentDialog } from '../../features/finance/ui/PaymentDetail'
 
 /**
@@ -382,13 +384,15 @@ export default function FinancePreview() {
   const deletionGate = deletingBill ? validateUtilityBillDeletion(deletingBill) : null
 
   // F4: obligations derive from the live F2/F3 demo records (no duplicated debt).
-  const obligations: ObligationSummary[] = [
+  const obligations: PaymentFormObligation[] = [
     ...expenses.map((expense) => ({
       type: 'expense' as const,
       id: expense.id,
       householdId: expense.householdId,
       totalSen: expense.totalSen,
       paidByUserId: expense.paidByUserId,
+      displayName: expense.description,
+      category: expense.category,
       status: expense.status,
       participantUserIds: expense.participants.map((p) => p.userId),
       allocation: expense.allocation,
@@ -399,6 +403,8 @@ export default function FinancePreview() {
       householdId: bill.householdId,
       totalSen: bill.totalSen,
       paidByUserId: bill.paidByUserId,
+      displayName: bill.description,
+      utilityType: bill.utilityType,
       status: bill.status,
       participantUserIds: bill.participants.map((p) => p.userId),
       allocation: bill.allocation,
@@ -594,8 +600,8 @@ export default function FinancePreview() {
           {expenseScreen.name === 'list' && (
             <>
               <PageHeader
-                title="Expenses"
-                actions={<Button onClick={() => setExpenseScreen({ name: 'form' })}>Add expense</Button>}
+                title="Expenses" icon={Receipt}
+                actions={<Button onClick={() => setExpenseScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Add expense</Button>}
               />
               <ExpenseBrowser
                 expenses={expenses}
@@ -659,13 +665,14 @@ export default function FinancePreview() {
           {billScreen.name === 'list' && (
             <>
               <PageHeader
-                title="Utility bills"
-                actions={<Button onClick={() => setBillScreen({ name: 'form' })}>Add bill</Button>}
+                title="Utility bills" icon={Zap}
+                actions={<Button onClick={() => setBillScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Add bill</Button>}
               />
               <BillSummary
                 bills={bills.map((bill) => ({
                   id: bill.id,
                   description: bill.description,
+                  utilityType: bill.utilityType,
                   totalSen: bill.totalSen,
                   status: bill.status,
                   dueDate: bill.dueDate,
@@ -709,7 +716,7 @@ export default function FinancePreview() {
                       ? 'Add your first utility bill to start smart splitting.'
                       : 'No bills match the selected filters. Try clearing them.'
                   }
-                  action={<Button onClick={() => setBillScreen({ name: 'form' })}>Add bill</Button>}
+                  action={<Button onClick={() => setBillScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Add bill</Button>}
                 />
               )}
             </>
@@ -761,8 +768,8 @@ export default function FinancePreview() {
       {section === 'payments' && (
         <>
           <PageHeader
-            title="Payments"
-            actions={<Button onClick={() => setPaymentScreen({ name: 'form' })}>Record payment</Button>}
+            title="Payments" icon={Wallet}
+            actions={<Button onClick={() => setPaymentScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Record payment</Button>}
           />
           {paymentScreen.name === 'overview' && (
             <div className="space-y-4">
@@ -808,7 +815,7 @@ export default function FinancePreview() {
                 <EmptyState
                   title="No payments recorded"
                   description="Record a payment toward an expense or utility bill to start tracking settlement."
-                  action={<Button onClick={() => setPaymentScreen({ name: 'form' })}>Record payment</Button>}
+                  action={<Button onClick={() => setPaymentScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Record payment</Button>}
                 />
               )}
             </div>
@@ -882,8 +889,8 @@ export default function FinancePreview() {
           {budgetScreen.name === 'overview' && (
             <>
               <PageHeader
-                title="Budget"
-                actions={<Button onClick={() => setBudgetScreen({ name: 'editor' })}>New budget</Button>}
+                title="Budget" icon={ChartPie}
+                actions={<Button onClick={() => setBudgetScreen({ name: 'editor' })}><Plus size={16} aria-hidden="true" /> New budget</Button>}
               />
               <p className="text-xs text-forest/60">
                 Demo notice — simulated figures only, no database. Actual spending comes from the demo expenses and
@@ -893,7 +900,7 @@ export default function FinancePreview() {
                 <EmptyState
                   title="No budgets yet"
                   description="Create your first category budget to start comparing planned and actual spending."
-                  action={<Button onClick={() => setBudgetScreen({ name: 'editor' })}>New budget</Button>}
+                  action={<Button onClick={() => setBudgetScreen({ name: 'editor' })}><Plus size={16} aria-hidden="true" /> New budget</Button>}
                 />
               ) : (
                 <>
@@ -932,7 +939,7 @@ export default function FinancePreview() {
 
       {section === 'analytics' && (
         <>
-          <PageHeader title="Analytics" />
+          <PageHeader title="Analytics" icon={ChartNoAxesCombined} />
           <p className="text-xs text-forest/70">
             Demo notice — analytics over the fictional demo records only. Obligations (money owed) and payments (money
             recorded) are shown separately; simulations and move-out calculations are never counted here.
@@ -974,7 +981,7 @@ export default function FinancePreview() {
 
       {section === 'moveout' && (
         <>
-          <PageHeader title="Move-out settlement" />
+          <PageHeader title="Move-out settlement" icon={Calculator} />
           <p className="text-xs text-forest/70">
             Demo notice — calculated summaries only. Nothing is finalised, persisted, or removed from the household.
           </p>

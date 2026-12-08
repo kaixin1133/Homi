@@ -3,7 +3,7 @@ import { Outlet } from 'react-router-dom'
 import { AppLayout, PublicLayout } from '../components/layout'
 import { ProtectedRoute } from './ProtectedRoute'
 import { HouseholdRequiredRoute } from './HouseholdRequiredRoute'
-import { FinancePage } from '../features/finance/FinancePage'
+import { FinanceReleaseGate } from '../features/finance/FinanceReleaseGate'
 import { ChoresPage } from '../pages/chores/ChoresPage'
 import {
   LandingPage,
@@ -67,7 +67,7 @@ export const routes: RouteObject[] = [
         ),
         children: [
           { path: '/home', element: <HomePage /> },
-          { path: '/finance', element: <FinancePage /> },
+          { path: '/finance', element: <FinanceReleaseGate /> },
           { path: '/chores', element: <ChoresPage /> },
           { path: '/household', element: <ModulePlaceholderPage module="Household" /> },
           { path: '/household/manage', element: <HouseholdManagementPage /> },

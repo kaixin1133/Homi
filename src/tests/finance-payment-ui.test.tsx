@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, within, fireEvent } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { PaymentList, PaymentOverview, WhoOwesWhom, SuggestedSettlements, PaymentFilterBar } from '../features/finance/ui/PaymentViews'
@@ -7,6 +7,7 @@ import { PaymentForm } from '../features/finance/ui/PaymentForm'
 import { PaymentDetail, DeletePaymentDialog } from '../features/finance/ui/PaymentDetail'
 import { validateCreatePaymentInput } from '../features/finance/payments'
 import type { ObligationSummary, Payment } from '../features/finance/payments'
+import type { PaymentFormObligation } from '../features/finance/ui/paymentLabels'
 
 const memberNames = { 'user-a': 'Amy', 'user-b': 'Ben' }
 const members = [
@@ -127,6 +128,65 @@ describe('PaymentFilterBar', () => {
 })
 
 describe('PaymentForm', () => {
+  it('shows readable expense and utility labels while retaining their obligation IDs', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    const expenseId = '00000000-0000-4000-8000-000000000001'
+    const billId = '00000000-0000-4000-8000-000000000002'
+    const bill: PaymentFormObligation = {
+      ...expense,
+      type: 'utility_bill',
+      id: billId,
+      totalSen: 9000,
+      displayName: 'TNB December bill',
+      utilityType: 'electricity',
+    }
+    const namedExpense: PaymentFormObligation = {
+      ...expense,
+      id: expenseId,
+      displayName: 'December groceries',
+      category: 'groceries',
+    }
+    renderWithRouter(
+      <PaymentForm members={members} householdId="h1" obligations={[namedExpense, bill]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
+    )
+
+    const selector = screen.getByLabelText('Obligation') as HTMLSelectElement
+    const expenseOption = within(selector).getByRole('option', { name: 'December groceries (Groceries) - RM 100.00' }) as HTMLOptionElement
+    const billOption = within(selector).getByRole('option', { name: 'TNB December bill (Electricity) - RM 90.00' }) as HTMLOptionElement
+    expect(expenseOption.value).toBe(`expense:${expenseId}`)
+    expect(billOption.value).toBe(`utility_bill:${billId}`)
+    expect(selector.textContent).not.toContain(expenseId)
+    expect(selector.textContent).not.toContain(billId)
+
+    await user.selectOptions(selector, billOption.value)
+    await user.type(screen.getByLabelText('Amount (RM)'), '20.00')
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({ obligationType: 'utility_bill', obligationId: billId })
+  })
+
+  it('uses readable fallbacks for missing obligation names and classifications without showing IDs', () => {
+    const expenseId = '00000000-0000-4000-8000-000000000003'
+    const billId = '00000000-0000-4000-8000-000000000004'
+    const unnamedExpense: PaymentFormObligation = { ...expense, id: expenseId }
+    const unnamedBill: PaymentFormObligation = {
+      ...expense,
+      type: 'utility_bill',
+      id: billId,
+      totalSen: 5000,
+    }
+    renderWithRouter(
+      <PaymentForm members={members} householdId="h1" obligations={[unnamedExpense, unnamedBill]} payments={[]} onSubmit={() => {}} onCancel={() => {}} />,
+    )
+
+    const selector = screen.getByLabelText('Obligation') as HTMLSelectElement
+    expect(within(selector).getByRole('option', { name: 'Untitled expense (Category unavailable) - RM 100.00' })).toBeInTheDocument()
+    expect(within(selector).getByRole('option', { name: 'Unnamed utility bill (Utility type unavailable) - RM 50.00' })).toBeInTheDocument()
+    expect(selector.textContent).not.toContain(expenseId)
+    expect(selector.textContent).not.toContain(billId)
+  })
+
   it('records a valid partial payment with a remaining-balance preview', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
@@ -139,6 +199,59 @@ describe('PaymentForm', () => {
     await user.click(screen.getByRole('button', { name: 'Record payment' }))
     expect(onSubmit).toHaveBeenCalledTimes(1)
     expect((onSubmit.mock.calls[0]![0] as { amountSen: number }).amountSen).toBe(4000)
+    expect((onSubmit.mock.calls[0]![0] as { idempotencyKey: string }).idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i)
+  })
+
+  it('accepts a full settlement amount and submits it once', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    renderWithRouter(
+      <PaymentForm members={members} householdId="h1" obligations={[expense]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
+    )
+    await user.type(screen.getByLabelText('Amount (RM)'), '100.00')
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').includes('This settles the obligation fully')).length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect((onSubmit.mock.calls[0]![0] as { amountSen: number }).amountSen).toBe(10000)
+  })
+
+  it('reuses the same idempotency key when the form retries after an uncertain failure', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+      .mockRejectedValueOnce(new Error('simulated transport failure'))
+      .mockResolvedValueOnce(undefined)
+    renderWithRouter(
+      <PaymentForm members={members} householdId="h1" currentUserId="user-a" obligations={[expense]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
+    )
+    await user.type(screen.getByLabelText('Amount (RM)'), '40.00')
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    expect(await screen.findByText('Supabase did not confirm this payment. Refresh Payments before retrying; your form data is preserved.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount (RM)')).toHaveValue('40.00')
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2))
+    const first = onSubmit.mock.calls[0]![0] as { idempotencyKey: string }
+    const second = onSubmit.mock.calls[1]![0] as { idempotencyKey: string }
+    expect(second.idempotencyKey).toBe(first.idempotencyKey)
+  })
+
+  it('uses a new idempotency key when the payment payload changes after failure', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+      .mockRejectedValueOnce(new Error('simulated transport failure'))
+      .mockResolvedValueOnce(undefined)
+    renderWithRouter(
+      <PaymentForm members={members} householdId="h1" currentUserId="user-a" obligations={[expense]} payments={[]} onSubmit={onSubmit} onCancel={() => {}} />,
+    )
+    const amount = screen.getByLabelText('Amount (RM)')
+    await user.type(amount, '40.00')
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    await screen.findByText('Supabase did not confirm this payment. Refresh Payments before retrying; your form data is preserved.')
+    await user.clear(amount)
+    await user.type(amount, '45.00')
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2))
+    expect((onSubmit.mock.calls[0]![0] as { idempotencyKey: string }).idempotencyKey)
+      .not.toBe((onSubmit.mock.calls[1]![0] as { idempotencyKey: string }).idempotencyKey)
   })
 
   it('always records the authenticated user even when the obligation suggests another payer', async () => {

@@ -139,8 +139,9 @@ export function validateCreateBudgetInput(
 
 /** Pure validation for a budget update. Never throws; rejects empty patches. */
 export function validateUpdateBudgetInput(
-  current: Pick<Budget, 'category' | 'periodStart' | 'periodEnd'>,
+  current: Pick<Budget, 'category' | 'periodStart' | 'periodEnd'> & { id?: string },
   patch: UpdateBudgetInput,
+  context: { existingBudgets?: (Pick<Budget, 'category' | 'periodStart' | 'periodEnd'> & { id?: string })[] } = {},
 ): BudgetValidationResult {
   const issues: BudgetValidationIssue[] = []
   const definedKeys = (Object.keys(patch) as (keyof UpdateBudgetInput)[]).filter(
@@ -167,6 +168,24 @@ export function validateUpdateBudgetInput(
     if (patch.note === undefined && issue.field === 'note') return false
     return true
   })
+  if (isValidDateOnly(merged.periodStart) && isValidDateOnly(merged.periodEnd) && merged.periodEnd >= merged.periodStart) {
+    const overlaps = (context.existingBudgets ?? []).some(
+      (budget) =>
+        budget.id !== current.id &&
+        budget.category === merged.category &&
+        isValidDateOnly(budget.periodStart) &&
+        isValidDateOnly(budget.periodEnd) &&
+        merged.periodStart <= budget.periodEnd &&
+        budget.periodStart <= merged.periodEnd,
+    )
+    if (overlaps) {
+      filtered.push({
+        code: 'DUPLICATE_BUDGET',
+        field: 'category',
+        message: 'A budget for this category already overlaps this period.',
+      })
+    }
+  }
   return { isValid: filtered.length === 0, issues: filtered }
 }
 

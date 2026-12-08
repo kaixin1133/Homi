@@ -15,7 +15,7 @@ export interface ExpenseRow {
   id: string
   householdId: string
   createdBy: string
-  paidByUserId: string
+  paidByUserId: string | null
   title: string
   description: string | null
   totalSen: number
@@ -36,6 +36,7 @@ export interface ExpenseAllocationRow {
 
 export interface CreateExpenseCommand {
   householdId: string
+  createdBy: string
   paidByUserId: string
   title: string
   description: string | null
@@ -52,7 +53,7 @@ function toExpenseRow(db: FinanceExpenseRow): ExpenseRow {
     id: db.id,
     householdId: db.household_id,
     createdBy: db.created_by,
-    paidByUserId: db.paid_by_user_id,
+    paidByUserId: db.paid_by_user_id ?? null,
     title: db.title,
     description: db.description,
     totalSen: db.total_sen,
@@ -116,31 +117,18 @@ export async function createExpense(
 ): Promise<{ expense: ExpenseRow } | { error: FinanceServiceError }> {
   try {
     const client = requireClient()
-    const { allocations, ...expenseFields } = command
-    const { data: expenseId, error: createError } = await client.rpc('create_finance_expense', {
-      p_household_id: expenseFields.householdId,
-      p_paid_by_user_id: expenseFields.paidByUserId,
-      p_title: expenseFields.title,
-      p_description: expenseFields.description,
-      p_total_sen: expenseFields.totalSen,
-      p_category: expenseFields.category,
-      p_expense_date: expenseFields.expenseDate,
-      p_due_date: expenseFields.dueDate,
-      p_allocations: allocations.map((a) => ({
-        userId: a.userId,
-        allocatedSen: a.allocatedSen,
-        method: a.method,
-      })),
+    const { data: expenseId, error } = await client.rpc('create_finance_expense', {
+      p_data: {
+        household_id: command.householdId, created_by: command.createdBy, paid_by_user_id: command.paidByUserId,
+        title: command.title, description: command.description, total_sen: command.totalSen,
+        category: command.category, expense_date: command.expenseDate, due_date: command.dueDate,
+      },
+      p_allocations: command.allocations.map((a) => ({ user_id: a.userId, allocated_sen: a.allocatedSen, allocation_method: a.method })),
     })
-    if (createError) throw createError
-
-    const { data: inserted, error: fetchError } = await client
-      .from('finance_expenses')
-      .select('*')
-      .eq('id', expenseId)
-      .single()
-    if (fetchError) throw fetchError
-    return { expense: toExpenseRow(inserted) }
+    if (error) throw error
+    const { data, error: readError } = await client.from('finance_expenses').select('*').eq('id', expenseId).eq('household_id', command.householdId).single()
+    if (readError) throw readError
+    return { expense: toExpenseRow(data) }
   } catch (error) {
     return { error: classifyFinanceError(error) }
   }

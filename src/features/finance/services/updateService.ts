@@ -8,7 +8,7 @@
  */
 import { getFinanceSupabase } from './financeClient'
 import { classifyFinanceError, type FinanceServiceError } from '../serviceErrors'
-import type { FinanceExpenseAllocationRow, FinanceExpenseRow } from '../financeDatabase.types'
+import type { FinanceExpenseRow, FinanceExpenseAllocationRow } from '../financeDatabase.types'
 import type { ExpenseRow } from './expenseService'
 import type { UtilityBillRow } from './billBudgetService'
 import type { ExpenseCategory } from '../domain.types'
@@ -21,6 +21,7 @@ export interface UpdateExpenseCommand {
   category?: ExpenseCategory
   expenseDate?: string
   dueDate?: string | null
+  paidByUserId?: string
   /** When total or allocations change, the full new allocation set must be
    * supplied and reconcile exactly to the (new) total — validated by the
    * deferred DB trigger on mismatch. */
@@ -33,7 +34,7 @@ function toExpenseRow(db: FinanceExpenseRow): ExpenseRow {
     id: db.id,
     householdId: db.household_id,
     createdBy: db.created_by,
-    paidByUserId: db.paid_by_user_id,
+    paidByUserId: db.paid_by_user_id ?? null,
     title: db.title,
     description: db.description,
     totalSen: db.total_sen,
@@ -46,41 +47,46 @@ function toExpenseRow(db: FinanceExpenseRow): ExpenseRow {
 }
 
 /**
- * Updates an expense. When allocations are supplied the existing set is
- * replaced and the deferred reconciliation trigger validates the sum; a
- * mismatch aborts the update (reported as ALLOCATION_MISMATCH).
+ * Updates an expense via the transactional RPC (migration 00014). Total and
+ * allocations are replaced inside ONE database transaction so the deferred
+ * reconciliation trigger validates the final consistent state — the previous
+ * per-statement delete+insert aborted mid-edit whenever the total changed
+ * (FINANCE_ALLOCATION_MISMATCH) and left the row half-updated.
  */
 export async function updateExpense(
   command: UpdateExpenseCommand,
 ): Promise<{ expense: ExpenseRow } | { error: FinanceServiceError }> {
   try {
     const client = getFinanceSupabase()
-    const patch: Record<string, unknown> = {}
-    if (command.title !== undefined) patch.title = command.title
-    if (command.description !== undefined) patch.description = command.description
-    if (command.category !== undefined) patch.category = command.category
-    if (command.expenseDate !== undefined) patch.expense_date = command.expenseDate
-    if (command.dueDate !== undefined) patch.due_date = command.dueDate
-    if (command.totalSen !== undefined) patch.total_sen = command.totalSen
+    const fields: Record<string, string | null> = {}
+    if (command.title !== undefined) fields.title = command.title
+    if (command.description !== undefined) fields.description = command.description
+    if (command.category !== undefined) fields.category = command.category
+    if (command.expenseDate !== undefined) fields.expense_date = command.expenseDate
+    if (command.dueDate !== undefined) fields.due_date = command.dueDate
+    if (command.paidByUserId !== undefined) fields.paid_by_user_id = command.paidByUserId
 
-    const { data: expenseId, error } = await client.rpc('update_finance_expense', {
+    const { error: rpcError } = await client.rpc('update_finance_expense_allocations', {
       p_expense_id: command.expenseId,
       p_household_id: command.householdId,
-      p_patch: patch,
-      p_allocations: command.allocations?.map((allocation) => ({
-        userId: allocation.userId,
-        allocatedSen: allocation.allocatedSen,
-        method: allocation.method,
-      })) ?? null,
+      p_total_sen: command.totalSen ?? null,
+      p_allocations: (command.allocations ?? []).map((a) => ({
+        user_id: a.userId,
+        allocated_sen: a.allocatedSen,
+        allocation_method: a.method,
+      })),
+      p_fields: fields,
     })
-    if (error) throw error
+    if (rpcError) throw rpcError
 
-    const { data, error: fetchError } = await client
+    // Re-read the updated row for the caller.
+    const { data, error } = await client
       .from('finance_expenses')
       .select('*')
-      .eq('id', expenseId)
+      .eq('id', command.expenseId)
+      .eq('household_id', command.householdId)
       .single()
-    if (fetchError) throw fetchError
+    if (error) throw error
     return { expense: toExpenseRow(data) }
   } catch (error) {
     return { error: classifyFinanceError(error) }
@@ -97,43 +103,48 @@ export interface UpdateUtilityBillCommand {
   periodEnd?: string
   /** New allocations replace the existing set (reconciliation enforced). */
   allocations?: { userId: string; allocatedSen: number; method: FinanceExpenseAllocationRow['allocation_method'] }[]
+  participants?: { userId: string; occupancyDays?: number; percentage?: number; weight?: number; amountSen?: number; variableWeight?: number }[]
 }
 
 /**
- * Updates a utility bill. Status is NOT accepted from the client: the
- * persisted status derives from recorded payments (payment-sync rule), so
- * update patches can only change descriptive/amount fields.
+ * Updates a utility bill via the transactional RPC (migration 00014) — same
+ * single-transaction pattern as updateExpense. Status is NOT accepted from
+ * the client: the persisted status derives from recorded payments
+ * (payment-sync rule), so update patches only change descriptive/amount
+ * fields.
  */
 export async function updateUtilityBill(
   command: UpdateUtilityBillCommand,
 ): Promise<{ bill: UtilityBillRow } | { error: FinanceServiceError }> {
   try {
     const client = getFinanceSupabase()
-    const patch: Record<string, unknown> = {}
-    if (command.description !== undefined) patch.description = command.description
-    if (command.totalSen !== undefined) patch.total_sen = command.totalSen
-    if (command.dueDate !== undefined) patch.due_date = command.dueDate
-    if (command.periodStart !== undefined) patch.period_start = command.periodStart
-    if (command.periodEnd !== undefined) patch.period_end = command.periodEnd
+    const fields: Record<string, unknown> = {}
+    if (command.description !== undefined) fields.description = command.description
+    if (command.dueDate !== undefined) fields.due_date = command.dueDate
+    if (command.periodStart !== undefined) fields.period_start = command.periodStart
+    if (command.periodEnd !== undefined) fields.period_end = command.periodEnd
+    if (command.participants !== undefined) fields.participants = command.participants
 
-    const { data: billId, error } = await client.rpc('update_finance_utility_bill', {
+    const { error: rpcError } = await client.rpc('update_finance_bill_allocations', {
       p_bill_id: command.billId,
       p_household_id: command.householdId,
-      p_patch: patch,
-      p_allocations: command.allocations?.map((allocation) => ({
-        userId: allocation.userId,
-        allocatedSen: allocation.allocatedSen,
-        method: allocation.method,
-      })) ?? null,
+      p_total_sen: command.totalSen ?? null,
+      p_allocations: (command.allocations ?? []).map((a) => ({
+        user_id: a.userId,
+        allocated_sen: a.allocatedSen,
+        allocation_method: a.method,
+      })),
+      p_fields: fields,
     })
-    if (error) throw error
+    if (rpcError) throw rpcError
 
-    const { data, error: fetchError } = await client
+    const { data, error } = await client
       .from('finance_utility_bills')
       .select('*')
-      .eq('id', billId)
+      .eq('id', command.billId)
+      .eq('household_id', command.householdId)
       .single()
-    if (fetchError) throw fetchError
+    if (error) throw error
     const bill: UtilityBillRow = {
       id: data.id,
       householdId: data.household_id,
@@ -149,6 +160,9 @@ export async function updateUtilityBill(
       status: data.status,
       createdAt: data.created_at,
       updatedAt: data.updated_at,
+      // Re-fetch participants for the updated bill (household-scoped).
+      participants: command.participants ?? [],
+      allocations: command.allocations ?? [],
     }
     return { bill }
   } catch (error) {

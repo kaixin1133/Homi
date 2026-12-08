@@ -8,6 +8,7 @@ import type { UtilityBill } from '../utilityBills'
 import { AllocationBreakdown } from './AllocationBreakdown'
 import { UTILITY_TYPE_LABELS, UTILITY_STATUS_LABELS } from './display'
 import { formatDueLabel, formatExpenseDate } from './display'
+import { AllocationDataWarning } from './AllocationDataWarning'
 
 const STATUS_TONES = { pending: 'warning', partially_settled: 'info', settled: 'success' } as const
 
@@ -71,6 +72,18 @@ export function UtilityBillDetail({ bill, memberNames, onBack, onEdit, onDelete 
         </dl>
       </Card>
 
+      <AllocationDataWarning bills={[{
+        id: bill.id,
+        description: bill.description,
+        allocationInputAvailable: bill.allocationInputAvailable,
+        allocationSharesComplete: bill.allocationSharesComplete,
+        allocations: bill.allocation?.allocations.map((allocation) => ({
+          userId: allocation.userId,
+          allocatedSen: allocation.allocatedSen,
+          method: bill.allocation!.method,
+        })) ?? [],
+      }]} />
+
       <Card title="Participants">
         <ul className="flex flex-wrap gap-2">
           {bill.participants.map((participant) => (
@@ -84,7 +97,9 @@ export function UtilityBillDetail({ bill, memberNames, onBack, onEdit, onDelete 
       {bill.allocation && <AllocationBreakdown allocation={bill.allocation} memberNames={memberNames} />}
 
       <div className="flex gap-3">
-        <Button onClick={onEdit} className="flex-1">Edit</Button>
+        <Button onClick={onEdit} className="flex-1" disabled={bill.allocationInputAvailable === false}>
+          {bill.allocationInputAvailable === false ? 'Edit unavailable' : 'Edit'}
+        </Button>
         <Button variant="secondary" onClick={onDelete} className="flex-1">Delete</Button>
       </div>
     </div>
