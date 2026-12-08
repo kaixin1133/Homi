@@ -100,6 +100,30 @@ describe('Membership-aware routing (mocked Supabase)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/household/setup'))
   })
 
+  it.each(['/home', '/finance', '/chores', '/household', '/household/manage', '/household/invitations'])('explains household prerequisite for %s', async (path) => {
+    mock.__setUser(USER)
+    const router = await renderAt(path)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/household/setup'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Set up a household first')
+    expect(screen.getByRole('alert')).toHaveTextContent('Create or join a household')
+  })
+
+  it('shows the prerequisite after clicking a protected tab from setup and keeps profile accessible', async () => {
+    mock.__setUser(USER)
+    const router = await renderAt('/household/setup')
+    await screen.findByRole('button', { name: /create a household/i })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    for (const label of ['Home', 'Finance', 'Chores', 'Household']) {
+      await user.click(screen.getAllByRole('link', { name: label }).at(-1)!)
+      await waitFor(() => expect(router.state.location.pathname).toBe('/household/setup'))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Set up a household first')
+    }
+    await user.click(screen.getAllByRole('link', { name: 'Profile' }).at(-1)!)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/profile'))
+    expect(screen.queryByText('Set up a household first')).not.toBeInTheDocument()
+  })
+
   it('shows an error with retry (NOT setup) when membership retrieval fails', async () => {
     mock.__setUser(USER)
     const realFrom = mock.from.bind(mock)

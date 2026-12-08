@@ -57,7 +57,7 @@ export function HouseholdRequiredRoute({ children }: HouseholdRequiredRouteProps
   }
 
   if (status === 'empty') {
-    return <Navigate to="/household/setup" replace />
+    return <Navigate to="/household/setup" replace state={{ householdRequired: true }} />
   }
 
   return <Fragment key={scopeGeneration}>{children}</Fragment>
