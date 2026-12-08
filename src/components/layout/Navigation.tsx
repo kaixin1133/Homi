@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import { NAV_ITEMS } from './nav-items'
 import { HouseholdSwitcher } from './HouseholdSwitcher'
+import { HomiLogo } from '../HomiLogo'
 
 
 const linkClasses = ({ isActive }: { isActive: boolean }) =>
@@ -46,10 +47,7 @@ export function SidebarNav() {
       className="hidden w-60 shrink-0 flex-col gap-1 border-r border-forest/10 bg-surface p-4 lg:flex"
     >
       <div className="mb-4 flex items-center gap-2 px-2 pt-2">
-        <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-control bg-forest text-sm font-bold text-cream">
-          h
-        </span>
-        <span className="text-lg font-bold text-forest">homi.</span>
+        <HomiLogo className="h-24 w-auto" />
       </div>
       <div className="mb-4 px-1">
         <HouseholdSwitcher />

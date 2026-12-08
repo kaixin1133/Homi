@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import { BottomNav, SidebarNav } from './Navigation'
 import { HouseholdSwitcher } from './HouseholdSwitcher'
 import { NAV_ITEMS } from './nav-items'
+import { HomiLogo } from '../HomiLogo'
 
 function titleForPath(pathname: string): string {
   if (pathname.startsWith('/household/setup')) return 'Household setup'
@@ -28,10 +29,7 @@ export function AppLayout() {
         {/* Mobile-only top header with the household switcher */}
         <header className="safe-top sticky top-0 z-30 border-b border-forest/10 bg-cream/95 backdrop-blur lg:hidden">
           <div className="homi-container flex min-h-touch items-center gap-3 py-1.5">
-            <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-control bg-forest text-xs font-bold text-cream">
-              h
-            </span>
-            <span className="shrink-0 text-base font-bold text-forest">homi.</span>
+            <HomiLogo className="h-14 w-auto shrink-0" />
             <div className="ml-auto w-40 sm:w-56">
               <HouseholdSwitcher />
             </div>

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import { Button } from '../components/ui'
+import { HomiLogo } from '../components/HomiLogo'
 
 /**
  * Public landing page. Marketing content and the authenticated dashboard
@@ -10,12 +11,7 @@ import { Button } from '../components/ui'
 export function LandingPage() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 py-16 text-center">
-      <div className="flex items-center gap-3">
-        <span aria-hidden="true" className="flex size-14 items-center justify-center rounded-card bg-forest text-xl font-bold text-cream">
-          h
-        </span>
-        <span className="text-4xl font-bold text-forest">homi.</span>
-      </div>
+      <HomiLogo className="h-44 w-auto max-w-full" />
       <p className="max-w-sm text-base text-forest/70">Make room for better living.</p>
       <div className="flex flex-col gap-3 sm:flex-row">
         <Link to="/login">
