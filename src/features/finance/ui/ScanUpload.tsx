@@ -171,10 +171,21 @@ export function ScanUpload({ householdId, hostLabel, service, onDetected, onErro
     setStage('idle')
   }, [])
 
+  const failScan = (failure: ScanError) => {
+    setError(failure)
+    setDetected(null)
+    setReview(null)
+    setStage('complete')
+    onError(failure)
+  }
+
   const handleExtract = async () => {
     // Prevent duplicate submissions, but allow retry after a failed attempt:
     // the guard blocks only while a scan is genuinely in flight (busy stages).
     if (!document || (stage !== 'idle' && stage !== 'complete')) return
+    setError(null)
+    setDetected(null)
+    setReview(null)
     try {
       // Real request stages (Phase 4): each stage maps to the actual call
       // lifecycle — upload, classify, extract, prepare. The bars pulse
@@ -202,8 +213,7 @@ export function ScanUpload({ householdId, hostLabel, service, onDetected, onErro
       setStage('complete')
 
       if (!outcome.success) {
-        setError(outcome.error)
-        onError(outcome.error) // host form surfaces the message
+        failScan(outcome.error)
         return
       }
 
@@ -218,8 +228,8 @@ export function ScanUpload({ householdId, hostLabel, service, onDetected, onErro
       const detectedType = (classified.detected_document_type ?? outcome.mode) as DetectedDocumentType
       setDetected(detectedType)
 
-      if (detectedType === 'unknown') {
-        onError({
+      if (detectedType === 'unknown' || !['expense', 'utility_bill', 'payment'].includes(detectedType)) {
+        failScan({
           code: 'UNREADABLE_DOCUMENT',
           message:
             "We couldn't identify this document. It may be unrelated to household finances or unreadable. Please retry with a clearer document or enter the details manually.",
@@ -243,17 +253,17 @@ export function ScanUpload({ householdId, hostLabel, service, onDetected, onErro
         warnings: classified.warnings ?? [],
         status: (classified.missing_fields ?? []).length === 0 ? 'success' : 'partial',
       })
-      void hostLabel // the host decides whether switching forms is needed
-      onSwitchRequested(detectedType as ScanMode)
-    } catch (error) {
-      setStage('complete')
-      const message = error instanceof Error ? error.message : String(error)
-      onError({ code: 'UNKNOWN', message })
+      // Keep the review visible. A cross-type automatic route change unmounts
+      // this form and discards the scan; switching must be an explicit choice.
+    } catch {
+      failScan({ code: 'UNKNOWN', message: 'Scanning failed unexpectedly. Please retry or enter the details manually.' })
     }
   }
 
   const heading = contextualHeading(stage, detected, document !== null, error !== null)
   const busy = stage !== 'idle' && stage !== 'complete'
+  const hostMode: ScanMode = hostLabel === 'Utility bills' ? 'utility_bill' : hostLabel === 'Payments' ? 'payment' : 'expense'
+  const matchingSection = detected === 'utility_bill' ? 'Utility bills' : detected === 'payment' ? 'Payments' : 'Expenses'
 
   return (
     <Card title={heading}>
@@ -318,6 +328,8 @@ export function ScanUpload({ householdId, hostLabel, service, onDetected, onErro
         </div>
       )}
 
+      {!document && error && <p role="alert" className="mt-3 rounded-card bg-[#F3E4DC] p-3 text-sm text-[#B87961]">{error.message}</p>}
+
       {document && (
         <div className="mt-3 space-y-3">
           <div className="rounded-card border border-[#A99A88]/40 bg-[#F7F4ED] p-3">
@@ -350,9 +362,11 @@ export function ScanUpload({ householdId, hostLabel, service, onDetected, onErro
 
           {error && (
             <div role="alert" className="rounded-card bg-[#F3E4DC] p-3 text-sm text-[#B87961]">
-              {error.message}
+              <p className="font-semibold">Scan failed</p>
+              <p>{error.message}</p>
+              <p className="mt-1 text-xs">Your document is still here. You can retry or enter the details manually.</p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button type="button" variant="secondary" onClick={handleExtract}>
+                <Button type="button" variant="secondary" onClick={handleExtract} disabled={busy}>
                   Retry extraction
                 </Button>
               </div>
@@ -419,6 +433,14 @@ export function ScanUpload({ householdId, hostLabel, service, onDetected, onErro
                 <p key={warning} className="mt-1.5 text-xs font-medium text-[#B87961]">{warning}</p>
               ))}
 
+              {detected !== hostMode && (
+                <div className="mt-3 rounded-control border border-[#A99A88]/50 p-3">
+                  <p className="text-sm text-forest">This document belongs in {matchingSection}. Review the extracted details here first. Switching sections closes this scan; open the matching form and upload the document again to prefill it.</p>
+                  <Button type="button" variant="secondary" className="mt-2" onClick={() => onSwitchRequested(detected)}>
+                    Go to {matchingSection}
+                  </Button>
+                </div>
+              )}
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button type="button" variant="secondary" onClick={removeDocument}>
                   Scan another document
