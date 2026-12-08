@@ -9,7 +9,7 @@
 - Original recovery worktree and untracked patches/configuration were preserved. No original branch was switched or reset.
 - Git transport fetch was attempted once and failed in the Windows credential helper. Authenticated GitHub reads supplied exact source objects; all blob/tree/commit hashes were checked before updating only the source remote-tracking ref. One mixed-encoding progress blob was recovered byte-for-byte and matched its original Git SHA. No author, timestamps or history were rewritten.
 
-This is an integration candidate for independent review. It does not approve PR #24, production Finance, SQL proposals or Smart Scan. Nothing was pushed, deployed or merged into main.
+This integration branch is for independent review. PR #24 approval, production Finance activation, SQL deployment, Smart Scan provider acceptance and merging into main require separate decisions.
 
 ## Conflict decisions
 
@@ -40,7 +40,7 @@ Git reported 25 conflicted files. Each was inspected; no blanket ours/theirs che
 
 Other incoming Finance UI/services/adapters/tests, shared PageHeader optional icon support, ModulePlaceholder presentation and the development Finance preview were retained. Existing Core authentication/household implementations, Chores source and migrations 00001-00024 are unchanged.
 
-The incoming Supabase CLI v3 development dependency and lockfile churn were not needed for application integration and were excluded; main's dependency manifest/lockfile remain exact. Existing dependencies were copied into the isolated worktree for execution; no clean-install claim is made.
+The integration uses the dependency manifest and lockfile from its main base. Local verification used the installed dependencies in the integration worktree.
 
 ## Production-safe Finance gate
 
@@ -56,40 +56,43 @@ Regression tests cover production with the flag set, development without opt-in,
 
 Main's seven Core, four existing Finance and five Chores migration blobs (00001-00024) remain unchanged. Manifest deployment history flags are retained; 00014/00015 are explicitly added to notDeployed.
 
-Only the NEW undeployed 00014 proposal was adapted:
+The integration adapted the 00014 proposal:
 - ADD COLUMN IF NOT EXISTS for paid_by_user_id because latest main 00010 already defines it. No historical payer backfill.
 - Added the existing expense-description field update to preserve the prior service contract.
 
-00015 is retained as Developer 02's proposal. It has NOT received independent hosted compatibility, locking, privileges or behavioural acceptance in this integration. Existing legacy Finance RPC overloads and proposed new payloads require review, especially the seven/eight-argument payment transition and grants.
+Follow-up verification tightened `SECURITY DEFINER` search paths in 00014–00015 to `pg_catalog, pg_temp` and keeps application references schema-qualified. The 00015 payment RPC retains the authenticated caller and participant requirements from 00013. Record, edit and delete take the household lock before locking the obligation and recheck membership after waiting. Only the original payer may edit or delete. Other household members can still view the payment. The integration UI mirrors that permission. The eight-argument record RPC replaces the legacy seven-argument signature.
 
 The fresh-install bundle contains 18 migrations. Source/bundle manifest entries total 19, with historical hash conventions preserved. No bundle, 00014/00015, targeted payment script or Edge Function was executed against hosted Supabase.
 
-## Verification record
+## Resumed verification — 8 December 2026
 
-- Typecheck: PASS after correcting creator command fields and the duplicate/undefined update-service merge.
-- ESLint: PASS.
-- Production build: PASS (existing chunk-size warning retained).
-- Preview exclusion: PASS.
-- Bundle consistency: PASS, 18 migrations.
-- Focused old service-boundary tests: 11/11 PASS (preserved assertions with new payload vocabulary).
-- Focused gate/update tests: 10/10 PASS after adding the Router wrapper required by PageHeader. The original two gate-test harness failures are not concealed.
-- Full Vitest: in progress during this source checkpoint. Final executed count/results are recorded below after collection. No historical suite is reused as new evidence.
-- PostgreSQL validator: BLOCKED. The existing script was executed with the installed portable PostgreSQL 17.12 path; pg_ctl could not start. No successful database behavioural/concurrency result is claimed for this candidate.
-- Whitespace/credential/protected-source checks: recorded with the final candidate receipt.
+The integration worktree was clean at `309f8ef85edb827ef4fff7daa4d56bfba58fb649`. Its history contains merge `77ba4346910ee39d60dd9daa1b06959c993b042d`, the lazy Finance gate correction `566d483d934b9b127067f64bfd7d1893e16150bf`, and the independent budget-load test correction `309f8ef`.
 
-The committed-blob integrity assertions require a commit containing the regenerated bundle/manifest. They remain strict and are not skipped or weakened to accommodate uncommitted state.
+The initial full Vitest run passed 1,415 of 1,421 tests across 77 files. Failures included timeouts and two test defects. The Finance household-switch test passed an array to a DOM-element matcher. The Core navigation test expected superseded Household copy while rendering duplicate routes. The corrected tests assert fresh household queries including budgets and navigate through actual Finance, Chores and Household views. Finance integration imports its subject before running the readiness assertions to keep module loading out of the test timeout.
+
+The database validator uses the existing `postgres:17` image and a separate `homi-finance-verification` container. It mounts the Finance worktree read-only and runs without networking. The original stopped `homi-pg-validation` container was preserved. It upgrades a database seeded under the seven-argument RPC and separately runs the 18-migration fresh-install bundle in an empty database. The local bootstrap models Supabase database roles and claims.
+
+PostgreSQL 17.12 passed the upgrade and fresh-install checks. The upgrade preserved the legacy payment and removed the seven-argument signature. An identical retry returned the same payment ID and a changed payload using the same key was rejected. A second session waited on the first transaction's lock and was rejected for overpayment after the first committed. The tests confirmed household isolation, payer and participant enforcement, RPC execution allowed for `authenticated` and denied for `anon`, denied direct authenticated payment writes, original-payer edit and delete, recalculation of bill status, and rollback of both an edited payment and a failed expense allocation insert. The disposable container was removed after validation.
+
+## Remote main
+
+Git transport and the GitHub API confirmed `main` at `bbc4f4a19be4128053a2e7eae1bc07ad47b3202d`, nine commits ahead of the integration base. Main adds Google sign-in, Household Resources and migrations `00030`–`00031`. The overlapping files are `DEVELOPMENT_PROGRESS.md`, `docs/DATABASE_MIGRATION_MANIFEST.json`, `src/routes/routes.tsx`, `src/tests/migrations.test.ts`, `supabase/README.md` and `supabase/deploy_fresh_database.sql`. The verification here covers the existing integration branch. Combining it with current main requires preserving the newer Household route and migrations and rerunning the combined verification.
 
 ## Remaining blockers and review boundary
 
 1. Independent review of this candidate and its integration-specific test adaptations.
-2. Independent validation of Finance 00014/00015 and fresh/legacy upgrade paths in a working disposable PostgreSQL environment.
-3. Hosted schema/ledger/Finance API/permission reconciliation; earlier audit identified drift. No production query was made here.
-4. Payment actor/idempotency/locking/grants/overpayment/rollback acceptance.
-5. Smart Scan development acceptance, request validation, provider configuration/quotas and genuine extraction; no deployed Edge Function, secret or setting was changed.
-6. Explicit approval before production Finance activation, any deployment or any merge into main.
+2. Combined verification with current main before merging.
+3. Hosted schema, ledger, Finance API and permission reconciliation after the earlier drift audit.
+4. Smart Scan development acceptance with a configured provider and genuine extraction.
+5. Explicit approval before production Finance activation, deployment or any merge into main.
 
-PR #24 and finalise-finance are not modified by this local candidate. Their GitHub conflict state is not claimed fixed remotely until a separately approved publication/integration action occurs. Do not approve the PR based solely on this local merge commit.
+PR #24 and `finalise-finance` are outside the integration branch verification. Hosted Supabase, migrations and Edge Functions were outside this run.
 
 ## Changed-file inventory and final verification
 
-The final exact main-to-candidate inventory, test execution results and integrity receipt are appended after collection. Source ancestry preserves BOTH main and Developer 02's commit.
+The original integration base and Developer 02's source commit are both ancestors of the candidate. `git diff --name-status 91addd094a6118659143d4772418aefac2aae379 HEAD` lists the committed file inventory relative to the integration base.
+
+- Lint and TypeScript passed. The production build passed with Vite's existing warning for a chunk above 500 kB.
+- Full Vitest passed **1,422 of 1,422 tests across 77 files** with three workers and 30-second test and hook limits to accommodate the Windows runner. Migration tests compared all 19 manifest entries against a temporary Git snapshot built from the integration HEAD and the exact corrected SQL and bundle. The assertions and the integration branch history stayed intact during verification.
+- Production exclusion passed with `VITE_FINANCE_INTEGRATION_PREVIEW=1`. The production module graph excludes the Finance acceptance view and Smart Scan modules, and the output excludes payment, expense and scan invocation markers. Provider configuration and real document extraction were outside this run.
+- Bundle validation passed for 18 migrations. The 16 predecessor migration files match the original integration base. Git's whitespace check passed with Windows line-ending conversion notices.

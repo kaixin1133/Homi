@@ -10,7 +10,7 @@ alter table public.finance_utility_bill_participants add column if not exists al
 
 -- Serialize category period edits/creates before checking overlap.
 create or replace function public.finance_reject_overlapping_budget()
-returns trigger language plpgsql security definer set search_path=public as $$
+returns trigger language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 begin
   perform pg_advisory_xact_lock(hashtextextended(new.household_id::text||':'||new.category,0));
   if exists(select 1 from public.finance_budgets b where b.household_id=new.household_id and b.category=new.category
@@ -25,7 +25,7 @@ for each row execute function public.finance_reject_overlapping_budget();
 revoke all on function public.finance_reject_overlapping_budget() from public,anon;
 
 create or replace function public.create_finance_expense(p_data jsonb,p_allocations jsonb)
-returns uuid language plpgsql security definer set search_path=public as $$
+returns uuid language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 declare v_id uuid; v_household uuid := (p_data->>'household_id')::uuid; v_total integer := (p_data->>'total_sen')::integer;
 begin
   if not public.is_finance_household_member(v_household) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
@@ -43,7 +43,7 @@ begin
 end $$;
 
 create or replace function public.create_finance_bill(p_data jsonb,p_participants jsonb,p_allocations jsonb)
-returns uuid language plpgsql security definer set search_path=public as $$
+returns uuid language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 declare v_id uuid; v_household uuid := (p_data->>'household_id')::uuid; v_total integer := (p_data->>'total_sen')::integer;
 begin
   if not public.is_finance_household_member(v_household) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
@@ -117,7 +117,7 @@ alter table public.finance_utility_bill_allocations
 -- FK is intentionally not used: removing a housemate must not erase or make
 -- historical financial records undeletable.
 create or replace function public.finance_require_member_for_row()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 declare v_user uuid;
 begin
   if tg_table_name = 'finance_expenses' then
@@ -172,7 +172,7 @@ revoke all on function public.finance_require_member_for_row() from public, anon
 -- A payment serializes on its parent obligation. This trigger also protects
 -- direct/RLS updates and edit RPCs from lowering an obligation below history.
 create or replace function public.finance_guard_paid_obligation_total()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 declare v_paid bigint;
 begin
   if new.total_sen < old.total_sen then
@@ -217,7 +217,7 @@ create function public.record_finance_payment(
   p_method text default null,
   p_note text default null,
   p_idempotency_key uuid default gen_random_uuid()
-) returns uuid language plpgsql security definer set search_path=public as $$
+) returns uuid language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 declare
   v_household_id uuid;
   v_total_sen bigint;
@@ -229,9 +229,9 @@ begin
     raise exception 'FINANCE_INVALID_PAYMENT' using errcode='22023';
   end if;
   if p_obligation_type='expense' then
-    select household_id,total_sen into v_household_id,v_total_sen from public.finance_expenses where id=p_obligation_id for update;
+    select household_id into v_household_id from public.finance_expenses where id=p_obligation_id;
   elsif p_obligation_type='utility_bill' then
-    select household_id,total_sen into v_household_id,v_total_sen from public.finance_utility_bills where id=p_obligation_id for update;
+    select household_id into v_household_id from public.finance_utility_bills where id=p_obligation_id;
   else
     raise exception 'FINANCE_INVALID_TYPE' using errcode='22023';
   end if;
@@ -239,6 +239,17 @@ begin
   if not public.is_finance_household_member(v_household_id) or p_payer_user_id is distinct from auth.uid() then
     raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501';
   end if;
+  -- Core membership changes take this same lock. Recheck membership after waiting.
+  perform 1 from public.households where id=v_household_id for update;
+  if not found or not public.is_finance_household_member(v_household_id) then
+    raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501';
+  end if;
+  if p_obligation_type='expense' then
+    select total_sen into v_total_sen from public.finance_expenses where id=p_obligation_id and household_id=v_household_id for update;
+  else
+    select total_sen into v_total_sen from public.finance_utility_bills where id=p_obligation_id and household_id=v_household_id for update;
+  end if;
+  if not found then raise exception 'FINANCE_OBLIGATION_NOT_FOUND' using errcode='P0002'; end if;
 
   select * into v_existing from public.finance_payments
     where household_id=v_household_id and idempotency_key::text=p_idempotency_key::text;
@@ -253,6 +264,18 @@ begin
       return v_existing.id;
     end if;
     raise exception 'FINANCE_IDEMPOTENCY_KEY_REUSED' using errcode='23505';
+  end if;
+
+  if p_obligation_type = 'expense' and not exists (
+    select 1 from public.finance_expense_allocations
+    where expense_id = p_obligation_id and household_id = v_household_id and user_id = p_payer_user_id
+  ) then
+    raise exception 'FINANCE_NOT_AUTHORISED: payer is not an expense participant' using errcode='42501';
+  elsif p_obligation_type = 'utility_bill' and not exists (
+    select 1 from public.finance_utility_bill_participants
+    where bill_id = p_obligation_id and household_id = v_household_id and user_id = p_payer_user_id
+  ) then
+    raise exception 'FINANCE_NOT_AUTHORISED: payer is not a utility-bill participant' using errcode='42501';
   end if;
 
   select coalesce(sum(amount_sen),0) into v_paid_sen from public.finance_payments
@@ -299,20 +322,25 @@ grant execute on function public.record_finance_payment(text,uuid,integer,date,u
 create or replace function public.update_finance_payment(
   p_payment_id uuid, p_household_id uuid, p_amount_sen integer,
   p_payment_date date, p_method text, p_note text
-) returns void language plpgsql security definer set search_path = public as $$
-declare v_type text; v_obligation uuid; v_total bigint; v_paid bigint; v_locked_id uuid;
+) returns void language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+declare v_type text; v_obligation uuid; v_total bigint; v_paid bigint; v_locked_payer uuid;
 begin
   if p_amount_sen is null or p_amount_sen <= 0 or p_payment_date is null then raise exception 'FINANCE_INVALID_PAYMENT' using errcode='22023'; end if;
   if not public.is_finance_household_member(p_household_id) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
+  perform 1 from public.households where id=p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
   select obligation_type,coalesce(expense_id,bill_id) into v_type,v_obligation
     from public.finance_payments where id=p_payment_id and household_id=p_household_id;
   if v_obligation is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
-  -- Parent-first locking serializes edits with payment create/delete operations.
+  -- Lock the obligation before the payment row, as in record and delete.
   if v_type='expense' then select total_sen into v_total from public.finance_expenses where id=v_obligation and household_id=p_household_id for update;
   else select total_sen into v_total from public.finance_utility_bills where id=v_obligation and household_id=p_household_id for update; end if;
   if v_total is null then raise exception 'FINANCE_OBLIGATION_NOT_FOUND' using errcode='P0002'; end if;
-  select id into v_locked_id from public.finance_payments where id=p_payment_id and household_id=p_household_id for update;
-  if v_locked_id is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  select payer_user_id into v_locked_payer from public.finance_payments where id=p_payment_id and household_id=p_household_id for update;
+  if not found then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  if v_locked_payer is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: only the original payer may change this payment' using errcode='42501';
+  end if;
   select coalesce(sum(amount_sen),0) into v_paid from public.finance_payments where household_id=p_household_id and obligation_type=v_type and ((v_type='expense' and expense_id=v_obligation) or (v_type='utility_bill' and bill_id=v_obligation)) and id<>p_payment_id;
   if v_paid+p_amount_sen>v_total then raise exception 'FINANCE_EXCEEDS_REMAINING' using errcode='P0003'; end if;
   update public.finance_payments set amount_sen=p_amount_sen,payment_date=p_payment_date,method=p_method,note=p_note,updated_at=now() where id=p_payment_id and household_id=p_household_id;
@@ -323,17 +351,22 @@ begin
 end $$;
 
 create or replace function public.delete_finance_payment(p_payment_id uuid,p_household_id uuid)
-returns void language plpgsql security definer set search_path=public as $$
-declare v_type text; v_obligation uuid; v_total bigint; v_paid bigint; v_locked_id uuid;
+returns void language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+declare v_type text; v_obligation uuid; v_total bigint; v_paid bigint; v_locked_payer uuid;
 begin
   if not public.is_finance_household_member(p_household_id) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
+  perform 1 from public.households where id=p_household_id for update;
+  if not found or not public.is_finance_household_member(p_household_id) then raise exception 'FINANCE_NOT_AUTHORISED' using errcode='42501'; end if;
   select obligation_type,coalesce(expense_id,bill_id) into v_type,v_obligation from public.finance_payments where id=p_payment_id and household_id=p_household_id;
   if v_obligation is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
   if v_type='utility_bill' then select total_sen into v_total from public.finance_utility_bills where id=v_obligation and household_id=p_household_id for update;
   else select total_sen into v_total from public.finance_expenses where id=v_obligation and household_id=p_household_id for update; end if;
   if v_total is null then raise exception 'FINANCE_OBLIGATION_NOT_FOUND' using errcode='P0002'; end if;
-  select id into v_locked_id from public.finance_payments where id=p_payment_id and household_id=p_household_id for update;
-  if v_locked_id is null then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  select payer_user_id into v_locked_payer from public.finance_payments where id=p_payment_id and household_id=p_household_id for update;
+  if not found then raise exception 'FINANCE_PAYMENT_NOT_FOUND' using errcode='P0002'; end if;
+  if v_locked_payer is distinct from auth.uid() then
+    raise exception 'FINANCE_NOT_AUTHORISED: only the original payer may change this payment' using errcode='42501';
+  end if;
   delete from public.finance_payments where id=p_payment_id and household_id=p_household_id;
   if v_type='utility_bill' then
     select coalesce(sum(amount_sen),0) into v_paid from public.finance_payments where household_id=p_household_id and bill_id=v_obligation;

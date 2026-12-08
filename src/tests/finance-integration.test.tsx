@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { FinancePage } from '../features/finance/FinancePage'
 import { classifyFinanceError, FinanceServiceFailure } from '../features/finance/serviceErrors'
 import { identityToken, toFinanceMember, participantIdsFromMembers } from '../features/finance/financeContext'
 import type { SharedHouseholdMember } from '../types/database'
@@ -81,7 +82,6 @@ beforeEach(() => {
 })
 
 async function renderFinancePage() {
-  const { FinancePage } = await import('../features/finance/FinancePage')
   return render(<MemoryRouter><FinancePage /></MemoryRouter>)
 }
 
@@ -247,15 +247,42 @@ describe('FinancePage readiness gating (Phase A)', () => {
     expect(recordPaymentMock).toHaveBeenCalledTimes(1)
   })
 
+  it('shows edit and delete controls only on the signed-in payer’s payment', async () => {
+    setReady()
+    listExpensesMock.mockResolvedValue({ expenses: [] })
+    listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
+    const payment = {
+      id: 'own-payment', householdId: 'house-1', obligationType: 'expense', obligationId: 'expense-1',
+      payerUserId: 'user-amy', recipientUserId: null, amountSen: 1000, paymentDate: '2026-12-07',
+      method: null, note: null, createdAt: '',
+    }
+    listPaymentsMock.mockResolvedValue({ payments: [
+      payment, { ...payment, id: 'other-payment', payerUserId: 'user-bob', amountSen: 2000 },
+    ] })
+    await renderFinancePage()
+    fireEvent.click(screen.getByRole('tab', { name: 'Payments' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View payment of RM 20.00' }))
+    expect(screen.getByRole('heading', { name: 'Payment details' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View payment of RM 10.00' }))
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+  })
+
   it('reloads data on a ready household switch using the same mounted page', async () => {
     setReady()
     listExpensesMock.mockResolvedValue({ expenses: [] })
     listPaymentsMock.mockResolvedValue({ payments: [] })
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
     listBudgetsMock.mockResolvedValue({ budgets: [] })
-    const { FinancePage } = await import('../features/finance/FinancePage')
     const view = render(<MemoryRouter><FinancePage /></MemoryRouter>)
-    expect(await screen.findAllByText('Nothing here yet')).toBeInTheDocument()
+    for (const emptyState of await screen.findAllByText('Nothing here yet')) {
+      expect(emptyState).toBeInTheDocument()
+    }
     expect(listExpensesMock).toHaveBeenLastCalledWith('house-1')
 
     householdState.activeHouseholdId = 'house-2'
@@ -271,6 +298,7 @@ describe('FinancePage readiness gating (Phase A)', () => {
     await waitFor(() => expect(listExpensesMock).toHaveBeenLastCalledWith('house-2'))
     expect(listPaymentsMock).toHaveBeenLastCalledWith('house-2')
     expect(listUtilityBillsMock).toHaveBeenLastCalledWith('house-2')
+    expect(listBudgetsMock).toHaveBeenLastCalledWith('house-2')
   })
 
   it('clears state on account switch (unauthenticated after being ready)', async () => {

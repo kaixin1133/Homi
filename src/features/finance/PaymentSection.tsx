@@ -141,6 +141,7 @@ export function PaymentSection({ householdId, userId, members, snapshot, payment
   }
 
   if (screen.name === 'detail') {
+    const isPayer = screen.payment.payerUserId === userId
     return (
       <div className="space-y-4">
         <PaymentDetail
@@ -151,8 +152,8 @@ export function PaymentSection({ householdId, userId, members, snapshot, payment
           remainingAfterSen={remainingFor(screen.payment)}
           memberNames={memberNames}
           onBack={() => setScreen({ name: 'overview' })}
-          onEdit={() => setScreen({ name: 'edit', payment: screen.payment })}
-          onDelete={() => setDeletingPayment(screen.payment)}
+          onEdit={isPayer ? () => setScreen({ name: 'edit', payment: screen.payment }) : undefined}
+          onDelete={isPayer ? () => setDeletingPayment(screen.payment) : undefined}
         />
         <DeletePaymentDialog
           open={deletingPayment !== null}

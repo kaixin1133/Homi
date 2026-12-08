@@ -1,3 +1,10 @@
+## Finance integration verification (2026-12-08)
+
+- Resumed `integration/finance-conflict-resolution` at `309f8ef` and retained merge `77ba434` and corrective commit `566d483`. Restored the Finance payment participant and household-lock checks, restricted edits and deletion to the original payer, and hardened the 00014–00015 function search paths.
+- PostgreSQL 17.12 passed the seeded upgrade, fresh-install and payment behaviour checks in a disposable Docker container. Production preview exclusion also passed with the Finance integration flag set. See [the integration report](docs/FINANCE_CONFLICT_RESOLUTION.md) for the full source and database results.
+- Lint, typecheck, production build, migration hashes and bundle consistency passed. Full Vitest passed 1,422 tests across 77 files.
+- Remote `main` was `bbc4f4a` at verification. Its Google sign-in and Household Resources changes need combined verification before merging this candidate. This run used local PostgreSQL and made no hosted changes or deployments.
+
 ## Developer 01 — Chores hosted deployment and acceptance preparation (2026-12-07)
 
 - Added [the deployment, dashboard verification, dev-adapter activation and C01–C22 real-account acceptance plan](docs/CHORES_SUPABASE_DEPLOYMENT_AND_REAL_ACCOUNT_ACCEPTANCE.md).

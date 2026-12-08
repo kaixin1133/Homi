@@ -17,7 +17,7 @@
   "files": [
     {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "86b19c99552894dd46a4269cc06816d3fa1482053b35451cd51998c4b2fd4a9d"
+      "sha256": "c20fd26efc3f035f855afa7e2cffdb1717d67e33baf6fff699bf6eba13f44e6a"
     },
     {
       "path": "supabase/migrations/00001_core_tables.sql",
@@ -65,11 +65,11 @@
     },
     {
       "path": "supabase/migrations/00014_finance_transactional_edits.sql",
-      "sha256": "d2c3a62ab4eb181d7081bf70c216bce6becfaec9574208a666d28e15b4d0e402"
+      "sha256": "e1f4c15b8198b5e81c7110fd03b6870189cf8d5f10580a9313e5308bd2b9c50f"
     },
     {
       "path": "supabase/migrations/00015_finance_integrity_repairs.sql",
-      "sha256": "edada6fc3d41344eb9a92ee4be29b874ba1b65b57a85e59f66c11c8e4ed7728b"
+      "sha256": "80d477470dd2b29231cc2bfe64b2ca71b04321139cced686ca9dbb284cde5fec"
     },
     {
       "path": "supabase/migrations/00020_chores_schema.sql",

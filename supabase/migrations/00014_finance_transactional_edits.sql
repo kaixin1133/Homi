@@ -31,7 +31,7 @@ create or replace function public.update_finance_expense_allocations(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_method text;
@@ -123,7 +123,7 @@ create or replace function public.update_finance_bill_allocations(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_total integer;

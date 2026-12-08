@@ -13,8 +13,8 @@ export interface PaymentDetailProps {
   remainingAfterSen: number
   memberNames: Record<string, string>
   onBack: () => void
-  onEdit: () => void
-  onDelete: () => void
+  onEdit?: () => void
+  onDelete?: () => void
 }
 
 /** Payment detail view (Part 9 view D). */
@@ -62,10 +62,12 @@ export function PaymentDetail({ payment, obligation, remainingAfterSen, memberNa
           </div>
         </dl>
       </Card>
-      <div className="flex gap-3">
-        <Button onClick={onEdit} className="flex-1">Edit</Button>
-        <Button variant="secondary" onClick={onDelete} className="flex-1">Delete</Button>
-      </div>
+      {(onEdit || onDelete) && (
+        <div className="flex gap-3">
+          {onEdit && <Button onClick={onEdit} className="flex-1">Edit</Button>}
+          {onDelete && <Button variant="secondary" onClick={onDelete} className="flex-1">Delete</Button>}
+        </div>
+      )}
     </div>
   )
 }
