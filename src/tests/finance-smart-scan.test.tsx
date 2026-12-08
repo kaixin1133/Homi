@@ -256,6 +256,44 @@ describe('ScanUpload component (mocked AI responses)', () => {
     expect(onError).not.toHaveBeenCalled()
   })
 
+  it('keeps a failed scan visible with a retry and never switches sections', async () => {
+    const user = userEvent.setup()
+    const transport = vi.fn(async () => { throw new Error('PROVIDER_AUTH') }) as unknown as ScanTransport
+    const onSwitchRequested = vi.fn()
+    render(<ScanUpload householdId="household-a" hostLabel="Expenses" service={{ transport }} onDetected={() => {}} onError={() => {}} onSwitchRequested={onSwitchRequested} />)
+    await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, makeDocument())
+    await user.click(screen.getByRole('button', { name: 'Extract information' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Scan failed/)
+    expect(screen.getByRole('button', { name: 'Retry extraction' })).toBeInTheDocument()
+    expect(screen.getByAltText('Preview of receipt.jpg')).toBeInTheDocument()
+    expect(onSwitchRequested).not.toHaveBeenCalled()
+  })
+
+  it('keeps cross-type extraction review visible until the user chooses to switch', async () => {
+    const user = userEvent.setup()
+    const transport = vi.fn(async () => ({ ...expenseScanSuccess, detected_document_type: 'utility_bill' })) as unknown as ScanTransport
+    const onSwitchRequested = vi.fn()
+    render(<ScanUpload householdId="household-a" hostLabel="Expenses" service={{ transport }} onDetected={() => {}} onError={() => {}} onSwitchRequested={onSwitchRequested} />)
+    await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, makeDocument())
+    await user.click(screen.getByRole('button', { name: 'Extract information' }))
+    const switchButton = await screen.findByRole('button', { name: 'Go to Utility bills' })
+    expect(onSwitchRequested).not.toHaveBeenCalled()
+    await user.click(switchButton)
+    expect(onSwitchRequested).toHaveBeenCalledWith('utility_bill')
+  })
+
+  it('reports unknown documents locally and retains the selected file', async () => {
+    const user = userEvent.setup()
+    const transport = vi.fn(async () => ({ ...expenseScanSuccess, detected_document_type: 'unknown' })) as unknown as ScanTransport
+    const onDetected = vi.fn()
+    render(<ScanUpload householdId="household-a" hostLabel="Expenses" service={{ transport }} onDetected={onDetected} onError={() => {}} onSwitchRequested={() => {}} />)
+    await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, makeDocument())
+    await user.click(screen.getByRole('button', { name: 'Extract information' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't identify/)
+    expect(screen.getByRole('button', { name: 'Retry extraction' })).toBeInTheDocument()
+    expect(onDetected).not.toHaveBeenCalled()
+  })
+
   it('allows removing the selected document', async () => {
     const user = userEvent.setup()
     render(<ScanUpload householdId="household-a" hostLabel="Expenses" onDetected={() => {}} onError={() => {}} onSwitchRequested={() => {}} />)
