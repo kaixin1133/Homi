@@ -1,43 +1,64 @@
-# homi.
+# Homi — Make Room for Better Living
 
-Make room for better living. Homi is a mobile-first shared living PWA for university students, built with React/Vite/TypeScript, Tailwind CSS and Supabase. The approved scope is in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md); working rules are in [AGENTS.md](AGENTS.md).
+Homi is a mobile-first household management platform for students and people living in shared accommodation.
 
-## Setup
+**Live application:** https://homi-app-eight.vercel.app/
 
-Use Node.js 24 and npm with the committed lockfile:
+## Features
 
-~~~powershell
-npm ci --ignore-scripts --no-audit --no-fund
-Copy-Item .env.example .env
+- Home: household overview, membership and invitations.
+- Finance: shared expenses, utility bills, payments, budgets and analytics; AI-assisted receipt, bill and payment document extraction.
+- Chores: recurring tasks, fair workload allocation, availability and exchanges.
+- Household Resources: inventory, shared items, shopping lists, bookings, maintenance issues and house rules.
+- Authentication: email/password and Google sign-in, household-scoped permissions.
+
+## Getting started
+
+Use Node.js 24 and the committed npm lockfile.
+
+```sh
+npm ci
+```
+
+Copy `.env.example` to `.env.local` and enter the Supabase project URL and public publishable/anon key. Never commit local environment files or server credentials. To exercise Finance and Supabase-backed Chores locally, set both development flags to 1.
+
+```sh
 npm run dev
-~~~
+```
 
-Fill only the project URL and publishable/anon key in the ignored local environment file. Never put privileged keys, passwords or tokens in frontend configuration. The template is blank; getSupabase() safely returns null without configuration. Open the local URL printed by Vite.
+Open the URL printed by Vite.
 
-## Commands
+## Production deployment
 
-| Purpose | Command |
-|---|---|
-| Development | npm run dev |
-| Production preview | npm run preview |
-| Lint / typecheck | npm run lint / npm run typecheck |
-| Unit tests | npm run test |
-| Production build | npm run build |
-| Preview exclusion | node scripts/verify-preview-exclusion.mjs |
-| SQL bundle consistency | node scripts/build-database-bundle.mjs --check |
+Vercel builds the React/Vite application using `npm run build` and serves `dist`. Configure the existing Supabase URL and public key in Vercel and set `VITE_HOMI_RELEASE=1` to include Finance and persistent Chores. Configure the exact hosted domain in Supabase authentication URL settings. Smart Scan provider credentials belong in Supabase Edge Function secrets only.
 
-Current verification passes lint, typecheck, 102/102 unit tests, production build and development preview exclusion. [Sequential live validation](docs/LIVE_SUPABASE_VALIDATION_SUMMARY.md) records 120 grouped PASS checks, zero FAIL/current BLOCKED, including one local preservation check. Hosted concurrency was not tested; separate local PostgreSQL evidence covers ten schedules.
+## Source layout
 
-## Database and application status
+| Directory | Purpose |
+| --- | --- |
+| `src/` | Application features, components, routes and shared services |
+| `public/` | Brand assets and web app manifest |
+| `supabase/` | SQL migrations, database validation fixtures and Smart Scan Edge Function |
+| `scripts/` | Build and database verification |
+| `docs/` | Technical contracts, security and verification records |
 
-Seven migrations are already manually deployed to the intended Supabase project. **Never replay the initial migrations or deploy_fresh_database.sql there.** Sources are immutable; [the manifest](docs/DATABASE_MIGRATION_MANIFEST.json) preserves their hashes. Future automatic schema pushes require separately approved [migration-history adoption](docs/MIGRATION_HISTORY_PLAN.md).
+## Verification
 
-The shared core supplies profiles, households, membership, invitations, a safe public-profile view, authorised RPCs and typed client/contracts. See [schema and security](supabase/README.md) and [shared contracts](docs/SHARED_CONTRACTS.md). [Local validation](docs/DATABASE_VALIDATION.md) distinguishes executable PostgreSQL tests from simulated Auth and hosted tests.
+```sh
+npm run lint
+npm run typecheck
+npm run test
+npm run build
+node scripts/verify-preview-exclusion.mjs
+node scripts/build-database-bundle.mjs --check
+```
 
-Frontend Auth UI/providers, the confirmation callback and active-household context are not implemented; production protected routes still redirect to login. Feature implementations remain on their owning branches and feature schemas require review. Existing DEV previews are inherited from main, unchanged and excluded from production. See [preview instructions](docs/DEV_PREVIEWS.md) and [future Auth/context work](docs/AUTH_HOUSEHOLD_IMPLEMENTATION_PLAN.md).
+Development previews are excluded from production. Automated checks are not a substitute for real-account hosted acceptance testing.
 
-## Project structure and release
+See [database documentation](supabase/README.md), [migration manifest](docs/DATABASE_MIGRATION_MANIFEST.json), [shared contracts](docs/SHARED_CONTRACTS.md) and [Google sign-in setup](docs/GOOGLE_SIGN_IN_SETUP.md). Do not replay historical migrations or the fresh-install bundle against the existing hosted database.
 
-Application code is under src; shared database types are under src/types and the configured client under src/services. SQL sources/verification/local fixtures are under supabase; local tooling is under scripts; validation and team contracts are under docs. Local bootstrap/behavioural SQL must never be run on the managed project. Binaries, private state, exact live fixture targets and build output are excluded from publication.
+## Hackathon
 
-The [release review](docs/DATABASE_RELEASE_REVIEW.md) records base compatibility and current checks. [Publication commands](docs/DATABASE_PUBLICATION_PLAN.md), [history adoption](docs/MIGRATION_HISTORY_PLAN.md) and [test-data cleanup](docs/CONTROLLED_TEST_DATA_CLEANUP.md) are distinct, separately authorised operations. No publication or database operation is implied by this documentation.
+ILMUcode: Jom Bina! — December 2026. Built using ILMUcode alongside OpenAI Codex, React, TypeScript, Vite, Tailwind CSS, Supabase, Vercel, Google Gemini, Lucide and Recharts.
+
+The submitted code snapshot is commit `1f06f312796755fe30049dec27da635b33bd6dc5`. Post-submission documentation changes are kept separate until judging is complete.
