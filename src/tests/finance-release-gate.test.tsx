@@ -34,6 +34,14 @@ describe('Finance production release gate', () => {
     expect(imported).not.toHaveBeenCalled()
   })
 
+  it('mounts Finance for an explicitly enabled production release', async () => {
+    vi.stubEnv('DEV', false)
+    vi.stubEnv('PROD', true)
+    vi.stubEnv('VITE_HOMI_RELEASE', '1')
+    render(<MemoryRouter><FinanceReleaseGate /></MemoryRouter>)
+    expect(await screen.findByText('Controlled Finance acceptance')).toBeInTheDocument()
+  })
+
   it('retains the full Finance implementation for controlled development acceptance', async () => {
     vi.stubEnv('DEV', true)
     vi.stubEnv('VITE_FINANCE_INTEGRATION_PREVIEW', '1')
