@@ -58,9 +58,9 @@ describe('App shell', () => {
     expect(active).toBeDefined()
   })
 
-  it('shows the brand name homi.', () => {
+  it('shows the Homi logo in the application shell', () => {
     renderShell('/home')
-    expect(screen.getAllByText('homi.').length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('img', { name: 'Homi' }).length).toBeGreaterThan(0)
   })
 
   it('has touch-friendly (>=44px height) navigation links', () => {

@@ -1,3 +1,4 @@
+import { HomiLogo } from '../components/HomiLogo'
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { Button, TextInput } from '../components/ui'
@@ -48,6 +49,7 @@ export function LoginPage() {
   return (
     <div className="flex flex-1 flex-col justify-center gap-6 py-8">
       <div className="text-center">
+        <HomiLogo className="mx-auto mb-4 h-24 w-auto" />
         <h1 className="text-2xl font-bold text-forest">Welcome back</h1>
         <p className="mt-1 text-sm text-forest/60">Log in to your homi. household.</p>
       </div>

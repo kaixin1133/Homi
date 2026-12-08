@@ -1,3 +1,4 @@
+import { HomiLogo } from '../components/HomiLogo'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, TextInput, Card } from '../components/ui'
@@ -67,7 +68,8 @@ export function RegisterPage() {
     return (
       <div className="flex flex-1 flex-col justify-center gap-6 py-8">
         <div className="text-center">
-          <h1 className="text-2xl font-bold text-forest">Confirm your email</h1>
+        <HomiLogo className="mx-auto mb-4 h-24 w-auto" />
+        <h1 className="text-2xl font-bold text-forest">Confirm your email</h1>
           <p className="mt-1 text-sm text-forest/60">One more step before you can sign in.</p>
         </div>
         <Card>
@@ -94,6 +96,7 @@ export function RegisterPage() {
   return (
     <div className="flex flex-1 flex-col justify-center gap-6 py-8">
       <div className="text-center">
+        <HomiLogo className="mx-auto mb-4 h-24 w-auto" />
         <h1 className="text-2xl font-bold text-forest">Create your account</h1>
         <p className="mt-1 text-sm text-forest/60">Join or start a homi. household.</p>
       </div>
