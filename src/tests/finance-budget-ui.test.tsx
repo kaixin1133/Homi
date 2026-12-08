@@ -104,7 +104,9 @@ describe('BudgetEditor', () => {
     expect(document.body.textContent).toContain('Enter an amount like 123.45.')
   })
 
-  it('rejects a duplicate overlapping budget', async () => {
+  it('submits a duplicate overlapping budget for merge into the existing budget', async () => {
+    // Same-category overlap is no longer rejected: BudgetSection adds the
+    // planned amount onto the existing budget (single row, same ID).
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderWithRouter(
@@ -121,8 +123,7 @@ describe('BudgetEditor', () => {
     fireEvent.change(screen.getByLabelText('Period end'), { target: { value: '2026-12-25' } })
     await user.type(screen.getByLabelText('Planned amount (RM)'), '100.00')
     await user.click(screen.getByRole('button', { name: 'Create budget' }))
-    expect(onSubmit).not.toHaveBeenCalled()
-    expect(screen.getAllByRole('alert').some((el) => (el.textContent ?? '').includes('overlaps'))).toBe(true)
+    expect(onSubmit).toHaveBeenCalled()
   })
 })
 

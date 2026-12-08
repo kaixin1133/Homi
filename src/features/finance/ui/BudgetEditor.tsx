@@ -3,7 +3,6 @@ import { Button } from '../../../components/ui/Button'
 import { Card } from '../../../components/ui/Card'
 import { SelectInput, TextInput } from '../../../components/ui/Input'
 import {
-  validateCreateBudgetInput,
   validateUpdateBudgetInput,
   type Budget,
   type BudgetCategory,
@@ -49,7 +48,11 @@ export function BudgetEditor({ householdId, categories, categoryLabel, existingB
       periodEnd,
       note: note === '' ? null : note,
     }
-    const result = budget ? validateUpdateBudgetInput(budget, input) : validateCreateBudgetInput(input, { existingBudgets })
+    const result = budget
+      ? validateUpdateBudgetInput(budget, input, { existingBudgets })
+      // Creates skip duplicate rejection: BudgetSection merges same-category
+      // submissions into the existing budget.
+      : { isValid: input.periodEnd >= input.periodStart, issues: input.periodEnd >= input.periodStart ? [] : [{ code: 'INVALID_PERIOD' as const, field: 'periodEnd', message: 'The billing period cannot end before it starts.' }] }
     if (!result.isValid) {
       setIssues(result.issues)
       return

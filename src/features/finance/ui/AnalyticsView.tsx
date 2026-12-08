@@ -8,6 +8,7 @@ import { Card } from '../../../components/ui/Card'
 import { EmptyState } from '../../../components/ui/Feedback'
 import { TextInput } from '../../../components/ui/Input'
 import { formatMYR } from '../../../utils/currency'
+import { chartColour } from './chartPalette'
 import {
   categoryBreakdown,
   generateInsights,
@@ -29,13 +30,13 @@ import {
 import { resolveRange, type QuickRangeKey } from './analyticsHelpers'
 import type { BudgetCategory } from '../budgets'
 
-const CATEGORY_COLORS = ['#B87961', '#A99A88', '#D5C6B2', '#8A7358', '#C9BBA5', '#7C8A6E', '#C4A48E', '#B0A392', '#E3D7C3'] as const
 
 export interface AnalyticsViewProps {
   obligations: AnalyticsObligation[]
   payments: AnalyticsPayment[]
   budgets: { category: string; plannedSen: number }[]
   budgetActualByCategory: Map<string, number>
+  overlappingBudgetCategories?: string[]
   memberNames: Record<string, string>
   /** Display label for a budget category key. */
   categoryLabel: (category: string) => string
@@ -73,7 +74,7 @@ function sliceSummary(slices: CategorySlice[]): string {
  * category breakdown, payment activity, budget performance, member summary
  * and rule-based insights — all reacting to one shared date range.
  */
-export function AnalyticsView({ obligations, payments, budgets, budgetActualByCategory, memberNames, categoryLabel, today }: AnalyticsViewProps) {
+export function AnalyticsView({ obligations, payments, budgets, budgetActualByCategory, overlappingBudgetCategories = [], memberNames, categoryLabel, today }: AnalyticsViewProps) {
   const [selection, setSelection] = useState<RangeSelection>({ quick: 'this_month', custom: { start: today.start, end: today.end } })
   const resolved = resolveRange(selection, today.start)
 
@@ -222,7 +223,7 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
                   <Tooltip formatter={(value) => formatMYR(Number(value))} />
                   <Bar dataKey="totalSen" name="Obligations" fill="#B87961" radius={[0, 6, 6, 0]}>
                     {slices.map((slice, index) => (
-                      <Cell key={slice.category} fill={CATEGORY_COLORS[index % CATEGORY_COLORS.length]} />
+                      <Cell key={slice.category} fill={chartColour(index)} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -244,7 +245,7 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
                     <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                     <YAxis tickFormatter={(value: number) => `RM${(value / 100).toFixed(0)}`} tick={{ fontSize: 11 }} width={56} />
                     <Tooltip formatter={(value) => formatMYR(Number(value))} />
-                    <Bar dataKey="paymentsSen" name="Payments" fill="#B87961" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="paymentsSen" name="Payments" fill="#2563EB" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
@@ -253,12 +254,19 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
             </div>
           </Card>
 
-          {budgetComparisons.length > 0 && (
+          {(budgetComparisons.length > 0 || overlappingBudgetCategories.length > 0) && (
             <Card title="Budget performance">
               <p className="mb-2 text-xs text-forest/60">
                 Planned versus actual spending in the categories that have a budget. Budget-scoped spending is smaller
                 than total household spending whenever some categories have no budget.
               </p>
+              {overlappingBudgetCategories.length > 0 && (
+                <p role="status" className="mb-3 rounded-control border border-amber/50 bg-amber/10 p-3 text-sm text-forest">
+                  Comparisons are hidden for categories with overlapping budget periods: {overlappingBudgetCategories.map(categoryLabel).join(', ')}. Edit those periods so each category has one active budget at a time.
+                </p>
+              )}
+              {budgetComparisons.length === 0 && <p className="text-sm text-forest/60">No comparable budget periods yet.</p>}
+              {budgetComparisons.length > 0 && <>
               <div className="h-56 w-full" role="img" aria-label={`Planned versus actual spending per budgeted category: ${budgetComparisons.map((b) => `${categoryLabel(b.category)} planned ${formatMYR(b.plannedSen)}, actual ${formatMYR(b.actualSen)}`).join('; ')}`}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
@@ -270,8 +278,8 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
                     <YAxis tickFormatter={(value: number) => `RM${(value / 100).toFixed(0)}`} tick={{ fontSize: 11 }} width={56} />
                     <Tooltip formatter={(value) => formatMYR(Number(value))} />
                     <Legend />
-                    <Bar dataKey="plannedSen" name="Planned budget" fill="#A99A88" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="actualSen" name="Actual spending" fill="#B87961" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="plannedSen" name="Planned budget" fill="#0E7490" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="actualSen" name="Actual spending" fill="#D97706" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -298,6 +306,7 @@ export function AnalyticsView({ obligations, payments, budgets, budgetActualByCa
                   ))}
                 </tbody>
               </table>
+              </>}
             </Card>
           )}
 

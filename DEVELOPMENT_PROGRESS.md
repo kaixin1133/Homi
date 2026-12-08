@@ -627,3 +627,100 @@ Final verification battery (executed): lint PASS; typecheck PASS; build PASS; pr
 - Two complete local PostgreSQL 17.12 runs: **PASS**, including Resources behaviour on both individual-migration and bundle databases, all existing Core/Chores/Exchange concurrency races and matching schema dumps. The second includes the exact acknowledgement-history replay and departed-member ordinary-return bypass assertions. Both clusters stopped and their disposable run directories were removed.
 - Resources 00030/00031 remain **NOT DEPLOYED**. No hosted write, Google consent flow, adapter activation, migration-history repair or real-account Resources acceptance was executed. The earlier A2 administrative auto-restock interpretation is superseded by the explicit physical-recovery policy above; historical records are not evidence of current acceptance.
 - Publication **BLOCKED**: this runtime's Git credential helper fails and GitHub CLI returns HTTP 401 / invalid saved token. Recovery commits remain local; no push, draft PR or merge has occurred. See [final recovery verification](docs/CORE_RECOVERY_FINAL_VERIFICATION.md) for scope, hashes, evidence and limitations.
+
+
+## Finance integration history (from the verified integration branch)
+
+## Finance integration verification (2026-12-08)
+
+- Resumed `integration/finance-conflict-resolution` at `309f8ef` and retained merge `77ba434` and corrective commit `566d483`. Restored the Finance payment participant and household-lock checks, restricted edits and deletion to the original payer, and hardened the 00014–00015 function search paths.
+- PostgreSQL 17.12 passed the seeded upgrade, fresh-install and payment behaviour checks in a disposable Docker container. Production preview exclusion also passed with the Finance integration flag set. See [the integration report](docs/FINANCE_CONFLICT_RESOLUTION.md) for the full source and database results.
+- Lint, typecheck, production build, migration hashes and bundle consistency passed. Full Vitest passed 1,422 tests across 77 files.
+- Remote `main` was `bbc4f4a` at verification. Its Google sign-in and Household Resources changes need combined verification before merging this candidate. This run used local PostgreSQL and made no hosted changes or deployments.
+
+
+
+## Developer 02 Finance branch records (historical local evidence)
+
+Original mixed-encoding record is preserved in PR #24 commit eb83c9d. Counts below belong to that older branch, not this integration. Production Finance is gated pending independent acceptance.
+
+# DEVELOPMENT_PROGRESS.md — Homi
+
+## Finance module repair — 2026-12-07
+
+### Urgent payment / Smart Scan failure follow-up
+
+- Diagnosed the local/proposed payment RPC mismatch: the app sends eight named arguments including `p_idempotency_key`; 00013 defines seven and 00015 defines eight. Given the supplied production deployment state (00014/00015 absent), the known schema cannot resolve the current request (expected `PGRST202`). The exact live PostgREST code was not captured; no unsafe legacy RPC or direct-insert fallback was added.
+- Payment service now provides safe classifications/logging for missing RPC, permission, duplicate, network, and malformed success responses; form data persists on save failure. Added mocked tests for permission, household rejection, network, missing RPC, duplicate/invalid result, partial/full amounts, retry stability, changed payload key and failed-form preservation.
+- Scanner now categorizes provider billing, account restriction, model, rate-limit, input-format, timeout and network errors. Proposed Edge diagnostics include only safe provider/model/status/category/duration/MIME/size metadata; no deployed function logs/configuration or live provider response was available. Reported UI is `PROVIDER_QUOTA`; the underlying account state is not verified.
+- Final checks: lint/typecheck PASS; 692/692 tests across 41 files PASS; build PASS (existing 1.265 MB chunk warning); bundle check PASS (13 migrations); `git diff --check` PASS except existing Windows line-ending notices. No production operations, deployments, commit, push or merge.
+
+### Final integrity hardening follow-up
+
+- Wired production payment entry to `record_finance_payment` with a UUID key reused for an identical retry and distinct keys for different payloads. Added mocked service/UI retry coverage and static proposal assertions for idempotency, paid-total guards, household FKs, and RPC-only payment writes.
+- Updated proposed 00015 for idempotent payment creation, obligation-total guards, transactional edit/delete with bill status recomputation, household/member checks, payment-history deletion restrictions, and RPC grants. SQL behavior remains unverified because Docker/PostgreSQL/Supabase CLI are unavailable.
+- Hardened the proposed Smart Scan boundary in source: household ID membership check, bounded request/file payload, PDF/JPEG/PNG signature checks, origin allow-list, provider-appropriate PDF file part, conservative field confidence, unknown/mismatched document handling, currency/date/amount validation, and sanitized exception diagnostics. No deployed function/provider configuration or live extraction was verified.
+- Clarified Finance DB types as hand-maintained baseline/proposed/RPC contracts, not generated schema output. Refreshed the three Finance reports and this progress log.
+- Verification: lint PASS; typecheck PASS; 678/678 tests across 41 files PASS; build PASS (existing large-chunk warning); fresh-install bundle check PASS (13 migration sources); `git diff --check` PASS aside from line-ending notices. No database operation, deployment, commit, push, or merge was performed.
+
+- Implemented local repairs for Analytics budget aggregation/overlap handling, explicit What-if period scope, bill participant/occupancy/allocation propagation, independent expense payer persistence, transactional proposed payment edit/delete, and transactional expense/bill creation RPCs. Added proposal migration 00015 and refreshed the fresh-install bundle/documentation.
+- Verification: lint PASS, typecheck PASS, 658/658 tests PASS, build PASS (existing large JS chunk warning), migration bundle check PASS. No PostgreSQL/Docker was available, so the SQL transaction, RLS, concurrency and rollback paths remain unverified.
+- Smart Scan full acceptance remains pending: deployed function/logs/provider configuration and genuine extraction were not verified. The checked-in Edge Function still has security/validation/PDF/confidence issues listed in [Finance repair report](docs/FINANCE_REPAIR_REPORT.md). No hosted records or deployments were changed.
+- Branch `jq1207-finance` remains dirty and unpublished; all pre-existing changes/untracked artifacts were preserved. No commit/push/merge.
+- Follow-up Chrome diagnosis: fixed a FinancePage readiness/identity effect early return that could strand the loader. The page now reports a utility-bill `PGRST204` schema mismatch rather than spinning forever. The optional metadata fallback did not clear the schema mismatch; exact missing column is still unknown. No migration was applied. Chrome left open on the diagnostic. Details in the repair report.
+
+Last updated: 7 December 2026 — Finance local repair (partial acceptance; see [repair report](docs/FINANCE_REPAIR_REPORT.md)).
+
+## Finance module audit — 2026-12-07
+
+- Completed audit-only review of the current `jq1207-finance` working tree and read-only local Finance UI for the supplied authenticated account. No application code, database, or remote state was changed. Detailed evidence, issue register, function inventory, calculations, ratings, and repair order: [Finance audit report](docs/FINANCE_AUDIT_REPORT.md).
+- Key confirmed defects: Analytics budget actuals are multiplied by budget count; utility allocation/participant data is dropped before Payment/Move-out/Analytics; payment edit deletes the old record without saving the edit; bill status is not recomputed on payment deletion; payment RPC overpayment check is concurrency-raceable; edits can lower an obligation below payments already recorded; expense payer is inferred from creator.
+- Repository docs identify Finance migrations/Edge Function as proposals awaiting approval/deployment verification. No production-write, RLS-negative, concurrency, or real Smart Scan/provider verification was performed.
+- Verification on this dirty tree: lint PASS; typecheck PASS; Finance suite 391/391 PASS; full suite 653/658 PASS with 5 failures (four test timeouts and one household invitation-code expectation mismatch); build PASS with existing large-bundle warning. Full logs/results are in the audit report.
+- All pre-existing user changes remain untouched; no commit or push.
+
+Last updated: 7 December 2026 — Finance module audit (audit-only; see report above).
+
+
+## Finance data-loading diagnosis — 2026-12-07
+
+- Read-only dashboard log/catalog diagnosis confirmed `42703` on `finance_utility_bill_participants.allocation_input`; the fallback only handles `PGRST204`. Live catalog also lacks the `paid_by_user_id` expense column and allocation metadata added by Finance migrations. Details, risk assessment, minimum-safe recommendation, and development-only validation plan: [Finance data-loading diagnosis](docs/FINANCE_DATA_LOADING_DIAGNOSIS.md). No code, database, or hosted records were changed; no migration applied.
+
+## Finance baseline-schema compatibility repair — 2026-12-07
+
+- Local repair in `listUtilityBills` retries only `42703`/`PGRST204` errors that identify optional `allocation_input`, using household-filtered `bill_id,user_id,occupancy_days`. It preserves the original error if fallback fails. Missing allocation data is represented explicitly; exact saved allocation rows remain available, and per-member calculations omit unknown shares instead of equal-splitting. Bill edit is disabled when allocation inputs could not be loaded. Regression coverage and limitations are in [Finance schema compatibility report](docs/FINANCE_SCHEMA_COMPATIBILITY_REPORT.md).
+- Verification: lint PASS; typecheck PASS; full mocked suite PASS (40 files, 671 tests); build PASS with existing >500 kB chunk warning. No PostgreSQL validation, migrations, hosted writes, or deployment.
+
+## Finance release-readiness follow-up — 2026-12-07
+
+- FinancePage now loads expenses, payments, bills, and budgets independently, reports per-resource errors, retries the load, and discards stale requests when user/household identity changes. Regression tests cover independent section rendering and retry.
+- Baseline expenses without `paid_by_user_id` are represented with a null payer. Display is explicit; payer-dependent balance calculations omit unknowns. New/edit forms require a deliberate payer selection; creator/member order is not treated as evidence.
+- Fixed clean sequential SQL chain ordering: migration 00014 adds nullable `paid_by_user_id` before its edit RPC uses it; 00015 uses `ADD COLUMN IF NOT EXISTS`. Removed guessed historical `created_by` payer backfill. Rebuilt and verified fresh-install bundle.
+- Verification: lint PASS; typecheck PASS; 673/673 mocked tests in 40 files PASS; build PASS (existing 1.26 MB chunk warning); migration bundle check PASS (13 sources). No local PostgreSQL/Docker/Supabase CLI was available, so migrations/RLS/transactions remain unverified.
+- Release remains blocked on review and development database validation. Payment idempotency key reuse, obligation total-vs-paid protection, complete composite member/household integrity review, generated type refresh, and Smart Scan request/provider/security hardening remain open. See [Finance release checklist](docs/FINANCE_RELEASE_READINESS_CHECKLIST.md) and [Finance repair report](docs/FINANCE_REPAIR_REPORT.md).
+
+## Production Finance payment RPC targeted upgrade investigation — 2026-12-07
+
+- Read-only Supabase CLI queries inspected project `fftzeorgratpytjdntiw` (Homi Production). `supabase_migrations.schema_migrations` is absent, matching CLI's empty remote migration history; do not run `migration push` or replay the fresh-install bundle.
+- The hosted catalog has the 7-argument payment RPC, SECURITY DEFINER with `search_path=public`, authenticated EXECUTE and no anon EXECUTE. `is_finance_household_member(uuid)` is SECURITY DEFINER and has the same safe grant pattern. Existing 00014 expense/bill edit RPCs are present.
+- The catalog is a partial schema state: `finance_expenses.paid_by_user_id`, participant `allocation_input`, both allocation-table `allocation_input` columns, the household/idempotency unique index, payment composite household FKs, 00015 payment/member/total guard triggers, payment write-policy revocation, 8-arg RPC and payment edit/delete RPCs are absent. Bill `paid_by_user_id`, idempotency UUID/default, base Finance tables, RLS policies and allocation reconciliation constraint triggers exist. The old semantic unique payment constraint still exists.
+- Read-only data checks found 0 payments, 0 duplicate idempotency groups, 0 mismatched payment/bill participant/bill allocation parents, and 0 obligations below recorded payments. This is point-in-time evidence only; checks are repeated by the script inside its transaction.
+- Added `supabase/targeted_finance_payment_upgrade.sql` as a review-only, transaction-wrapped payment-focused upgrade with preconditions, no payment-row deletion, household authorization, retry idempotency, payment/bill guards and post-check/rollback notes. It does not alter the remote database or migration ledger, and it intentionally omits unrelated 00015 budget-overlap and create-expense/create-bill features; those remain prerequisites for full 00015 parity.
+- No SQL was executed for this upgrade. No migration, deployment, commit or push occurred. The script has not been PostgreSQL-validated; development-database validation and human review are required before any use.
+
+## Targeted Finance SQL validation review — 2026-12-07
+
+- Re-reviewed `supabase/targeted_finance_payment_upgrade.sql` against the previously collected read-only Production catalog and migrations 00010—00015. Tightened definer-function search paths to `pg_catalog, public`, added an idempotency-column default/NOT NULL precondition, and added in-transaction assertions for the new payment RPC, grants, idempotency index, parent FKs, RLS, direct-write privileges, and key triggers.
+- Validation environment check: Docker, `psql`, `postgres`, `initdb`, `pg_ctl`, Supabase CLI executable, PostgreSQL parser packages, and local PostgreSQL installation were not available. No local or remote SQL execution occurred. PostgreSQL syntax/runtime, RLS execution-context tests, concurrency, and rollback tests therefore remain UNVALIDATED; do not treat the script as production-ready yet.
+- Static review confirms parent-row `FOR UPDATE` serialization for create/edit/delete; idempotency unique conflict handling; household and caller/payer authorization; overpayment checks; bill status recalculation; direct payment table mutation revocation; and non-cascading payment parent FKs. These are code-review findings, not executed test results.
+
+## Final Finance payment recording SQL — 2026-12-07
+
+- Added `supabase/FINAL_finance_payment_fix.sql`, narrowly scoped to replacing the observed seven-argument RPC with the eight-argument idempotent payment-recording RPC. It adds the scoped unique idempotency index, parent/household payment FKs, payment-member trigger, removes the legacy semantic unique constraint, disables direct authenticated payment writes, and recalculates utility-bill status after recording. It does not install unrelated 00014/00015 fields or RPCs, edit/delete RPCs, or alter migration history.
+- Static review corrected the prior draft's semantic duplicate precondition: PostgreSQL unique constraints treat NULLs as distinct, so repeated expense/bill semantic tuples may be valid historical split payments; this final script does not reject or delete such rows. Preconditions and transaction assertions guard the observed signature/schema, and payment data is not updated or deleted.
+- No SQL was executed. No Production connection occurred in this task. PostgreSQL syntax/runtime, concurrency, grants/RLS execution, and rollback remain untested because Docker/PostgreSQL tools are unavailable. Use the explicit project-ref command in the final response only after independent target confirmation.
+
+
+## Combined Finance integration — 8 December 2026
+
+Merged the latest main source tree into the verified Finance candidate, preserving Google sign-in, Household Resources, the warm theme, all predecessor migration blobs and the Finance production gate. The hosted Resources migrations were deployed together as `20261208004056_homi_household_resources_00030_00031`; 11 RLS-enabled tables, 11 policies and both RPC grants were verified. Do not replay them. Historical migration reconciliation remains outstanding. No hosted changes are part of this integration. Combined CI and disposable database verification remain pending; previous test counts are historical.

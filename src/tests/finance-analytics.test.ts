@@ -189,6 +189,10 @@ describe('paymentCompletionRate', () => {
 })
 
 describe('memberResponsibility', () => {
+  it('does not infer equal shares when a bill allocation is unavailable', () => {
+    expect(memberResponsibility([obligation({ type: 'utility_bill', allocationUnavailable: true })], [payment()])).toEqual([])
+  })
+
   it('distinguishes allocated responsibility from amounts paid', () => {
     const members = memberResponsibility([obligation()], [payment()])
     // Equal split 5000/5000; b paid 4000.

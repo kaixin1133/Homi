@@ -88,26 +88,30 @@ export function PaymentOverview({ obligations, payments }: PaymentOverviewProps)
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
-        <Card title="Payment progress — still to settle">
-          <p className="text-lg font-bold">{formatMYR(totalOutstanding)}</p>
-          <p className="mt-1 text-xs text-forest/60">
-            {counts.pending} unpaid · {counts.partial} partial · {counts.settled} settled
-          </p>
-        </Card>
-        <Card title="Payment progress — paid so far">
-          <p className="text-lg font-bold">{formatMYR(totalPaid)}</p>
-          <p className="mt-1 text-xs text-forest/60">{payments.length} payments recorded</p>
-        </Card>
-      </div>
-      {/* Monetary completion donut: money settled vs outstanding (same
-          calculations as the summary cards — no separate maths). */}
-      <Card title="Payment progress — paid versus outstanding">
+      {/* Unified Payment progress card: summary figures, paid-vs-outstanding
+          donut, progress bar and both completion rates in ONE card — same
+          underlying calculations, no duplicated cards. */}
+      <Card title="Payment progress">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-forest/60">Still to settle</p>
+            <p className="text-lg font-bold">{formatMYR(totalOutstanding)}</p>
+            <p className="mt-1 text-xs text-forest/60">
+              {counts.pending} unpaid · {counts.partial} partial · {counts.settled} settled
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-forest/60">Paid so far</p>
+            <p className="text-lg font-bold">{formatMYR(totalPaid)}</p>
+            <p className="mt-1 text-xs text-forest/60">{payments.length} payments recorded</p>
+          </div>
+        </div>
+
         {totalObligationsSen === 0 ? (
-          <p className="text-sm text-forest/60">No obligations recorded yet.</p>
+          <p className="mt-4 text-sm text-forest/60">No obligations recorded yet.</p>
         ) : (
           <>
-            <div className="h-48 w-full" role="img" aria-label={`Payment completion donut: paid ${formatMYR(totalPaid)}, outstanding ${formatMYR(totalOutstanding)}`}>
+            <div className="mt-4 h-48 w-full" role="img" aria-label={`Payment completion donut: paid ${formatMYR(totalPaid)}, outstanding ${formatMYR(totalOutstanding)}`}>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -126,7 +130,7 @@ export function PaymentOverview({ obligations, payments }: PaymentOverviewProps)
                     ]
                       .filter((slice) => slice.value > 0)
                       .map((slice) => (
-                        <Cell key={slice.name} fill={slice.name === 'Paid' ? '#7C8A6E' : '#8A7358'} />
+                        <Cell key={slice.name} fill={slice.name === 'Paid' ? '#16A34A' : '#D97706'} />
                       ))}
                   </Pie>
                   <Tooltip formatter={(value) => formatMYR(Number(value))} />

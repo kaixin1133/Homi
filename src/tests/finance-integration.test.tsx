@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { FinancePage } from '../features/finance/FinancePage'
 import { classifyFinanceError, FinanceServiceFailure } from '../features/finance/serviceErrors'
 import { identityToken, toFinanceMember, participantIdsFromMembers } from '../features/finance/financeContext'
 import type { SharedHouseholdMember } from '../types/database'
@@ -37,9 +38,11 @@ vi.mock('../household', () => ({
 const listExpensesMock = vi.hoisted(() => vi.fn())
 const listPaymentsMock = vi.hoisted(() => vi.fn())
 const listUtilityBillsMock = vi.hoisted(() => vi.fn())
+const listBudgetsMock = vi.hoisted(() => vi.fn())
+const recordPaymentMock = vi.hoisted(() => vi.fn())
 vi.mock('../features/finance/services/expenseService', () => ({ listExpenses: listExpensesMock }))
-vi.mock('../features/finance/services/paymentService', () => ({ listPayments: listPaymentsMock }))
-vi.mock('../features/finance/services/billBudgetService', () => ({ listUtilityBills: listUtilityBillsMock }))
+vi.mock('../features/finance/services/paymentService', () => ({ listPayments: listPaymentsMock, recordPayment: recordPaymentMock }))
+vi.mock('../features/finance/services/billBudgetService', () => ({ listUtilityBills: listUtilityBillsMock, listBudgets: listBudgetsMock }))
 
 const member: SharedHouseholdMember = {
   membershipId: 'mem-1',
@@ -79,7 +82,6 @@ beforeEach(() => {
 })
 
 async function renderFinancePage() {
-  const { FinancePage } = await import('../features/finance/FinancePage')
   return render(<MemoryRouter><FinancePage /></MemoryRouter>)
 }
 
@@ -120,13 +122,35 @@ describe('FinancePage readiness gating (Phase A)', () => {
     listExpensesMock.mockResolvedValue({ expenses: [] })
     listPaymentsMock.mockResolvedValue({ payments: [] })
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
     await renderFinancePage()
     // Empty household: the ready path renders the empty state (the summary
     // cards appear once records exist — covered by the later render tests).
-    expect(await screen.findByText('Nothing here yet', {}, { timeout: 3000 })).toBeInTheDocument()
+    expect((await screen.findAllByText('Nothing here yet', {}, { timeout: 3000 })).length).toBeGreaterThan(0)
     expect(listExpensesMock).toHaveBeenCalledWith('house-1')
     expect(listPaymentsMock).toHaveBeenCalledWith('house-1')
     expect(listUtilityBillsMock).toHaveBeenCalledWith('house-1')
+  })
+
+  it('renders Finance sections when the baseline-compatible bill result loads', async () => {
+    setReady()
+    listExpensesMock.mockResolvedValue({ expenses: [] })
+    listPaymentsMock.mockResolvedValue({ payments: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
+    listUtilityBillsMock.mockResolvedValue({ bills: [{
+      id: 'bill-baseline', householdId: 'house-1', createdBy: 'user-amy', utilityType: 'electricity',
+      description: 'Baseline power bill', totalSen: 12000, periodStart: '2026-12-01', periodEnd: '2026-12-31',
+      issueDate: '2026-12-31', dueDate: null, paidByUserId: 'user-amy', status: 'pending', createdAt: '', updatedAt: '',
+      participants: [{ userId: 'user-amy', occupancyDays: 10 }], allocations: [], allocationInputAvailable: false, allocationSharesComplete: false,
+    }] })
+    await renderFinancePage()
+    fireEvent.click(screen.getByRole('tab', { name: 'Utility bills' }))
+    expect(await screen.findByText('Baseline power bill')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Payments' }))
+    expect(await screen.findByText('Payment progress')).toBeInTheDocument()
+    // The per-bill allocation-input banner was removed: incomplete allocation
+    // inputs no longer produce a persistent warning across sections.
+    expect(screen.queryByText(/no saved per-member amounts are available/i)).not.toBeInTheDocument()
   })
 
   it('shows the empty state when the household has no finance records', async () => {
@@ -134,19 +158,119 @@ describe('FinancePage readiness gating (Phase A)', () => {
     listExpensesMock.mockResolvedValue({ expenses: [] })
     listPaymentsMock.mockResolvedValue({ payments: [] })
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
     await renderFinancePage()
-    expect(await screen.findByText('Nothing here yet')).toBeInTheDocument()
+    expect((await screen.findAllByText('Nothing here yet')).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: 'Add expense' }).length).toBeGreaterThan(0)
   })
 
-  it('renders service errors and never falls back to demo data', async () => {
+  it('renders a scoped service error and keeps unrelated sections available', async () => {
     setReady()
     listExpensesMock.mockResolvedValue({ error: { code: 'NETWORK_ERROR', message: 'Could not reach the server.' } })
     listPaymentsMock.mockResolvedValue({ payments: [] })
-    listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listUtilityBillsMock.mockResolvedValue({ bills: [{
+      id: 'bill-loaded', householdId: 'house-1', createdBy: 'user-amy', utilityType: 'water',
+      description: 'Loaded water bill', totalSen: 5000, periodStart: '2026-12-01', periodEnd: '2026-12-31',
+      issueDate: '2026-12-31', dueDate: null, paidByUserId: 'user-amy', status: 'pending', createdAt: '', updatedAt: '',
+      participants: [{ userId: 'user-amy' }], allocations: [{ userId: 'user-amy', allocatedSen: 5000, method: 'equal' }],
+      allocationSharesComplete: true,
+    }] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
     await renderFinancePage()
-    expect(await screen.findByText('Finance data could not load')).toBeInTheDocument()
+    expect(await screen.findByText('Expenses could not load')).toBeInTheDocument()
     expect(screen.queryByText('Demo')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Utility bills' }))
+    expect(await screen.findByText('Loaded water bill')).toBeInTheDocument()
+  })
+
+  it('retries failed resource requests when the user activates retry', async () => {
+    setReady()
+    listExpensesMock.mockResolvedValueOnce({ error: { code: 'NETWORK_ERROR', message: 'Offline.' } })
+      .mockResolvedValue({ expenses: [] })
+    listPaymentsMock.mockResolvedValue({ payments: [] })
+    listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
+    await renderFinancePage()
+    expect(await screen.findByText('Expenses could not load')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry this Finance load' }))
+    expect((await screen.findAllByText('Nothing here yet')).length).toBeGreaterThan(0)
+    expect(listExpensesMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('persists a production payment through the RPC service before returning to overview', async () => {
+    setReady()
+    listExpensesMock.mockResolvedValue({ expenses: [{
+      id: 'expense-pay', householdId: 'house-1', createdBy: 'user-amy', paidByUserId: 'user-amy',
+      title: 'Shared groceries', description: null, totalSen: 10000, category: 'groceries', expenseDate: '2026-12-01',
+      dueDate: null, createdAt: '', updatedAt: '', allocations: [{ id: 'a1', expenseId: 'expense-pay', userId: 'user-amy', allocatedSen: 10000, allocationMethod: 'equal' }],
+    }] })
+    listPaymentsMock.mockResolvedValue({ payments: [] })
+    listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
+    recordPaymentMock.mockResolvedValue({ paymentId: 'payment-1' })
+    await renderFinancePage()
+    fireEvent.click(screen.getByRole('tab', { name: 'Payments' }))
+    await screen.findByText('Who owes whom')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Record payment' })[0]!)
+    fireEvent.change(await screen.findByLabelText('Amount (RM)'), { target: { value: '25.00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Record payment' }))
+    await screen.findByText('Who owes whom')
+    expect(recordPaymentMock).toHaveBeenCalledTimes(1)
+    expect(recordPaymentMock.mock.calls[0]![0]).toMatchObject({
+      householdId: 'house-1', obligationType: 'expense', obligationId: 'expense-pay',
+      payerUserId: 'user-amy', amountSen: 2500,
+    })
+    expect(recordPaymentMock.mock.calls[0]![0].idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i)
+  })
+
+  it('keeps the payment form and entered data after a mocked RPC failure', async () => {
+    setReady()
+    listExpensesMock.mockResolvedValue({ expenses: [{
+      id: 'expense-fail', householdId: 'house-1', createdBy: 'user-amy', paidByUserId: 'user-amy',
+      title: 'Shared groceries', description: null, totalSen: 10000, category: 'groceries', expenseDate: '2026-12-01',
+      dueDate: null, createdAt: '', updatedAt: '', allocations: [{ id: 'a1', expenseId: 'expense-fail', userId: 'user-amy', allocatedSen: 10000, allocationMethod: 'equal' }],
+    }] })
+    listPaymentsMock.mockResolvedValue({ payments: [] })
+    listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
+    recordPaymentMock.mockResolvedValue({ error: { code: 'RPC_UNAVAILABLE', message: 'Payment saving needs a database update. Your payment was not confirmed saved. Contact the Homi administrator before retrying.' } })
+    await renderFinancePage()
+    fireEvent.click(screen.getByRole('tab', { name: 'Payments' }))
+    await screen.findByText('Who owes whom')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Record payment' })[0]!)
+    const amount = await screen.findByLabelText('Amount (RM)')
+    fireEvent.change(amount, { target: { value: '25.00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Record payment' }))
+    expect(await screen.findByText(/Payment saving needs a database update/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount (RM)')).toHaveValue('25.00')
+    expect(screen.getByRole('button', { name: 'Record payment' })).toBeInTheDocument()
+    expect(recordPaymentMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows edit and delete controls only on the signed-in payer’s payment', async () => {
+    setReady()
+    listExpensesMock.mockResolvedValue({ expenses: [] })
+    listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
+    const payment = {
+      id: 'own-payment', householdId: 'house-1', obligationType: 'expense', obligationId: 'expense-1',
+      payerUserId: 'user-amy', recipientUserId: null, amountSen: 1000, paymentDate: '2026-12-07',
+      method: null, note: null, createdAt: '',
+    }
+    listPaymentsMock.mockResolvedValue({ payments: [
+      payment, { ...payment, id: 'other-payment', payerUserId: 'user-bob', amountSen: 2000 },
+    ] })
+    await renderFinancePage()
+    fireEvent.click(screen.getByRole('tab', { name: 'Payments' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View payment of RM 20.00' }))
+    expect(screen.getByRole('heading', { name: 'Payment details' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View payment of RM 10.00' }))
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
   })
 
   it('reloads data on a ready household switch using the same mounted page', async () => {
@@ -154,9 +278,11 @@ describe('FinancePage readiness gating (Phase A)', () => {
     listExpensesMock.mockResolvedValue({ expenses: [] })
     listPaymentsMock.mockResolvedValue({ payments: [] })
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
-    const { FinancePage } = await import('../features/finance/FinancePage')
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
     const view = render(<MemoryRouter><FinancePage /></MemoryRouter>)
-    expect(await screen.findByText('Nothing here yet')).toBeInTheDocument()
+    for (const emptyState of await screen.findAllByText('Nothing here yet')) {
+      expect(emptyState).toBeInTheDocument()
+    }
     expect(listExpensesMock).toHaveBeenLastCalledWith('house-1')
 
     householdState.activeHouseholdId = 'house-2'
@@ -172,6 +298,7 @@ describe('FinancePage readiness gating (Phase A)', () => {
     await waitFor(() => expect(listExpensesMock).toHaveBeenLastCalledWith('house-2'))
     expect(listPaymentsMock).toHaveBeenLastCalledWith('house-2')
     expect(listUtilityBillsMock).toHaveBeenLastCalledWith('house-2')
+    expect(listBudgetsMock).toHaveBeenLastCalledWith('house-2')
   })
 
   it('clears state on account switch (unauthenticated after being ready)', async () => {
@@ -179,8 +306,9 @@ describe('FinancePage readiness gating (Phase A)', () => {
     listExpensesMock.mockResolvedValue({ expenses: [] })
     listPaymentsMock.mockResolvedValue({ payments: [] })
     listUtilityBillsMock.mockResolvedValue({ bills: [] })
+    listBudgetsMock.mockResolvedValue({ budgets: [] })
     const view = await renderFinancePage()
-    await screen.findByText('Nothing here yet')
+    await screen.findAllByText('Nothing here yet')
 
     authState.currentUser = null
     householdState.status = 'unauthenticated'
@@ -212,6 +340,11 @@ describe('service error classification (Phase B)', () => {
     expect(classifyFinanceError(new Error('FINANCE_ALLOCATION_MISMATCH: allocations total 5 sen')).code).toBe('ALLOCATION_MISMATCH')
     expect(classifyFinanceError(new Error('FINANCE_OBLIGATION_NOT_FOUND: no such obligation')).code).toBe('OBLIGATION_NOT_FOUND')
     expect(classifyFinanceError(new Error('duplicate key value violates unique constraint')).code).toBe('DUPLICATE_PAYMENT')
+    expect(classifyFinanceError({ code: 'PGRST205', message: 'missing relation finance_expenses' }).message).toContain('Finance tables are not available')
+    expect(classifyFinanceError({ code: 'PGRST204', message: 'missing column' }).message).toContain('schema is out of date')
+    expect(classifyFinanceError({ code: 'PGRST202', message: 'no matching function' }).code).toBe('RPC_UNAVAILABLE')
+    expect(classifyFinanceError({ code: '42501', message: 'permission denied' }).code).toBe('PERMISSION_DENIED')
+    expect(classifyFinanceError({ message: 'Failed to fetch' }).code).toBe('NETWORK_ERROR')
   })
 
   it('preserves FinanceServiceFailure codes and maps unknown errors safely', () => {

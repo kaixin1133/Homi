@@ -3,7 +3,7 @@ import { Outlet } from 'react-router-dom'
 import { AppLayout, PublicLayout } from '../components/layout'
 import { ProtectedRoute } from './ProtectedRoute'
 import { HouseholdRequiredRoute } from './HouseholdRequiredRoute'
-import { FinancePage } from '../features/finance/FinancePage'
+import { FinanceReleaseGate } from '../features/finance/FinanceReleaseGate'
 import { ChoresPage } from '../pages/chores/ChoresPage'
 import { HouseholdPage } from '../features/household/HouseholdPage'
 import {
@@ -30,7 +30,7 @@ import {
  *
  * Prompt 06: /home is the Core-owned functional dashboard; /household/manage
  * is Core-owned household MEMBERSHIP administration. /household remains
- * Developer 04's household-resource module (placeholder until integration).
+ * Developer 04's integrated household-resource module.
  */
 export const routes: RouteObject[] = [
   // Vite eliminates this branch and its entire module graph in production.
@@ -67,7 +67,7 @@ export const routes: RouteObject[] = [
         ),
         children: [
           { path: '/home', element: <HomePage /> },
-          { path: '/finance', element: <FinancePage /> },
+          { path: '/finance', element: <FinanceReleaseGate /> },
           { path: '/chores', element: <ChoresPage /> },
           { path: '/household/*', element: <HouseholdPage /> },
           { path: '/household/manage', element: <HouseholdManagementPage /> },

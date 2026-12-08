@@ -64,6 +64,7 @@ describe('transactional Finance create services', () => {
   it('creates an expense and its allocations in one RPC', async () => {
     const result = await createExpense({
       householdId: 'house-1',
+      createdBy: 'user-a',
       paidByUserId: 'user-a',
       title: 'Groceries',
       description: null,
@@ -79,17 +80,20 @@ describe('transactional Finance create services', () => {
 
     expect('expense' in result && result.expense.id).toBe('expense-1')
     expect(rpcMock).toHaveBeenCalledWith('create_finance_expense', {
-      p_household_id: 'house-1',
-      p_paid_by_user_id: 'user-a',
-      p_title: 'Groceries',
-      p_description: null,
-      p_total_sen: 10000,
-      p_category: 'groceries',
-      p_expense_date: '2026-12-07',
-      p_due_date: null,
+      p_data: {
+        household_id: 'house-1',
+        created_by: 'user-a',
+        paid_by_user_id: 'user-a',
+        title: 'Groceries',
+        description: null,
+        total_sen: 10000,
+        category: 'groceries',
+        expense_date: '2026-12-07',
+        due_date: null,
+      },
       p_allocations: [
-        { userId: 'user-a', allocatedSen: 6000, method: 'custom' },
-        { userId: 'user-b', allocatedSen: 4000, method: 'custom' },
+        { user_id: 'user-a', allocated_sen: 6000, allocation_method: 'custom' },
+        { user_id: 'user-b', allocated_sen: 4000, allocation_method: 'custom' },
       ],
     })
   })
@@ -97,6 +101,7 @@ describe('transactional Finance create services', () => {
   it('creates a utility bill, participants and allocations in one RPC', async () => {
     const result = await createUtilityBill({
       householdId: 'house-1',
+      createdBy: 'user-a',
       utilityType: 'electricity',
       description: 'TNB',
       totalSen: 20000,
@@ -116,23 +121,26 @@ describe('transactional Finance create services', () => {
     })
 
     expect('bill' in result && result.bill.id).toBe('bill-1')
-    expect(rpcMock).toHaveBeenCalledWith('create_finance_utility_bill', {
-      p_household_id: 'house-1',
-      p_utility_type: 'electricity',
-      p_description: 'TNB',
-      p_total_sen: 20000,
-      p_period_start: '2026-12-01',
-      p_period_end: '2026-12-31',
-      p_issue_date: '2026-12-07',
-      p_due_date: null,
-      p_paid_by_user_id: 'user-a',
+    expect(rpcMock).toHaveBeenCalledWith('create_finance_bill', {
+      p_data: {
+        household_id: 'house-1',
+        created_by: 'user-a',
+        utility_type: 'electricity',
+        description: 'TNB',
+        total_sen: 20000,
+        period_start: '2026-12-01',
+        period_end: '2026-12-31',
+        issue_date: '2026-12-07',
+        due_date: null,
+        paid_by_user_id: 'user-a',
+      },
       p_participants: [
         { userId: 'user-a', occupancyDays: 31 },
         { userId: 'user-b', occupancyDays: 31 },
       ],
       p_allocations: [
-        { userId: 'user-a', allocatedSen: 10000, method: 'equal' },
-        { userId: 'user-b', allocatedSen: 10000, method: 'equal' },
+        { user_id: 'user-a', allocated_sen: 10000, allocation_method: 'equal' },
+        { user_id: 'user-b', allocated_sen: 10000, allocation_method: 'equal' },
       ],
     })
   })
@@ -141,6 +149,7 @@ describe('transactional Finance create services', () => {
     rpcMock.mockResolvedValueOnce({ data: null, error: { message: 'FINANCE_NOT_AUTHORISED: denied' } })
     const result = await createExpense({
       householdId: 'house-1',
+      createdBy: 'user-a',
       paidByUserId: 'user-a',
       title: 'Groceries',
       description: null,

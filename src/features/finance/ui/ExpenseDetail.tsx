@@ -45,7 +45,7 @@ export function ExpenseDetail({ expense, memberNames, onBack, onEdit, onDelete }
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-forest/60">Paid by</dt>
-            <dd>{nameOf(expense.paidByUserId)}</dd>
+            <dd>{expense.paidByUserId ? nameOf(expense.paidByUserId) : 'Not recorded in this schema'}</dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-forest/60">Expense date</dt>

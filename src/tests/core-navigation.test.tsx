@@ -120,16 +120,18 @@ describe('Core navigation integration (mocked Supabase)', () => {
     expect(router.state.location.pathname).toBe('/profile')
   })
 
-  it('keeps the existing feature routes rendering their placeholders', async () => {
+  it('renders the Finance gate, Chores page and Household Resources', async () => {
     seed()
-    for (const path of ['/finance', '/chores', '/household']) {
-      const router = await renderAt(path)
-      await waitFor(() => expect(router.state.location.pathname).toBe(path))
-    }    // /household is the real Household Resources page (recovery work),
-    // not a placeholder: it loads the household's resources and renders its
-    // own heading, distinct from Core's /household/manage administration.
-    await renderAt('/household')
-    expect(await screen.findAllByText(/household resources/i)).not.toHaveLength(0)
+    const router = await renderAt('/finance')
+    expect(await screen.findByRole('heading', { name: 'Finance is awaiting release validation' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('link', { name: 'Chores' })[0]!)
+    expect(router.state.location.pathname).toBe('/chores')
+    expect(await screen.findByText(/all caught up/i)).toBeInTheDocument()
+    await user.click(screen.getAllByRole('link', { name: 'Household' })[0]!)
+    expect(router.state.location.pathname).toBe('/household')
+    expect(await screen.findByRole('heading', { name: 'Household Resources' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /manage members/i })).toBeInTheDocument()
   })
 
   it('navigates between tabs without redirect loops', async () => {

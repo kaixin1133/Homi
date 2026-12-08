@@ -4,18 +4,21 @@
  * ExpenseSection: payment-derived status is never client-settable, allocation
  * reconciliation is validated before persistence, failures show errors.
  */
+import { Plus, Zap } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { EmptyState, LoadingIndicator } from '../../components/ui/Feedback'
-import { UtilityBillList, UtilityFilterBar, UtilityOverview } from './ui/UtilityBillViews'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { UtilityBillList, UtilityFilterBar } from './ui/UtilityBillViews'
+import { BillSummary } from './ui/BillSummary'
 import { UtilityBillForm } from './ui/UtilityBillForm'
 import { UtilityBillDetail, DeleteUtilityBillDialog } from './ui/UtilityBillDetail'
 import { validateUtilityBillDeletion, type UtilityBill, type UtilityBillStatus, type UtilityType, type CreateUtilityBillInput } from './utilityBills'
 import { toDomainBill, type FinanceMember } from './financeAdapters'
+import { formatDueLabel } from './ui/display'
 import { createUtilityBill, type UtilityBillRow } from './services/billBudgetService'
 import { deleteUtilityBill } from './services/updateService'
 import { updateUtilityBill } from './services/updateService'
-import { formatMYR } from '../../utils/currency'
 
 export interface BillSectionProps {
   householdId: string
@@ -25,6 +28,9 @@ export interface BillSectionProps {
   paymentsByBill: Map<string, number>
   onDataChanged: () => void
   onError: (message: string) => void
+  /** Fired when a scan detects a document of ANOTHER type: the parent
+   * switches sections so the user lands in the matching form. */
+  onScanSwitch?: (target: 'expense' | 'bills' | 'payments') => void
 }
 
 type Screen =
@@ -32,13 +38,14 @@ type Screen =
   | { name: 'form'; bill?: UtilityBill }
   | { name: 'detail'; bill: UtilityBill }
 
-export function BillSection({ householdId, userId, members, bills, paymentsByBill, onDataChanged, onError }: BillSectionProps) {
+export function BillSection({ householdId, userId, members, bills, paymentsByBill, onDataChanged, onError, onScanSwitch }: BillSectionProps) {
   const [screen, setScreen] = useState<Screen>({ name: 'list' })
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<UtilityBill | null>(null)
   const [typeFilter, setTypeFilter] = useState<UtilityType | 'all'>('all')
   const [statusFilter, setStatusFilter] = useState<UtilityBillStatus | 'all'>('all')
+  const [billSearch, setBillSearch] = useState('')
 
   const memberNames = useMemo(
     () => Object.fromEntries(members.map((m) => [m.userId, m.displayName])),
@@ -58,13 +65,20 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
   )
 
   const filtered = domainBills.filter(
-    (bill) => (typeFilter === 'all' || bill.utilityType === typeFilter) && (statusFilter === 'all' || bill.status === statusFilter),
+    (bill) =>
+      (typeFilter === 'all' || bill.utilityType === typeFilter) &&
+      (statusFilter === 'all' || bill.status === statusFilter) &&
+      (billSearch.trim() === '' ||
+        `${bill.description} ${bill.utilityType} ${bill.periodStart} ${bill.periodEnd}`
+          .toLowerCase()
+          .includes(billSearch.trim().toLowerCase())),
   )
 
   const handleCreate = async (input: CreateUtilityBillInput) => {
     setSaving(true)
     const result = await createUtilityBill({
       householdId,
+      createdBy: userId,
       utilityType: input.utilityType,
       description: input.description,
       totalSen: input.totalSen,
@@ -73,7 +87,7 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
       issueDate: input.issueDate,
       dueDate: input.dueDate ?? null,
       paidByUserId: input.paidByUserId,
-      participants: input.participants.map((p) => ({ userId: p.userId })),
+      participants: input.participants,
       allocations: input.allocation
         ? input.allocation.allocations.map((a) => ({
             userId: a.userId,
@@ -103,6 +117,7 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
       dueDate: input.dueDate ?? null,
       periodStart: input.periodStart,
       periodEnd: input.periodEnd,
+      participants: input.participants,
       ...(input.allocation
         ? {
             allocations: input.allocation.allocations.map((a) => ({
@@ -129,17 +144,37 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
     <div className="space-y-4">
       {screen.name === 'list' && (
         <>
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Utility bills</h2>
-            <Button onClick={() => setScreen({ name: 'form' })}>Add bill</Button>
-          </div>
+          <PageHeader
+            title="Utility bills" icon={Zap}
+            actions={<Button onClick={() => setScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Add bill</Button>}
+          />
           {notice && (
             <p role="status" className="rounded-control border border-[#A99A88]/40 bg-[#E9E1D4] px-4 py-2.5 text-sm text-forest">
               {notice}
             </p>
           )}
-          <UtilityOverview
-            bills={domainBills.map(({ paidSen, ...bill }) => ({ ...bill, paidSen } as unknown as UtilityBill))}
+          <BillSummary
+            bills={domainBills.map((bill) => ({
+              id: bill.id,
+              description: bill.description,
+              utilityType: bill.utilityType,
+              totalSen: bill.totalSen,
+              status: bill.status,
+              dueDate: bill.dueDate,
+              paidSen: bill.paidSen,
+            }))}
+            overdueChecker={(bill) => {
+              const label = bill.dueDate ? formatDueLabel(bill.dueDate, new Date()) : null
+              return label?.startsWith('Overdue') ?? false
+            }}
+          />
+          <input
+            type="search"
+            className="w-full min-h-touch rounded-control border border-[#A99A88]/55 bg-[#F7F4ED] px-3 text-sm"
+            placeholder="Search by provider, description or period…"
+            aria-label="Search utility bills"
+            value={billSearch}
+            onChange={(e) => setBillSearch(e.target.value)}
           />
           <UtilityFilterBar
             typeFilter={typeFilter}
@@ -154,9 +189,13 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
           />
           {filtered.length === 0 && (
             <EmptyState
-              title="No utility bills yet"
-              description="Add your first utility bill to start smart splitting."
-              action={<Button onClick={() => setScreen({ name: 'form' })}>Add bill</Button>}
+              title="No bills match"
+              description={
+                bills.length === 0
+                  ? 'Add your first utility bill to start smart splitting.'
+                  : 'No bills match the selected filters. Try clearing them.'
+              }
+              action={<Button onClick={() => setScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Add bill</Button>}
             />
           )}
         </>
@@ -168,6 +207,7 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
             members={financeMembers}
             householdId={householdId}
             currentUserId={userId}
+            onScanSwitch={onScanSwitch}
             bill={screen.bill}
             onSubmit={screen.bill ? handleUpdate : handleCreate}
             onCancel={() => setScreen({ name: 'list' })}
@@ -205,9 +245,6 @@ export function BillSection({ householdId, userId, members, bills, paymentsByBil
         </>
       )}
 
-      {bills.length === 0 && screen.name === 'list' && (
-        <p className="text-xs text-forest/60">Total outstanding: {formatMYR(0)}</p>
-      )}
     </div>
   )
 }

@@ -26,7 +26,7 @@ const read = (path: string) =>
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
 
-  it('contains the seven deployed Core and four proposed Finance migrations', () => {
+  it('contains the complete ordered Core, Finance, Chores and Resources migration inventory', () => {
     expect(files).toEqual([
       '00001_core_tables.sql',
       '00002_updated_at_triggers.sql',
@@ -39,6 +39,8 @@ describe('SQL migration files', () => {
       '00011_finance_utility_bills.sql',
       '00012_finance_payments.sql',
       '00013_finance_budgets_and_rpc.sql',
+      '00014_finance_transactional_edits.sql',
+      '00015_finance_integrity_repairs.sql',
       '00020_chores_schema.sql',
       '00021_chores_rpc_core.sql',
       '00022_chores_rpc_availability.sql',
@@ -115,6 +117,20 @@ describe('SQL migration files', () => {
     expect(sql).toContain('on conflict (id) do nothing')
   })
 })
+
+  it('declares payment idempotency, total guards, household constraints, and RPC-only payment writes in 00015', () => {
+    const sql = read('00015_finance_integrity_repairs.sql')
+    expect(sql).toContain('finance_payments_household_idempotency_key_uidx')
+    expect(sql).toContain('on conflict (household_id,idempotency_key) do nothing')
+    expect(sql).toContain('FINANCE_IDEMPOTENCY_KEY_REUSED')
+    expect(sql).toContain('finance_guard_paid_obligation_total')
+    expect(sql).toContain('FINANCE_TOTAL_BELOW_RECORDED_PAYMENTS')
+    expect(sql).toContain('finance_payment_expense_household_fk')
+    expect(sql).toContain('finance_payment_bill_household_fk')
+    expect(sql).toContain('revoke insert, update, delete on public.finance_payments from anon, authenticated')
+    expect(sql).toContain('grant execute on function public.record_finance_payment(text,uuid,integer,date,uuid,text,text,uuid) to authenticated')
+  })
+
 
 describe('seven-migration Core sequence simulation (fresh install)', () => {
   const coreFiles = [
@@ -624,7 +640,7 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
   }
   const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 
-  it('lists seven deployed Core and four proposed Finance migrations plus the bundle', () => {
+  it('lists all twenty migration sources plus the bundle', () => {
     const migrationEntries = manifest.files.filter((f) => f.path.startsWith('supabase/migrations/'))
     expect(migrationEntries.map((f) => f.path)).toEqual([
       'supabase/migrations/00001_core_tables.sql',
@@ -638,6 +654,8 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00011_finance_utility_bills.sql',
       'supabase/migrations/00012_finance_payments.sql',
       'supabase/migrations/00013_finance_budgets_and_rpc.sql',
+      'supabase/migrations/00014_finance_transactional_edits.sql',
+      'supabase/migrations/00015_finance_integrity_repairs.sql',
       'supabase/migrations/00020_chores_schema.sql',
       'supabase/migrations/00021_chores_rpc_core.sql',
       'supabase/migrations/00022_chores_rpc_availability.sql',

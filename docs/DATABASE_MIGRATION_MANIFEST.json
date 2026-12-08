@@ -6,13 +6,13 @@
     "supabase/migrations/00011_finance_utility_bills.sql",
     "supabase/migrations/00012_finance_payments.sql",
     "supabase/migrations/00013_finance_budgets_and_rpc.sql",
+    "supabase/migrations/00014_finance_transactional_edits.sql",
+    "supabase/migrations/00015_finance_integrity_repairs.sql",
     "supabase/migrations/00020_chores_schema.sql",
     "supabase/migrations/00021_chores_rpc_core.sql",
     "supabase/migrations/00022_chores_rpc_availability.sql",
     "supabase/migrations/00023_chores_archive.sql",
-    "supabase/migrations/00024_chores_exchange.sql",
-    "supabase/migrations/00030_household_resources.sql",
-    "supabase/migrations/00031_household_resource_actions.sql"
+    "supabase/migrations/00024_chores_exchange.sql"
   ],
   "files": [
     {
@@ -60,6 +60,14 @@
       "sha256": "e2b72b4d7ee06d69ed21c259ca1a06139e3471f8e105e27d38794fc702d10609"
     },
     {
+      "path": "supabase/migrations/00014_finance_transactional_edits.sql",
+      "sha256": "e1f4c15b8198b5e81c7110fd03b6870189cf8d5f10580a9313e5308bd2b9c50f"
+    },
+    {
+      "path": "supabase/migrations/00015_finance_integrity_repairs.sql",
+      "sha256": "80d477470dd2b29231cc2bfe64b2ca71b04321139cced686ca9dbb284cde5fec"
+    },
+    {
       "path": "supabase/migrations/00020_chores_schema.sql",
       "sha256": "01f428a7851a6cffb7ca7960b51bde0a3602765ba74a479f1203fd2b9f910c90"
     },
@@ -89,7 +97,16 @@
     },
     {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "5c54b08bb08f16449398f62a5e498642c3819d07f0116fd7ccf6c54ca8040e9b"
+      "sha256": "9742b904493d281bf70a0de0923c4959c74279d6701e78ca3064ff3c70252ebb"
     }
-  ]
+  ],
+  "hostedResourcesDeployment": {
+    "version": "20261208004056",
+    "name": "homi_household_resources_00030_00031",
+    "sources": [
+      "supabase/migrations/00030_household_resources.sql",
+      "supabase/migrations/00031_household_resource_actions.sql"
+    ],
+    "historyReconciled": false
+  }
 }

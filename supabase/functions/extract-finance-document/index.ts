@@ -563,14 +563,6 @@ const aiHeaders: Record<string, string> =
     return json(req, {
       success: true,
       mode: body.mode,
-      _debug_shape: {
-        top_keys: Object.keys(parsed).slice(0, 10),
-        dt_typeof: typeof parsed.document_type,
-        dt_value: typeof parsed.document_type === 'string' ? parsed.document_type : JSON.stringify(parsed.document_type)?.slice(0, 60),
-        nested_keys: detectedType !== 'unknown' && parsed[detectedType] && typeof parsed[detectedType] === 'object'
-          ? Object.keys(parsed[detectedType] as Record<string, unknown>).slice(0, 10)
-          : null,
-      },
       detected_document_type: detectedType,
       detection_confidence: detectionConfidence,
       extraction_status: detectedType === 'unknown' ? 'failed' : missingFields.length === 0 ? 'success' : 'partial',

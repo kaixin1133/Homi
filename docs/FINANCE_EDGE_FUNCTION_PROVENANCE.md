@@ -32,3 +32,8 @@ At capture time, Supabase reported a critical Edge Function 5xx-rate alert. Logs
 4. Add/update Edge Function tests and CI coverage.
 5. Update the stale proposal comment.
 6. Deploy only after independent review and explicit approval.
+
+
+## Integration source reconciliation
+
+The exact version-25 snapshot remains available in Git at commit `9ea7417bab991c6fb93426a08bec3181e13367b3`, path `supabase/functions/extract-finance-document/index.ts`, blob `45ddc7f65404999b9991998bcdd38f3a1c358e41`. The Finance integration candidate retains the proposed removal of `_debug_shape`; no live Edge Function change was made. Key-presence/length logging, real-provider acceptance and any deployment remain separate review items.

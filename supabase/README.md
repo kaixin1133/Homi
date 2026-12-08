@@ -190,3 +190,15 @@ Common error families: authentication 28000, permission 42501, invalid input/exp
 ## Chores hosted deployment and acceptance
 
 Migrations 00020–00024 remain **not deployed** and require Developer 01's explicit approval. Do not replay the fresh-install bundle on the existing project. Before any authorised deployment, follow [the Chores deployment and real-account acceptance plan](../docs/CHORES_SUPABASE_DEPLOYMENT_AND_REAL_ACCOUNT_ACCEPTANCE.md). After the five migrations are deployed in order, run the read-only [Chores post-deployment verification script](chores_post_deployment_verify.sql) in Supabase SQL Editor. It verifies catalogue objects, RLS policies, effective client privileges, RPC signatures and triggers; it does not replace authenticated real-account acceptance.
+
+
+## PR #24 Finance integration candidate — NOT DEPLOYED
+
+00013 is preserved byte-for-byte from main. 00014/00015 and payment-upgrade scripts remain unapproved proposals. Do not replay the fresh-install bundle on an existing project. Production Finance is gated; schema/RPC/grant reconciliation and Smart Scan development acceptance remain outstanding. No Edge Function deployment or production activation is authorised.
+
+Migrations 00010–00015 define the Finance schema and repair proposals. Migration 00015 adds transactional expense and bill creation, atomic payment edit and delete, and allocation metadata. Payment recording requires an obligation participant acting as themselves. Only the original payer can edit or delete a payment. Finance functions defined in 00014–00015 use a fixed `pg_catalog, pg_temp` search path and schema-qualified application objects. The fresh-install bundle is for empty databases only. See [Finance integration verification](../docs/FINANCE_CONFLICT_RESOLUTION.md) for local results and the hosted acceptance boundary.
+
+
+## Combined Finance integration — 8 December 2026
+
+Merged the latest main source tree into the verified Finance candidate, preserving Google sign-in, Household Resources, the warm theme, all predecessor migration blobs and the Finance production gate. The hosted Resources migrations were deployed together as `20261208004056_homi_household_resources_00030_00031`; 11 RLS-enabled tables, 11 policies and both RPC grants were verified. Do not replay them. Historical migration reconciliation remains outstanding. No hosted changes are part of this integration. Combined CI and disposable database verification remain pending; previous test counts are historical.

@@ -13,18 +13,18 @@
  *   validateAllocations before persistence, and by the DB deferred trigger).
  * - Failed persistence shows the error state — never a false success.
  */
+import { Plus, Receipt } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Button } from '../../components/ui/Button'
-import { Card } from '../../components/ui/Card'
-import { EmptyState, LoadingIndicator } from '../../components/ui/Feedback'
-import { ExpenseList } from './ui/ExpenseList'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { LoadingIndicator } from '../../components/ui/Feedback'
+import { ExpenseBrowser } from './ui/ExpenseBrowser'
 import { ExpenseForm } from './ui/ExpenseForm'
 import { ExpenseDetail, DeleteExpenseDialog } from './ui/ExpenseDetail'
 import { validateUpdateExpenseInput, type Expense, type CreateExpenseInput } from './expenses'
 import { toDomainExpense, type FinanceMember } from './financeAdapters'
 import { createExpense, deleteExpense, type ExpenseRow, type ExpenseAllocationRow } from './services/expenseService'
 import { updateExpense } from './services/updateService'
-import { formatMYR } from '../../utils/currency'
 
 export type ExpenseWithAllocations = ExpenseRow & { allocations: ExpenseAllocationRow[] }
 
@@ -37,6 +37,9 @@ export interface ExpenseSectionProps {
   /** Refresh callback issued after any successful persistence. */
   onDataChanged: () => void
   onError: (message: string) => void
+  /** Fired when a scan detects a document of ANOTHER type: the parent
+   * switches sections so the user lands in the matching form. */
+  onScanSwitch?: (target: 'expense' | 'bills' | 'payments') => void
 }
 
 type Screen =
@@ -44,7 +47,7 @@ type Screen =
   | { name: 'form'; expense?: Expense }
   | { name: 'detail'; expense: Expense }
 
-export function ExpenseSection({ householdId, userId, members, expenses, paymentsByExpense, onDataChanged, onError }: ExpenseSectionProps) {
+export function ExpenseSection({ householdId, userId, members, expenses, paymentsByExpense, onDataChanged, onError, onScanSwitch }: ExpenseSectionProps) {
   const [screen, setScreen] = useState<Screen>({ name: 'list' })
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -77,6 +80,7 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
     setSaving(true)
     const result = await createExpense({
       householdId,
+      createdBy: userId,
       paidByUserId: input.paidByUserId,
       title: input.description,
       description: null,
@@ -113,6 +117,7 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
       category: input.category,
       expenseDate: input.expenseDate,
       dueDate: input.dueDate ?? null,
+      paidByUserId: input.paidByUserId,
       ...(input.allocation
         ? {
             totalSen: input.totalSen,
@@ -151,6 +156,7 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
           householdId={householdId}
           currentUserId={userId}
           expense={screen.expense}
+          onScanSwitch={onScanSwitch}
           onSubmit={screen.expense ? handleUpdate : handleCreate}
           onCancel={() => setScreen({ name: 'list' })}
         />
@@ -178,37 +184,28 @@ export function ExpenseSection({ householdId, userId, members, expenses, payment
             setDeleting(null)
           }}
         />
-        <Card title="Record a payment">
-          <p className="text-sm text-forest/70">
-            Use the Payments section to record payments toward this expense. Status here updates automatically from
-            recorded payments.
-          </p>
-        </Card>
       </div>
     )
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Expenses</h2>
-        <Button onClick={() => setScreen({ name: 'form' })}>Add expense</Button>
-      </div>
+      <PageHeader
+        title="Expenses" icon={Receipt}
+        actions={<Button onClick={() => setScreen({ name: 'form' })}><Plus size={16} aria-hidden="true" /> Add expense</Button>}
+      />
       {notice && (
         <p role="status" className="rounded-control border border-[#A99A88]/40 bg-[#E9E1D4] px-4 py-2.5 text-sm text-forest">
           {notice}
         </p>
       )}
-      {domainExpenses.length === 0 ? (
-        <EmptyState
-          title="No expenses yet"
-          description="Add your first household expense to start tracking shared costs."
-          action={<Button onClick={() => setScreen({ name: 'form' })}>Add expense</Button>}
-        />
-      ) : (
-        <ExpenseList expenses={domainExpenses} memberNames={memberNames} onSelect={(expense) => setScreen({ name: 'detail', expense })} />
-      )}
-      <p className="text-xs text-forest/60">Total obligations: {formatMYR(domainExpenses.reduce((acc, e) => acc + e.totalSen, 0))}</p>
+      <ExpenseBrowser
+        expenses={domainExpenses}
+        memberNames={memberNames}
+        paidByExpense={paymentsByExpense}
+        onSelect={(expense) => setScreen({ name: 'detail', expense })}
+        onAdd={() => setScreen({ name: 'form' })}
+      />
     </div>
   )
 }

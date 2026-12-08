@@ -1,10 +1,9 @@
-import { Card, EmptyState, PageHeader, StatusIndicator } from '../components/ui'
+import { Card, EmptyState, PageHeader } from '../components/ui'
 
 /**
- * Development-only placeholder for a protected tab page (Home, Finance,
- * Chores, Household, Profile). Each of these modules will be implemented
- * in subsequent prompts; this placeholder exists only so the navigation
- * shell is functional and clearly labelled as not-yet-implemented.
+ * Placeholder for a protected tab page that is not implemented yet (Home,
+ * Chores, Household). Shows a calm, user-facing empty state — no internal
+ * development jargon.
  */
 export function ModulePlaceholderPage({ module }: { module: string }) {
   return (
@@ -12,20 +11,13 @@ export function ModulePlaceholderPage({ module }: { module: string }) {
       <PageHeader title={module} />
       <div className="space-y-4">
         <Card>
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-forest">{module} module</p>
-              <StatusIndicator tone="warning">Not implemented yet</StatusIndicator>
-            </div>
-            <p className="text-sm text-forest/60">
-              This section is a development placeholder. The {module.toLowerCase()} module will be
-              implemented in a later development stage.
-            </p>
-          </div>
+          <p className="text-sm text-forest/70">
+            {module} is coming soon. Use the navigation to access the features currently available.
+          </p>
         </Card>
         <EmptyState
           title="Nothing here yet"
-          description="Content for this module has not been implemented."
+          description={`This area will fill in as ${module.toLowerCase()} features arrive.`}
         />
       </div>
     </>

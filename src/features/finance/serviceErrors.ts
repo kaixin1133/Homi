@@ -16,6 +16,11 @@ export type FinanceServiceErrorCode =
   | 'INVALID_AMOUNT'
   | 'INVALID_INPUT'
   | 'NETWORK_ERROR'
+  | 'RPC_UNAVAILABLE'
+  | 'PERMISSION_DENIED'
+  | 'DUPLICATE_REQUEST'
+  | 'RATE_LIMITED'
+  | 'INVALID_RPC_RESPONSE'
   | 'UNKNOWN'
 
 export interface FinanceServiceError {
@@ -50,6 +55,35 @@ export function classifyFinanceError(error: unknown): FinanceServiceError {
       : typeof error === 'object' && error !== null && 'message' in error
         ? String((error as { message: unknown }).message)
         : String(error)
+  const errorCode = typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code: unknown }).code)
+    : ''
+
+  if (errorCode === 'PGRST202') {
+    return { code: 'RPC_UNAVAILABLE', message: 'Saving is unavailable because a required database function is missing. Your record was not saved.' }
+  }
+  if (errorCode === 'INVALID_RPC_RESPONSE') {
+    return { code: 'INVALID_RPC_RESPONSE', message: 'Supabase did not confirm the payment result. Refresh Payments before retrying; your form is still available.' }
+  }
+  if (errorCode === '42501' || /row-level security|permission denied/i.test(raw)) {
+    return { code: 'PERMISSION_DENIED', message: 'Supabase rejected this payment request. Confirm that you are still a member of this household and contact the administrator if the problem continues.' }
+  }
+  if (errorCode === '23505') {
+    return { code: 'DUPLICATE_REQUEST', message: 'The database rejected this as a duplicate payment request. Refresh Payments to confirm the saved records before trying again.' }
+  }
+  if (errorCode === 'PGRST301' || /failed to fetch|network|timeout|timed out/i.test(raw)) {
+    return { code: 'NETWORK_ERROR', message: 'Could not confirm the payment with Supabase. Check Payments before retrying; the form remains available.' }
+  }
+
+  // Finance tables are feature proposals until migrations 00010+ are applied.
+  // Surface PostgREST's missing-relation codes so a schema setup issue does
+  // not look like an unexplained save failure.
+  if (errorCode === 'PGRST205' || errorCode === '42P01') {
+    return { code: 'UNKNOWN', message: 'Finance tables are not available in this Supabase project yet. Apply the reviewed Finance migrations to a development project, then reload.' }
+  }
+  if (errorCode === 'PGRST204' || errorCode === '42703') {
+    return { code: 'UNKNOWN', message: 'The Finance database schema is out of date for this app version. Update the development schema, then reload.' }
+  }
 
   if (raw.includes('FINANCE_ALLOCATION_MISMATCH') || raw.includes('FINANCE_BILL_ALLOCATION_MISMATCH')) {
     return { code: 'ALLOCATION_MISMATCH', message: 'Allocated amounts must add up exactly to the obligation total.' }
@@ -63,14 +97,11 @@ export function classifyFinanceError(error: unknown): FinanceServiceError {
   if (raw.includes('FINANCE_INVALID_AMOUNT') || raw.includes('FINANCE_INVALID_TYPE')) {
     return { code: 'INVALID_AMOUNT', message: 'That payment amount or type is not valid.' }
   }
-  if (raw.includes('FINANCE_NOT_AUTHORISED') || raw.includes('row-level security') || raw.includes('42501')) {
+  if (raw.includes('FINANCE_NOT_AUTHORISED')) {
     return { code: 'NOT_AUTHORISED', message: 'You are not a member of this household.' }
   }
   if (raw.includes('FINANCE_OBLIGATION_NOT_FOUND') || raw.includes('P0002')) {
     return { code: 'OBLIGATION_NOT_FOUND', message: 'That record no longer exists.' }
-  }
-  if (raw.includes('Failed to fetch') || raw.includes('network')) {
-    return { code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' }
   }
   return { code: 'UNKNOWN', message: 'Something went wrong saving your finance data. Please try again.' }
 }
