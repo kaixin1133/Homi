@@ -44,6 +44,8 @@ describe('SQL migration files', () => {
       '00022_chores_rpc_availability.sql',
       '00023_chores_archive.sql',
       '00024_chores_exchange.sql',
+      '00030_household_resources.sql',
+      '00031_household_resource_actions.sql',
     ])
   })
 
@@ -641,6 +643,8 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00022_chores_rpc_availability.sql',
       'supabase/migrations/00023_chores_archive.sql',
       'supabase/migrations/00024_chores_exchange.sql',
+      'supabase/migrations/00030_household_resources.sql',
+      'supabase/migrations/00031_household_resource_actions.sql',
     ])
     expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
   })

@@ -555,3 +555,58 @@ Await the next implementation prompt (expected: Module 01 — Authentication and
 ## Standalone development preview candidate — 2026-12-05
 
 Adds only DEV-gated /dev, /dev/finance, /dev/chores and /dev/household with labelled placeholders. Authentication remains unimplemented and ProtectedRoute unchanged. See docs/DEV_PREVIEWS.md and docs/TEAM_DEVELOPMENT_RULES.md. No database recovery files, database types, dependency/configuration updates or live credentials are included. Existing project foundation is preserved. Standalone verification PASS: npm ci using unchanged origin/main package and lockfile; lint; typecheck; 44 tests in six files (38 foundation + 6 preview); production build; production preview module exclusion; git diff --check. Exactly 14 allowlisted files changed. No .env, supabase or src/types directory copied. This remains an uncommitted release candidate based on cached origin/main; refresh/rebase/revalidate before release.
+
+## Google OAuth + Household Resources recovery completion — 2026-12-07 (ILMUcode continuation)
+
+Branch `fix/recover-google-household` (checkpoint `a81f97c`, merge `5dced4d`). Continuation of the Codex recovery task after its usage limit. Nothing was reset, rebased, force-pushed, merged or pushed; the two recovery patch files (`google-login-recovery.patch`, `household-recovery.patch`) remain untouched in the workspace root; migrations 00020–00024 are unchanged (verified: no diff under `supabase/migrations/0002*.sql`).
+
+Completed in this session:
+
+- **SQL security review of 00030/00031 (historical report, classification corrected):** RLS/member-read policy/EXECUTE grants match the Core contract; fixed search_path, household locking and server actor identity remain. The earlier report incorrectly called the rule.acknowledge early return a defect. Developer 01 confirmed that replay intentionally returns the existing identity without creating an acknowledgement or history row. The early return is preserved; regression tests assert the first write and replay counts. No change to generate duplicate history is approved.
+- **Migration manifest completed:** `docs/DATABASE_MIGRATION_MANIFEST.json` now lists 19 files — 00030/00031 added to both `notDeployed` and `files` with LF-normalised SHA-256 hashes, and the regenerated 18-migration bundle hash updated. All 19 entries verified against the working tree (00007 matches over raw bytes because it contains one CRLF line; that is the pre-existing convention for it, not a regression).
+- **Documentation completed:** `supabase/README.md` gained a "Household Resources migrations 00030–00031" section (contents, NOT-deployed status, the unresolved review finding, deployment guidance, manifest note).
+- **Bundle regeneration re-verified:** `node scripts/build-database-bundle.mjs` → "Database bundle verified: 18 migrations", matching the pre-existing uncommitted `deploy_fresh_database.sql` modification from the recovery work.
+
+Verification results are recorded below after execution. No hosted Supabase operation, migration deployment, commit, push or merge was performed.
+
+### Recovery verification results (ILMUcode, 2026-12-07)
+
+Executed, with actual outcomes:
+
+| Check | Result |
+|---|---|
+| ESLint | **PASS** (exit 0, no output) |
+| Typecheck (`tsc -b`) | **PASS** (exit 0) |
+| Full unit suite | **737/742 pass**, 2 test files updated for the recovery's own changes (see below); 2 remaining failures are the byte-level integrity tests that compare the manifest/bundle against the **HEAD** blob — they pass once the recovery bundle+manifest are committed; the semantic diff confirmed it contains exactly the 00030/00031 additions and nothing else |
+| Test updates | `src/tests/migrations.test.ts`: added 00030/00031 to both hard-coded migration lists (16→18 files). `src/tests/core-navigation.test.tsx`: the `/household` assertion now expects the real "Household Resources" page instead of the removed ModulePlaceholder text. `src/tests/auth-harness.ts`: mock gained a `household_resource_snapshot` RPC returning an empty valid snapshot for members |
+| Local PostgreSQL validation (`scripts/validate-postgresql.mjs`, PostgreSQL 17.12, disposable cluster) | **FULL PASS** — 18/18 migrations applied individually, both databases passed catalogue + Core/Chores/Exchange behavioural scripts (B01–B22), all Core races, all six Chores races, all Exchange races R01–R17, schema-dump equality between individual and bundle databases. The previously recorded `homi-chores-assignment-before-departure` barrier failure did **not** reproduce — it was a timing flake, not a code defect |
+| Household Resources behavioural tests (`supabase/tests/household_resources_behavioral_tests.sql`) | **PASS** — executed on a separate disposable cluster (bootstrap + all 18 migrations + the script): all permission, transition, idempotency, isolation and RLS assertions passed; fixtures rolled back; cluster stopped and removed |
+| Production build | **PASS** (2.92s, large-chunk warning retained as before) |
+| Preview exclusion | **PASS** (production chunks exclude `/src/dev/`) |
+| `git diff --check` | **PASS** (no whitespace errors) |
+| Bundle regeneration | "Database bundle verified: 18 migrations" |
+
+Not executed / not applicable: hosted Supabase deployment (prohibited), live Google OAuth consent (provider disabled in the dashboard; documented in docs/GOOGLE_SIGN_IN_SETUP.md), Playwright e2e (no tests exist).
+
+### Developer 01 final corrective verification — 2026-12-07 (ILMUcode)
+
+1. **rule.acknowledge idempotency — confirmed intended, kept, now regression-tested.** The early return stays. A behavioural test now asserts a repeated acknowledgement creates neither a duplicate acknowledgement row nor a duplicate activity-history entry (exactly one `rule.acknowledge` history row per actor+entity across replays). The README's "known finding" is reworded as a confirmed design note.
+
+### Developer 01 final corrective verification results — 2026-12-07 (ILMUcode)
+
+2. **Test-count discrepancy (1227 vs 742) — root-caused, no tests lost.** Test-file inventory: origin/main (d0ef1d6) has 68 files; this branch has 70 (main + google-signin + household-resources). Nothing removed or overwritten; vitest config, package scripts, dependency versions identical between main and this branch. The 742 figure came from worker starvation: 21 test files failed to start ("Timeout waiting for worker to respond" under default parallelism on this Windows machine), so only 49/70 files executed. `npx vitest list` discovers 70 files / 1176+ tests; `npx vitest run --maxWorkers=2` executes all 70 files / 1240 tests with 0 worker failures. Two confirmation runs: 1234/1240 then 1238/1240 — the only stable failures are the two HEAD-blob integrity tests that gate the uncommitted bundle/manifest (both pass after commit). The intermittently failing auth-pages/chores-integration tests pass in isolation and are inter-file timing flakiness, not recovery regressions. Developer 03's 1227/1227 on the same code base ran with all workers alive (different machine/OS); the small count difference (1240 vs 1227) is the recovery's 2 new test files (13 tests) plus it.each manifest expansion.
+3. **Household SQL review completed — findings reported, no SQL modified:** (A1) insufficient-stock at borrow/fulfill fails closed via the 00030 CHECK constraints but surfaces raw 23514 errors instead of domain errors — proposed explicit INSUFFICIENT_STOCK/INSUFFICIENT_QUANTITY guards; (A2) member.recover's borrowed→returned ledger re-credit is intended administrative recovery, not a physical-return claim; (A3) facility.availability does not touch existing bookings and booking.update re-rejects unavailable facilities (inconsistency to decide); (A4) purchased→needed clears purchase attribution (schema CHECK forces it; history-retention design question); (A5) cross-household isolation and concurrency verified sound (households row lock + composite FKs + behavioural coverage).
+4. **Validator integration:** `scripts/validate-postgresql.mjs` now runs `supabase/tests/household_resources_behavioral_tests.sql` on both databases (after the existing scripts; nothing weakened). Full run: 93 PASS lines, both databases, schema-dump equality. Disposable cluster only.
+5. **Publication prepared, not executed:** explicit allowlist staged-file list produced (see report); both patch files remain untracked and unstaged. The 2 HEAD-blob failures require the recovery bundle+manifest to be COMMITTED before they pass — a local checkpoint commit is therefore required before final verification can be all-green, but no commit was made pending Developer 01 approval.
+
+Final verification battery (executed): lint PASS; typecheck PASS; build PASS; preview exclusion PASS; PostgreSQL validation FULL PASS (with Resources behavioural tests integrated); household behavioural tests PASS; manifest 19/19 verified; bundle "18 migrations" consistent; git diff --check PASS; full suite 1238/1240 (2 = uncommitted-bundle gate only).
+
+### Recovery finalisation - 8 December 2026 (supersedes pending acceptance, preserves historical results)
+
+- Preserved ILMUcode work in checkpoint `68fa552`; merged main `837b223` without conflicts, then merged the newly discovered Chores preparation-only main commit `91addd094a6118659143d4772418aefac2aae379` without conflicts. Existing Git history and both untracked recovery patches are retained.
+- A1-A5 completed: explicit locked insufficient-stock guards and safe feedback; departed loans require evidence-backed administrative returned/lost reconciliation and are never automatically restocked; unavailable facilities retain bookings and allow cancellation while blocking create/reschedule; reopening shopping preserves previous purchase attribution in immutable activity; acknowledgement replay preserves the original acknowledgement and exact history row with no extra entry.
+- Newly executed complete app suite: **1,286/1,286 PASS across 71 files**, zero failed/pending, using `npm run test -- --maxWorkers=2` with external JSON reporting. All 69 latest-main test files remain, with two recovery test files added. Discovery entries and parameter-expanded runtime assertions are distinct; migration tests are not separate files.
+- Lint, typecheck, production build, production-preview exclusion, 18-migration bundle check and whitespace check: **PASS**. Committed manifest hashes: **19/19 PASS**. Migrations 00001-00024, Chores source/adapter selector, Core providers, shared database types and dependencies remain unchanged against main.
+- Two complete local PostgreSQL 17.12 runs: **PASS**, including Resources behaviour on both individual-migration and bundle databases, all existing Core/Chores/Exchange concurrency races and matching schema dumps. The second includes the exact acknowledgement-history replay and departed-member ordinary-return bypass assertions. Both clusters stopped and their disposable run directories were removed.
+- Resources 00030/00031 remain **NOT DEPLOYED**. No hosted write, Google consent flow, adapter activation, migration-history repair or real-account Resources acceptance was executed. The earlier A2 administrative auto-restock interpretation is superseded by the explicit physical-recovery policy above; historical records are not evidence of current acceptance.
+- Publication **BLOCKED**: this runtime's Git credential helper fails and GitHub CLI returns HTTP 401 / invalid saved token. Recovery commits remain local; no push, draft PR or merge has occurred. See [final recovery verification](docs/CORE_RECOVERY_FINAL_VERIFICATION.md) for scope, hashes, evidence and limitations.

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, TextInput, Card } from '../components/ui'
 import { useAuth } from '../auth'
+import { GoogleSignInButton } from '../auth/GoogleSignInButton'
 import { validateEmail, validatePassword } from '../auth/auth.service'
 
 /**
@@ -101,6 +102,7 @@ export function RegisterPage() {
           Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file — see .env.example.
         </p>
       )}
+      <GoogleSignInButton disabled={submitting || configMissing} />
       <form className="space-y-4" onSubmit={handleSubmit} noValidate>
         <TextInput
           label="Full name"
