@@ -127,6 +127,12 @@
       "name": "homi_finance_payment_rpc_reconciliation",
       "source": "supabase/migrations/00015_finance_integrity_repairs.sql",
       "scope": "Three payment RPC definitions only; CREATE OR REPLACE retained existing signatures."
+    },
+    {
+      "version": "20261208011808",
+      "name": "homi_finance_edit_rpc_and_search_path_hardening",
+      "source": "supabase/migrations/00014_finance_transactional_edits.sql",
+      "scope": "Two edit RPC definitions and fixed search paths for eleven previously unhardened Finance functions; no historical replay."
     }
   ]
 }
