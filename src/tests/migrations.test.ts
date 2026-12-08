@@ -26,7 +26,7 @@ const read = (path: string) =>
 describe('SQL migration files', () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))
 
-  it('contains the seven deployed Core and four proposed Finance migrations', () => {
+  it('contains the complete ordered Core, Finance, Chores and Resources migration inventory', () => {
     expect(files).toEqual([
       '00001_core_tables.sql',
       '00002_updated_at_triggers.sql',
@@ -46,6 +46,8 @@ describe('SQL migration files', () => {
       '00022_chores_rpc_availability.sql',
       '00023_chores_archive.sql',
       '00024_chores_exchange.sql',
+      '00030_household_resources.sql',
+      '00031_household_resource_actions.sql',
     ])
   })
 
@@ -638,7 +640,7 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
   }
   const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 
-  it('lists seven deployed Core and four proposed Finance migrations plus the bundle', () => {
+  it('lists all twenty migration sources plus the bundle', () => {
     const migrationEntries = manifest.files.filter((f) => f.path.startsWith('supabase/migrations/'))
     expect(migrationEntries.map((f) => f.path)).toEqual([
       'supabase/migrations/00001_core_tables.sql',
@@ -659,6 +661,8 @@ describe('migration byte-level integrity (manifest, checkout-independent)', () =
       'supabase/migrations/00022_chores_rpc_availability.sql',
       'supabase/migrations/00023_chores_archive.sql',
       'supabase/migrations/00024_chores_exchange.sql',
+      'supabase/migrations/00030_household_resources.sql',
+      'supabase/migrations/00031_household_resource_actions.sql',
     ])
     expect(manifest.files.some((f) => f.path === 'supabase/deploy_fresh_database.sql')).toBe(true)
   })

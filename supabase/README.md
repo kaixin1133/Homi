@@ -1,5 +1,9 @@
 # Homi database foundation — final deployed core
 
+## Resources recovery acceptance (8 December 2026)
+
+Local, NOT DEPLOYED migrations 00030/00031 include explicit insufficient-stock errors; admin-only physical return/loss reconciliation after departure; retained bookings during facility downtime; immutable previous purchase attribution on reopening; and idempotent rule acknowledgement with no replay history. These corrections do not change 00001–00024. See [the final recovery verification](../docs/CORE_RECOVERY_FINAL_VERIFICATION.md). Never replay the fresh bundle on an existing hosted database. Production adapter activation and hosted migration deployment remain separately gated.
+
 Seven initial migrations were manually deployed and subsequently exercised by genuine A/B/C sequential Supabase sessions. **Never replay the initial migrations or generated fresh-install bundle on the intended project.** Applied SQL is immutable; current source hashes are in [the manifest](../docs/DATABASE_MIGRATION_MANIFEST.json). This document describes the final cumulative result through 00007, not intermediate historical grants in 00003/00005.
 
 ## Schema and identities
@@ -84,6 +88,21 @@ Key rules:
 
 **Local evidence:** `supabase/tests/chores_behavioral_tests.sql` and `supabase/tests/chores_exchange_behavioral_tests.sql` (cases B01–B22) run after `tests/local_bootstrap.sql` and all migrations on a disposable database, and roll back. They are single-session. `scripts/validate-postgresql.mjs` also runs six multi-session Chores races (assignment/departure, assignment/availability approval and completion/archive, each in both lock orders) and the Chore Exchange races R01–R17. The validator runs on Windows and macOS: it finds PostgreSQL through `HOMI_PG_BIN` or `PATH`, and creates its disposable cluster under the OS temporary directory (`HOMI_PG_TMP` overrides). Developer 03 ran it on 2026-12-07 with PostgreSQL 17.12 on macOS, and it passed for both the individual migrations and the bundle, including schema-dump equality. This is local evidence only; nothing was run on Supabase.
 
+## Household Resources migrations 00030–00031 — authored for recovery, NOT deployed
+
+Developer 04's Household Resources module, recovered by Developer 01 on the `fix/recover-google-household` branch. **Neither file has been executed on Supabase, and neither is authorised for deployment.** 00025–00029 remain reserved. Migrations 00020–00024 above are untouched by this work.
+
+| File | Contents |
+|---|---|
+| `00030_household_resources.sql` | Eleven household-scoped tables (household_items, item_requests, household_issues, household_resource_activity, shopping_lists, shopping_items, household_facilities, facility_bookings, household_rules, household_rule_revisions, household_rule_acknowledgements) with composite household FKs, CHECK constraints, RLS enabled, member-only SELECT policy, all client writes revoked, `updated_at` triggers, and a partial unique index for active booking slots. |
+| `00031_household_resource_actions.sql` | `household_resource_action(uuid,text,jsonb)` SECURITY DEFINER with `search_path=''`: one closed action vocabulary across items/requests/issues/shopping/facilities/bookings/rules plus `member.recover` departure cleanup; caller membership check with a `for update` household lock; stale-version (`expectedUpdatedAt`) guards; server-side actor identity; sanitised minimal activity history. Also `household_resource_snapshot(uuid)` security-invoker aggregate read. EXECUTE revoked then granted to `authenticated` only. |
+
+Design note on `rule.acknowledge` (2026-12-07, confirmed intended by Developer 01): the idempotent-replay path returns early, so a repeated acknowledgement neither duplicates the acknowledgement row nor writes a duplicate activity-history entry. This is deliberate — duplicate requests must not create misleading history. A behavioural regression test asserts exactly one acknowledgement row and one history entry per (actor, action, entity) across replays. Design context: `docs/HOUSEHOLD_RESOURCES_INTEGRATION.md`.
+
+**For a future authorised deployment on the existing project,** apply only 00030–00031 (after 00020–00024 if those are deployed first), in order, never the fresh-install bundle. The bundle was regenerated to include them (18 migrations) for fresh-install and local testing only. `supabase/tests/household_resources_behavioral_tests.sql` provides local behavioural coverage on a disposable database.
+
+Manifest hashes for 00030/00031 and the regenerated bundle are recorded in [the manifest](../docs/DATABASE_MIGRATION_MANIFEST.json) as not deployed. 00007 is hashed over raw bytes (it contains one CRLF line); all other entries are LF-normalised.
+
 ## Schema and identities
 
 | Resource | Purpose and integrity |
@@ -143,3 +162,8 @@ Migrations 00020–00024 remain **not deployed** and require Developer 01's expl
 00013 is preserved byte-for-byte from main. 00014/00015 and payment-upgrade scripts remain unapproved proposals. Do not replay the fresh-install bundle on an existing project. Production Finance is gated; schema/RPC/grant reconciliation and Smart Scan development acceptance remain outstanding. No Edge Function deployment or production activation is authorised.
 
 Migrations 00010–00015 define the Finance schema and repair proposals. Migration 00015 adds transactional expense and bill creation, atomic payment edit and delete, and allocation metadata. Payment recording requires an obligation participant acting as themselves. Only the original payer can edit or delete a payment. Finance functions defined in 00014–00015 use a fixed `pg_catalog, pg_temp` search path and schema-qualified application objects. The fresh-install bundle is for empty databases only. See [Finance integration verification](../docs/FINANCE_CONFLICT_RESOLUTION.md) for local results and the hosted acceptance boundary.
+
+
+## Combined Finance integration — 8 December 2026
+
+Merged the latest main source tree into the verified Finance candidate, preserving Google sign-in, Household Resources, the warm theme, all predecessor migration blobs and the Finance production gate. The hosted Resources migrations were deployed together as `20261208004056_homi_household_resources_00030_00031`; 11 RLS-enabled tables, 11 policies and both RPC grants were verified. Do not replay them. Historical migration reconciliation remains outstanding. No hosted changes are part of this integration. Combined CI and disposable database verification remain pending; previous test counts are historical.

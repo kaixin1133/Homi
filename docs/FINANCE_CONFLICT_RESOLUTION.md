@@ -96,3 +96,8 @@ The original integration base and Developer 02's source commit are both ancestor
 - Full Vitest passed **1,422 of 1,422 tests across 77 files** with three workers and 30-second test and hook limits to accommodate the Windows runner. Migration tests compared all 19 manifest entries against a temporary Git snapshot built from the integration HEAD and the exact corrected SQL and bundle. The assertions and the integration branch history stayed intact during verification.
 - Production exclusion passed with `VITE_FINANCE_INTEGRATION_PREVIEW=1`. The production module graph excludes the Finance acceptance view and Smart Scan modules, and the output excludes payment, expense and scan invocation markers. Provider configuration and real document extraction were outside this run.
 - Bundle validation passed for 18 migrations. The 16 predecessor migration files match the original integration base. Git's whitespace check passed with Windows line-ending conversion notices.
+
+
+## Combined Finance integration — 8 December 2026
+
+Merged the latest main source tree into the verified Finance candidate, preserving Google sign-in, Household Resources, the warm theme, all predecessor migration blobs and the Finance production gate. The hosted Resources migrations were deployed together as `20261208004056_homi_household_resources_00030_00031`; 11 RLS-enabled tables, 11 policies and both RPC grants were verified. Do not replay them. Historical migration reconciliation remains outstanding. No hosted changes are part of this integration. Combined CI and disposable database verification remain pending; previous test counts are historical.

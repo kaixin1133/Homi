@@ -5,11 +5,11 @@ import { ProtectedRoute } from './ProtectedRoute'
 import { HouseholdRequiredRoute } from './HouseholdRequiredRoute'
 import { FinanceReleaseGate } from '../features/finance/FinanceReleaseGate'
 import { ChoresPage } from '../pages/chores/ChoresPage'
+import { HouseholdPage } from '../features/household/HouseholdPage'
 import {
   LandingPage,
   LoginPage,
   RegisterPage,
-  ModulePlaceholderPage,
   NotFoundPage,
   HouseholdSetupPage,
   AuthCallbackPage,
@@ -30,7 +30,7 @@ import {
  *
  * Prompt 06: /home is the Core-owned functional dashboard; /household/manage
  * is Core-owned household MEMBERSHIP administration. /household remains
- * Developer 04's household-resource module (placeholder until integration).
+ * Developer 04's integrated household-resource module.
  */
 export const routes: RouteObject[] = [
   // Vite eliminates this branch and its entire module graph in production.
@@ -69,7 +69,7 @@ export const routes: RouteObject[] = [
           { path: '/home', element: <HomePage /> },
           { path: '/finance', element: <FinanceReleaseGate /> },
           { path: '/chores', element: <ChoresPage /> },
-          { path: '/household', element: <ModulePlaceholderPage module="Household" /> },
+          { path: '/household/*', element: <HouseholdPage /> },
           { path: '/household/manage', element: <HouseholdManagementPage /> },
           { path: '/household/invitations', element: <InvitationsPage /> },
         ],

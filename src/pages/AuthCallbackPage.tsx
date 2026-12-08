@@ -1,11 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, Card, LoadingIndicator } from '../components/ui'
 import { useAuth } from '../auth'
 import { DEFAULT_AUTHENTICATED_REDIRECT } from '../routes/safeRedirect'
 
 /**
- * Email-confirmation callback. The browser client runs the implicit flow with
+ * Email-confirmation and OAuth callback. The browser client runs the implicit flow with
  * detectSessionInUrl, so the shared Supabase client itself consumes tokens
  * from the URL fragment; this page then waits for the resulting session,
  * reports errors passed as query parameters (Supabase error codes), strips
@@ -19,17 +19,21 @@ export function AuthCallbackPage() {
 
   // Immediate provider-reported errors (e.g. expired link) arrive as query
   // parameters: ?error=access_denied&error_code=otp_expired&error_description=…
-  const providerError = searchParams.get('error')
+  const [fragmentError] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('error'))
+  const providerError = searchParams.get('error') ?? fragmentError
   const providerErrorDescription = searchParams.get('error_description')
   const providerErrorCode = searchParams.get('error_code')
+  const googleSignIn = searchParams.get('provider') === 'google'
 
-  // Side effect only: strip callback params from the visible URL — with the
-  // implicit flow the fragment held the tokens (already consumed by the
-  // shared client) and the query may hold error details. Replaces history so
+  // Strip callback params only after auth bootstrap settles: the shared client
+  // must consume the implicit-flow fragment first. Replaces history so
   // the sensitive URL cannot reappear via the back button.
   useEffect(() => {
+    // Child effects run before AuthProvider's effect creates the shared client.
+    // Preserve the callback until SDK bootstrap has consumed it.
+    if (authLoading) return
     window.history.replaceState(null, '', window.location.pathname)
-  }, [])
+  }, [authLoading])
 
   // All display state is DERIVED from the provider state / query params:
   //  - provider-reported error -> error view
@@ -44,7 +48,7 @@ export function AuthCallbackPage() {
   let message: string
   if (providerError) {
     status = 'error'
-    message = providerExpired
+    message = googleSignIn ? 'Google sign-in was cancelled or could not be completed. Please try again.' : providerExpired
       ? 'This confirmation link has expired. Request a new one by logging in, or register again.'
       : 'The confirmation link is invalid or has already been used. Try logging in.'
   } else if (configMissing) {
@@ -77,7 +81,7 @@ export function AuthCallbackPage() {
     return (
       <div className="flex flex-1 flex-col justify-center gap-6 py-8">
         <div className="text-center">
-          <h1 className="text-2xl font-bold text-forest">Email confirmed</h1>
+          <h1 className="text-2xl font-bold text-forest">{googleSignIn ? 'Signed in with Google' : 'Email confirmed'}</h1>
           <p className="mt-1 text-sm text-forest/60">Welcome to homi. — you&apos;re signed in.</p>
         </div>
         <Button size="lg" className="w-full" onClick={() => navigate(DEFAULT_AUTHENTICATED_REDIRECT, { replace: true })}>
@@ -90,7 +94,7 @@ export function AuthCallbackPage() {
   return (
     <div className="flex flex-1 flex-col justify-center gap-6 py-8">
       <div className="text-center">
-        <h1 className="text-2xl font-bold text-forest">Confirmation problem</h1>
+        <h1 className="text-2xl font-bold text-forest">{googleSignIn ? 'Sign-in problem' : 'Confirmation problem'}</h1>
         <p className="mt-1 text-sm text-forest/60">The link could not be used.</p>
       </div>
       <Card>

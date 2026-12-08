@@ -120,7 +120,7 @@ describe('Core navigation integration (mocked Supabase)', () => {
     expect(router.state.location.pathname).toBe('/profile')
   })
 
-  it('renders the Finance gate, Chores page and Household placeholder', async () => {
+  it('renders the Finance gate, Chores page and Household Resources', async () => {
     seed()
     const router = await renderAt('/finance')
     expect(await screen.findByRole('heading', { name: 'Finance is awaiting release validation' })).toBeInTheDocument()
@@ -130,7 +130,8 @@ describe('Core navigation integration (mocked Supabase)', () => {
     expect(await screen.findByText(/all caught up/i)).toBeInTheDocument()
     await user.click(screen.getAllByRole('link', { name: 'Household' })[0]!)
     expect(router.state.location.pathname).toBe('/household')
-    expect(await screen.findByText(/household is coming soon/i)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Household Resources' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /manage members/i })).toBeInTheDocument()
   })
 
   it('navigates between tabs without redirect loops', async () => {

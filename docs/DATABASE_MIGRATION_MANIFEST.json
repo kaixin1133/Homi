@@ -16,10 +16,6 @@
   ],
   "files": [
     {
-      "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "c20fd26efc3f035f855afa7e2cffdb1717d67e33baf6fff699bf6eba13f44e6a"
-    },
-    {
       "path": "supabase/migrations/00001_core_tables.sql",
       "sha256": "1348250cd2300ec3256af38b63e34951a8e0809852305a9ebdd580a67fa8a753"
     },
@@ -90,6 +86,27 @@
     {
       "path": "supabase/migrations/00024_chores_exchange.sql",
       "sha256": "c02a7d1b7be925614e29db91c4b77fb35c3d0f03f9bfbd8079d3190ac139dd91"
+    },
+    {
+      "path": "supabase/migrations/00030_household_resources.sql",
+      "sha256": "749b32527a72677134ecd5d53c80ae1332b9cef4d51610d58477a0b48ae510fa"
+    },
+    {
+      "path": "supabase/migrations/00031_household_resource_actions.sql",
+      "sha256": "2ac45a0c7ec04af18f9ff34044335eb255c04a6f6a32bb27666256425ee14963"
+    },
+    {
+      "path": "supabase/deploy_fresh_database.sql",
+      "sha256": "9742b904493d281bf70a0de0923c4959c74279d6701e78ca3064ff3c70252ebb"
     }
-  ]
+  ],
+  "hostedResourcesDeployment": {
+    "version": "20261208004056",
+    "name": "homi_household_resources_00030_00031",
+    "sources": [
+      "supabase/migrations/00030_household_resources.sql",
+      "supabase/migrations/00031_household_resource_actions.sql"
+    ],
+    "historyReconciled": false
+  }
 }
