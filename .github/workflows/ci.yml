@@ -46,3 +46,31 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  database:
+    name: Disposable PostgreSQL and production exclusion
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node scripts/build-database-bundle.mjs --check
+      - run: node scripts/verify-preview-exclusion.mjs
+        env:
+          VITE_FINANCE_INTEGRATION_PREVIEW: "1"
+      - name: Core, Chores and Resources disposable database validation
+        run: |
+          docker run --rm --network none --entrypoint bash -v "$PWD:/workspace:ro" -w /workspace -v "$(dirname "$(command -v node)"):/ci-node:ro" postgres:17.12 -ceu 'runuser -u postgres -- env HOMI_PG_BIN=/usr/lib/postgresql/17/bin /ci-node/node scripts/validate-postgresql.mjs'
+      - name: Finance upgrade and fresh-install validation
+        run: |
+          docker run -d --name homi-finance-verification --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$PWD:/workspace:ro" postgres:17.12
+          trap 'docker rm -f homi-finance-verification >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec homi-finance-verification pg_isready -U postgres >/dev/null 2>&1 && docker exec homi-finance-verification psql -XAt -U postgres -d postgres -c 'select 1' | grep -qx 1; then break; fi
+            sleep 1
+          done
+          node scripts/validate-finance-docker.mjs
