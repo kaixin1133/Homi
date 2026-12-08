@@ -1,12 +1,13 @@
 @import "tailwindcss";
 
 @theme {
-  /* Homi design tokens — see PROJECT_CONTEXT.md §7 */
-  --color-forest: #183B32;
-  --color-sage: #64896B;
-  --color-mint: #E3EBD9;
-  --color-cream: #F6F7F3;
-  --color-amber: #E9B969;
+  /* Shared warm-neutral Homi palette, aligned with Finance and Chores.
+     Legacy token names remain stable for existing components. */
+  --color-forest: #65483C;
+  --color-sage: #9C5F49;
+  --color-mint: #E9E1D4;
+  --color-cream: #F3EFE7;
+  --color-amber: #D5C6B2;
   --color-surface: #FFFFFF;
 
   /* Typography: Inter with system font fallback */

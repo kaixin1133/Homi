@@ -280,6 +280,19 @@ export function createMockSupabase(options: { configured?: boolean } = {}) {
         target.role = 'owner'
         return { data: null, error: null }
       }
+      if (fn === 'household_resource_snapshot') {
+        // Mirrors migration 00031's read RPC: members of the household get an
+        // empty valid snapshot; anyone else is rejected. Enough for navigation
+        // tests — the dedicated household-resources tests mock the service.
+        const hid = String(args.p_household_id ?? '')
+        const isMember = memberships.some((m) => m.user_id === currentUser?.id && m.household_id === hid)
+        if (!currentUser || !isMember) return { data: null, error: { message: 'NOT_AUTHORISED' } }
+        const empty = {
+          items: [], requests: [], issues: [], activity: [], lists: [],
+          shopping: [], facilities: [], bookings: [], rules: [], revisions: [], acknowledgements: [],
+        }
+        return { data: empty, error: null }
+      }
       throw new Error(`Unexpected rpc in mock: ${fn}`)
     }),
     // Test-only control surface:

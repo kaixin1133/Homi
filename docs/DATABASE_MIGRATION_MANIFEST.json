@@ -10,7 +10,9 @@
     "supabase/migrations/00021_chores_rpc_core.sql",
     "supabase/migrations/00022_chores_rpc_availability.sql",
     "supabase/migrations/00023_chores_archive.sql",
-    "supabase/migrations/00024_chores_exchange.sql"
+    "supabase/migrations/00024_chores_exchange.sql",
+    "supabase/migrations/00030_household_resources.sql",
+    "supabase/migrations/00031_household_resource_actions.sql"
   ],
   "files": [
     {
@@ -78,8 +80,16 @@
       "sha256": "c02a7d1b7be925614e29db91c4b77fb35c3d0f03f9bfbd8079d3190ac139dd91"
     },
     {
+      "path": "supabase/migrations/00030_household_resources.sql",
+      "sha256": "749b32527a72677134ecd5d53c80ae1332b9cef4d51610d58477a0b48ae510fa"
+    },
+    {
+      "path": "supabase/migrations/00031_household_resource_actions.sql",
+      "sha256": "2ac45a0c7ec04af18f9ff34044335eb255c04a6f6a32bb27666256425ee14963"
+    },
+    {
       "path": "supabase/deploy_fresh_database.sql",
-      "sha256": "ce7ea0fe43fc746c42329f6b11aa9445f1f362d71f36372b3783f4d313116b24"
+      "sha256": "5c54b08bb08f16449398f62a5e498642c3819d07f0116fd7ccf6c54ca8040e9b"
     }
   ]
 }

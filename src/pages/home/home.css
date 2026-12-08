@@ -6,7 +6,7 @@
  * renders inside it.
  *
  * Palette: cream canvas #F3EFE7, white cards, terracotta #B87961 accents,
- * dark green #183B32 active states, taupe #A99A88 hairlines.
+ * deep brown #65483C active states, taupe #A99A88 hairlines.
  *
  * All animations are fast entrance effects, disabled under
  * prefers-reduced-motion.
@@ -15,7 +15,7 @@
 .homi-app {
   --home-cream: #f3efe7;
   --home-card: #ffffff;
-  --home-green: #183b32;
+  --home-green: #65483c;
   --home-terracotta: #b87961;
   --home-terracotta-deep: #9c5f49;
   --home-terracotta-tint: #f1e3da;
