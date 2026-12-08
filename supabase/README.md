@@ -1,5 +1,11 @@
 # Homi database foundation — final deployed core
 
+## Later hosted deployment update — 8 December 2026
+
+The earlier observations below are historical, not a current ledger assertion. Household Resources sources 00030 and 00031 were deployed together as `20261208004056_homi_household_resources_00030_00031`; the application ledger was then observed to exist with that single recorded migration. Post-deployment catalogue verification confirmed 11 RLS-enabled Resources tables, 11 member-read policies and both Resources RPCs with authenticated access and no anonymous execute. Do not replay 00030/00031 or the fresh-install bundle. Core/Finance history remains unreconciled, Chores deployment remains separately gated, and the Finance ACL proposal remains unexecuted. A current ledger read and source/ACL review are required before any new hosted operation.
+
+
+
 ## Resources recovery acceptance (8 December 2026)
 
 Local, NOT DEPLOYED migrations 00030/00031 include explicit insufficient-stock errors; admin-only physical return/loss reconciliation after departure; retained bookings during facility downtime; immutable previous purchase attribution on reopening; and idempotent rule acknowledgement with no replay history. These corrections do not change 00001–00024. See [the final recovery verification](../docs/CORE_RECOVERY_FINAL_VERIFICATION.md). Never replay the fresh bundle on an existing hosted database. Production adapter activation and hosted migration deployment remain separately gated.
@@ -59,6 +65,35 @@ Common error families: authentication 28000, permission 42501, invalid input/exp
 Finance schema changes are present in the generated fresh-install bundle and manifest as **not deployed**. They add expense/bill allocations, utility bills, payments, budgets, and transaction-safe Finance RPCs. The authenticated client can read household Finance records; parent/child writes and payment mutations are constrained to the server-side RPC contracts.
 
 The Finance proposal is not approved for deployment. Before any hosted execution, run the complete local PostgreSQL validation against a disposable cluster, including payment impersonation denial, overpayment races, allocation reconciliation, payment deletion/status recalculation, and RLS checks for two unrelated households. Do not run the fresh-install bundle on the existing managed Supabase project.
+
+### Finance source-to-hosted differences
+
+The hosted Finance schema is not a verified match for migrations 00010–00013: `finance_expenses.paid_by_user_id` is absent; the payment idempotency uniqueness design differs; and hosted `record_finance_payment` is an eight-argument SECURITY DEFINER implementation rather than the seven-argument source function. Some hosted SECURITY DEFINER functions also use a non-empty search path, unlike the current source. Preserve hosted data and reconcile through a forward-only, reviewed change after schema export; do not edit historical migrations or replay them. Full details are in [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md).
+
+
+Unexecuted SQL review candidate: [`supabase/ops/finance_acl_hardening_proposal.sql`](ops/finance_acl_hardening_proposal.sql). It is an operator proposal, not a migration; it is excluded from the manifest and fresh-install bundle and must not be run without backup, review and explicit approval.
+
+### Additional hosted Finance ACL finding — 8 December 2026
+
+Read-only PostgreSQL privilege inspection found `TRUNCATE`, `REFERENCES`, `TRIGGER` and PostgreSQL 17 `MAINTAIN` granted to `anon`, `authenticated` and `service_role` on all seven hosted Finance tables. RLS does not constrain TRUNCATE. These are excessive privileges; do not attempt destructive validation. No hosted privileges were changed. A narrowly scoped remediation proposal and source-comparison caveats are recorded in [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md). Keep the hosted project unchanged until backup, schema provenance review, independent review and explicit approval are complete.
+
+
+
+### Backup prerequisite for migration reconciliation
+
+The Homi Supabase organization is on the Free plan, so do not assume automatic daily backups are available. Obtain a private local logical export of roles, the public schema and public data using the pinned Supabase CLI `db dump` workflow before any ledger repair, ACL change or Chores DDL. Keep exports out of Git and do not share connection strings or data dumps. See [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md) and the [Supabase backup documentation](https://supabase.com/docs/guides/platform/backups).
+
+
+### Supabase advisor warnings to review
+
+The 8 December 2026 warning-level project check reported leaked-password protection disabled, 15 authenticated-executable SECURITY DEFINER functions, five RLS init-plan performance findings, and two overlapping permissive SELECT-policy findings on Finance/Core tables. These are review items, not proof of exploitable vulnerabilities; many SECURITY DEFINER RPCs are intentional application APIs and must be assessed individually. No Auth settings, functions, policies or database objects were changed. See [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md).
+
+
+## Hosted migration-history reconciliation — updated 2026-12-08
+
+A new read-only inspection found that the hosted project contains all seven Finance relations and non-zero Finance data, although migrations 00010–00013 remain listed as not reconciled in the repository manifest. The hosted `record_finance_payment` function has an eight-argument identity signature including `p_idempotency_key uuid`, while the current 00013 source defines seven arguments. The application migration ledger is absent and the Supabase migration-list API is empty.
+
+Therefore, the manifest's `notDeployed` list must not be interpreted as proof that these hosted Finance objects are absent. Their origin and source parity are unknown. Preserve their data; do not replay Finance migrations, drop/alter Finance objects, or repair migration metadata until the hosted schema and data have been reconciled against reviewed immutable source. See [the migration-history plan](../docs/MIGRATION_HISTORY_PLAN.md) for the full read-only findings and stop conditions. Chores 00020–00024 remain absent and are not authorised for deployment.
 
 ## Chores migrations 00020–00024 — authored for review, NOT deployed
 
