@@ -1,15 +1,14 @@
 import { Card, PageHeader } from '../../components/ui'
 import { lazy, Suspense } from 'react'
 
-// A blocked route must not eagerly import the large Finance/Smart Scan graph.
-// The DEV condition also removes that graph from production builds entirely.
-const FinancePage = import.meta.env.DEV
+// Production acceptance is explicitly opted in at build time; dev previews stay isolated.
+const FinancePage = import.meta.env.DEV || import.meta.env.VITE_HOMI_RELEASE === '1'
   ? lazy(() => import('./FinancePage').then(module => ({ default: module.FinancePage })))
   : null
 
-/** Development acceptance only. Production activation needs a separate review. */
+/** Build-time release opt-in; the default production build remains gated. */
 export function FinanceReleaseGate() {
-  if (import.meta.env.DEV && import.meta.env.VITE_FINANCE_INTEGRATION_PREVIEW === '1' && FinancePage) {
+  if (((import.meta.env.DEV && import.meta.env.VITE_FINANCE_INTEGRATION_PREVIEW === '1') || (import.meta.env.PROD && import.meta.env.VITE_HOMI_RELEASE === '1')) && FinancePage) {
     return <Suspense fallback={<p role="status">Loading Finance acceptance preview.</p>}><FinancePage /></Suspense>
   }
 
