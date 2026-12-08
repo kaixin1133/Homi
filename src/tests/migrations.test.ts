@@ -837,13 +837,13 @@ describe('Chores migration 00024 Chore Exchange (static, S01-S14)', () => {
   const fn = (name: string) => blocks.find((b) => b.startsWith(`create function public.${name}(`))!
   const rpcs = ['request_chore_exchange', 'accept_chore_exchange', 'reject_chore_exchange', 'cancel_chore_exchange']
 
-  it('S01 is listed as not deployed and records that E1 supersedes the 00020 statement', () => {
+  it('S01 records hosted deployment and E1 supersedes the 00020 statement', () => {
     const manifest = JSON.parse(readFileSync(join(process.cwd(), 'docs', 'DATABASE_MIGRATION_MANIFEST.json'), 'utf8')) as {
       notDeployed?: string[]
     }
-    expect(manifest.notDeployed).toContain('supabase/migrations/00024_chores_exchange.sql')
+    expect(manifest.notDeployed).not.toContain('supabase/migrations/00024_chores_exchange.sql')
     for (const f of ['00020_chores_schema', '00021_chores_rpc_core', '00022_chores_rpc_availability', '00023_chores_archive']) {
-      expect(manifest.notDeployed).toContain(`supabase/migrations/${f}.sql`)
+      expect(manifest.notDeployed).not.toContain(`supabase/migrations/${f}.sql`)
     }
     expect(x).toContain("decision E1 authorises Chore Exchange in this migration (00024) and\n-- supersedes it.")
     expect(read('00020_chores_schema.sql')).toContain('Chore Exchange is deliberately NOT part of 00020-00029.')
