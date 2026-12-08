@@ -12,7 +12,7 @@ export function ModulePlaceholderPage({ module }: { module: string }) {
       <div className="space-y-4">
         <Card>
           <p className="text-sm text-forest/70">
-            {module} is coming soon. In the meantime, your household data stays safe and Finance is fully available.
+            {module} is coming soon. Use the navigation to access the features currently available.
           </p>
         </Card>
         <EmptyState

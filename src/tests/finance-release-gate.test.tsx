@@ -4,10 +4,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { FinanceReleaseGate } from '../features/finance/FinanceReleaseGate'
 
 const mounted = vi.hoisted(() => vi.fn())
-vi.mock('../features/finance/FinancePage', () => ({ FinancePage: () => {
-  mounted()
-  return <p>Controlled Finance acceptance</p>
-} }))
+const imported = vi.hoisted(() => vi.fn())
+vi.mock('../features/finance/FinancePage', () => {
+  imported()
+  return { FinancePage: () => {
+    mounted()
+    return <p>Controlled Finance acceptance</p>
+  } }
+})
 
 afterEach(() => { cleanup(); mounted.mockClear(); vi.unstubAllEnvs() })
 
@@ -18,6 +22,7 @@ describe('Finance production release gate', () => {
     render(<MemoryRouter><FinanceReleaseGate /></MemoryRouter>)
     expect(screen.getByText('Finance is awaiting release validation')).toBeInTheDocument()
     expect(mounted).not.toHaveBeenCalled()
+    expect(imported).not.toHaveBeenCalled()
   })
 
   it('does not load Finance in development without explicit opt-in', () => {
@@ -26,13 +31,14 @@ describe('Finance production release gate', () => {
     render(<MemoryRouter><FinanceReleaseGate /></MemoryRouter>)
     expect(screen.getByText('Finance is awaiting release validation')).toBeInTheDocument()
     expect(mounted).not.toHaveBeenCalled()
+    expect(imported).not.toHaveBeenCalled()
   })
 
-  it('retains the full Finance implementation for controlled development acceptance', () => {
+  it('retains the full Finance implementation for controlled development acceptance', async () => {
     vi.stubEnv('DEV', true)
     vi.stubEnv('VITE_FINANCE_INTEGRATION_PREVIEW', '1')
     render(<MemoryRouter><FinanceReleaseGate /></MemoryRouter>)
-    expect(screen.getByText('Controlled Finance acceptance')).toBeInTheDocument()
+    expect(await screen.findByText('Controlled Finance acceptance')).toBeInTheDocument()
     expect(mounted).toHaveBeenCalledTimes(1)
   })
 })

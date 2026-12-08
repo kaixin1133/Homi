@@ -1,6 +1,6 @@
 /**
  * Finance persistence service — payments (Phase B/D).
- * Uses the atomic `record_finance_payment` RPC (migration 00013) so the
+ * Uses the proposed idempotent `record_finance_payment` RPC (00015), so the
  * payment insert, overpayment rejection, duplicate rejection and obligation
  * status update happen in ONE database transaction. An obligation is never
  * marked settled unless the payment transaction persisted successfully.
