@@ -1,5 +1,10 @@
 # Prepared migration-history adoption — not executed
 
+## Later hosted deployment update — 8 December 2026
+
+The earlier observations below are historical, not a current ledger assertion. Household Resources sources 00030 and 00031 were deployed together as `20261208004056_homi_household_resources_00030_00031`; the application ledger was then observed to exist with that single recorded migration. Post-deployment catalogue verification confirmed 11 RLS-enabled Resources tables, 11 member-read policies and both Resources RPCs with authenticated access and no anonymous execute. Do not replay 00030/00031 or the fresh-install bundle. Core/Finance history remains unreconciled, Chores deployment remains separately gated, and the Finance ACL proposal remains unexecuted. A current ledger read and source/ACL review are required before any new hosted operation.
+
+
 ## New read-only hosted findings — 8 December 2026 (STOP / reconcile before adoption)
 
 A fresh read-only inspection of the connected Supabase project **Homi** (PostgreSQL 17.12, `ap-northeast-1`) found additional schema state that was not represented by the previous seven-migration-only adoption narrative.
